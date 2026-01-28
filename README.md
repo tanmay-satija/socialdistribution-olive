@@ -10,10 +10,14 @@ Make a distributed social network!
 
 ## License
 
-* Choose an OSI approved license, name it here, and copy the license text to a file called `LICENSE`.
+* The MIT License
 
 ## Copyright
+The authors of the repository:-
+* Divit Singhal 
+* Prisha Sarna 
+* Rohan Jethwani 
+* Syed Ayman Quadri
+* Tanmay Satija 
+* Vansh Taneja
 
-The authors claiming copyright, if they wish to be known, can list their names here...
-
-* 
