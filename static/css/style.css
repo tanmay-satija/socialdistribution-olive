@@ -80,6 +80,65 @@ header h1 a {
     text-decoration: none;
 }
 
+.site-nav {
+    margin-bottom: 1.5rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid #eee;
+}
+
+.site-nav a {
+    margin-right: 1rem;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+/* Authors list */
+.authors-list {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 1rem;
+}
+
+.authors-list li {
+    margin: 0;
+}
+
+.author-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 1rem;
+    border: 1px solid #eee;
+    border-radius: 8px;
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 0.2s;
+}
+
+.author-card:hover {
+    border-color: #0077cc;
+}
+
+.author-card-image,
+.author-card-placeholder {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    object-fit: cover;
+    margin-bottom: 0.5rem;
+}
+
+.author-card-placeholder {
+    background: #ddd;
+}
+
+.author-card-name {
+    font-weight: 500;
+    text-align: center;
+}
+
 /* Auth and edit forms */
 .auth-form input[type="text"],
 .auth-form input[type="password"],

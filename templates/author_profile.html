@@ -23,7 +23,7 @@
   </header>
   <nav class="profile-nav">
     <a href="/">Home</a>
-    <a href="/api/authors/">Browse Authors</a>
+    <a href="{% url 'authors_list' %}">Browse Authors</a>
     {% if user.is_authenticated %}
     <a href="{% url 'logout' %}">Log out</a>
     {% else %}

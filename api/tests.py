@@ -284,3 +284,73 @@ class AuthorEditProfileTestCase(TestCase):
         data = response.json()
         self.assertIn("description", data)
         self.assertEqual(data["description"], "My bio")
+
+
+class NodeHostMultipleAuthorsTestCase(TestCase):
+    """
+    User story: As a node admin, I want to host multiple authors on my node,
+    so I can have a friendly online community.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.author1 = Author.objects.create(displayName="Alice")
+        self.author2 = Author.objects.create(displayName="Bob")
+
+    def test_authors_list_page_returns_200(self):
+        """GET /authors/ returns 200."""
+        response = self.client.get("/authors/")
+        self.assertEqual(response.status_code, 200)
+
+    def test_authors_list_shows_all_authors(self):
+        """Authors browse page lists all authors."""
+        response = self.client.get("/authors/")
+        self.assertContains(response, "Alice")
+        self.assertContains(response, "Bob")
+
+    def test_authors_list_links_to_profiles(self):
+        """Authors list links to each author's profile."""
+        response = self.client.get("/authors/")
+        self.assertContains(response, f"/authors/{self.author1.id}/")
+        self.assertContains(response, f"/authors/{self.author2.id}/")
+
+    def test_signup_creates_user_and_author(self):
+        """Signup creates User and linked Author."""
+        response = self.client.post(
+            "/accounts/signup/",
+            {"username": "newuser", "password": "securepass123", "displayName": "New Author"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(User.objects.filter(username="newuser").exists())
+        user = User.objects.get(username="newuser")
+        self.assertTrue(Author.objects.filter(user=user).exists())
+        author = Author.objects.get(user=user)
+        self.assertEqual(author.displayName, "New Author")
+
+    def test_signup_redirects_authenticated(self):
+        """Authenticated users are redirected from signup."""
+        User.objects.create_user(username="existing", password="pass")
+        self.client.login(username="existing", password="pass")
+        response = self.client.get("/accounts/signup/")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/")
+
+    def test_signup_requires_username_and_password(self):
+        """Signup rejects empty username or password."""
+        response = self.client.post(
+            "/accounts/signup/",
+            {"username": "", "password": "", "displayName": ""},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "required")
+        self.assertFalse(User.objects.filter(username="").exists())
+
+    def test_signup_rejects_duplicate_username(self):
+        """Signup rejects taken username."""
+        User.objects.create_user(username="taken", password="pass")
+        response = self.client.post(
+            "/accounts/signup/",
+            {"username": "taken", "password": "newpass123", "displayName": "Someone"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "already taken")

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+
+{% block title %}Sign up - SocialDistribution{% endblock %}
+
+{% block content %}
+<h2>Join this node</h2>
+<p>Create an author profile to be part of the community.</p>
+{% if error %}
+<p class="form-error">{{ error }}</p>
+{% endif %}
+<form method="post" action="{% url 'signup' %}" class="auth-form">
+  {% csrf_token %}
+  <p>
+    <label for="username">Username</label>
+    <input type="text" name="username" id="username" value="{{ username }}" required autofocus maxlength="150">
+  </p>
+  <p>
+    <label for="password">Password</label>
+    <input type="password" name="password" id="password" required>
+  </p>
+  <p>
+    <label for="displayName">Display name</label>
+    <input type="text" name="displayName" id="displayName" placeholder="Your public name" maxlength="255">
+  </p>
+  <p>
+    <button type="submit">Sign up</button>
+  </p>
+</form>
+<p>Already have an account? <a href="/accounts/login/">Log in</a></p>
+<p><a href="/">Back to home</a></p>
+{% endblock %}
