@@ -1,3 +1,12 @@
 from django.contrib import admin
 
-# Register your models here.
+from .models import Author
+
+
+@admin.register(Author)
+class AuthorAdmin(admin.ModelAdmin):
+    """Node admin: add, modify, delete authors (per spec)."""
+
+    list_display = ("id", "displayName", "github")
+    search_fields = ("displayName",)
+    readonly_fields = ("id",)

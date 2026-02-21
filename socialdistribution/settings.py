@@ -66,13 +66,15 @@ WSGI_APPLICATION = "socialdistribution.wsgi.application"
 
 # Database
 # Use PostgreSQL on Heroku (DATABASE_URL), SQLite locally
-DATABASES = {
-    "default": dj_database_url.config(
-        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
-        conn_max_age=600,
-        conn_health_checks=True,
-    )
-}
+_db_config = dj_database_url.config(
+    default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
+    conn_max_age=600,
+    conn_health_checks=True,
+)
+# Prevent hang: if DATABASE_URL points to remote Postgres, fail fast (5s) instead of blocking
+if "postgresql" in _db_config.get("ENGINE", ""):
+    _db_config.setdefault("OPTIONS", {})["connect_timeout"] = 5
+DATABASES = {"default": _db_config}
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
@@ -93,7 +95,12 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
-STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+# Use simple storage locally to avoid manifest scan hang; use CompressedManifest for production
+STATICFILES_STORAGE = (
+    "whitenoise.storage.CompressedManifestStaticFilesStorage"
+    if not DEBUG
+    else "django.contrib.staticfiles.storage.StaticFilesStorage"
+)
 
 # Media files (user uploads - images, etc.)
 MEDIA_URL = "media/"

@@ -1,10 +1,17 @@
 """
 API views for SocialDistribution.
 
-Placeholder views - implement user stories here.
+CMPUT 404 - Project spec: https://uofa-cmput404.github.io/general/project.html
 """
 
+import json
+
+from django.core.paginator import Paginator
 from django.http import JsonResponse
+from django.views.decorators.http import require_http_methods
+
+from .models import Author
+from .serializers import author_to_json
 
 
 def _not_implemented(request, *args, **kwargs):
@@ -15,9 +22,57 @@ def _not_implemented(request, *args, **kwargs):
     )
 
 
-# Authors
-authors_list = _not_implemented
-author_detail = _not_implemented
+# --- Authors API (User story: consistent identity per node) ---
+
+@require_http_methods(["GET"])
+def authors_list(request):
+    """
+    GET /api/authors/
+
+    Retrieve all profiles on the node (paginated).
+    Spec: page, size (1-based indexing).
+    """
+    authors_qs = Author.objects.all()
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    paginator = Paginator(authors_qs, size)
+    page = paginator.get_page(page_num)
+    authors = [author_to_json(a, request) for a in page.object_list]
+    return JsonResponse({
+        "type": "authors",
+        "authors": authors,
+    })
+
+
+@require_http_methods(["GET", "PUT"])
+def author_detail(request, author_serial):
+    """
+    GET /api/authors/{AUTHOR_SERIAL}/ - retrieve profile
+    PUT /api/authors/{AUTHOR_SERIAL}/ - update profile
+
+    User story: Consistent identity per node - URLs stay stable.
+    """
+    try:
+        author = Author.objects.get(pk=author_serial)
+    except (Author.DoesNotExist, ValueError):
+        return JsonResponse({"detail": "Not found."}, status=404)
+
+    if request.method == "GET":
+        return JsonResponse(author_to_json(author, request))
+
+    if request.method == "PUT":
+        try:
+            data = json.loads(request.body)
+        except json.JSONDecodeError:
+            return JsonResponse({"detail": "Invalid JSON."}, status=400)
+        if "displayName" in data:
+            author.displayName = str(data["displayName"])[:255]
+        if "github" in data:
+            author.github = str(data["github"])[:500]
+        if "profileImage" in data:
+            author.profileImage = str(data["profileImage"])[:500]
+        author.save()
+        return JsonResponse(author_to_json(author, request))
 
 # Following
 following_list = _not_implemented
