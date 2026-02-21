@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}{{ author.displayName }} - SocialDistribution{% endblock %}
+
+{% block content %}
+<article class="profile">
+  <header class="profile-header">
+    {% if author.profileImage %}
+    <img src="{{ author.profileImage }}" alt="{{ author.displayName }}" class="profile-image">
+    {% else %}
+    <div class="profile-image-placeholder" aria-hidden="true"></div>
+    {% endif %}
+    <h1>{{ author.displayName }}</h1>
+    {% if author.github %}
+    <p class="profile-github"><a href="{{ author.github }}" rel="noopener noreferrer" target="_blank">GitHub</a></p>
+    {% endif %}
+  </header>
+  <nav class="profile-nav">
+    <a href="/">Home</a>
+    <a href="/api/authors/">Browse Authors</a>
+  </nav>
+</article>
+{% endblock %}

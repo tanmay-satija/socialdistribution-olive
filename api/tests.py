@@ -129,3 +129,39 @@ class AuthorConsistentIdentityTestCase(TestCase):
         r2 = self.client.get(url)
         id_after = r2.json()["id"]
         self.assertEqual(id_before, id_after, "URL must stay consistent per user story")
+
+
+class AuthorPublicProfileTestCase(TestCase):
+    """
+    User story: As an author, I want a public page with my profile information,
+    so that I can link people to it.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.author = Author.objects.create(
+            displayName="Profile Test Author",
+            github="http://github.com/profiletest",
+            profileImage="https://example.com/me.png",
+        )
+
+    def test_profile_page_returns_200(self):
+        """GET /authors/{id}/ returns 200."""
+        url = f"/authors/{self.author.id}/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+
+    def test_profile_page_shows_display_name(self):
+        """Profile page contains author display name."""
+        response = self.client.get(f"/authors/{self.author.id}/")
+        self.assertContains(response, "Profile Test Author")
+
+    def test_profile_page_shows_github_link(self):
+        """Profile page contains GitHub link when set."""
+        response = self.client.get(f"/authors/{self.author.id}/")
+        self.assertContains(response, "http://github.com/profiletest")
+
+    def test_profile_page_404_for_invalid_id(self):
+        """Profile page returns 404 for non-existent author."""
+        response = self.client.get("/authors/00000000-0000-0000-0000-000000000000/")
+        self.assertEqual(response.status_code, 404)

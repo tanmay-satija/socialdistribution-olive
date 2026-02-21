@@ -3,18 +3,20 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SocialDistribution - CMPUT 404</title>
+    <title>{% block title %}SocialDistribution - CMPUT 404{% endblock %}</title>
     {% load static %}
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
 </head>
 <body>
     <header>
-        <h1>SocialDistribution</h1>
+        <h1><a href="/">SocialDistribution</a></h1>
         <p>CMPUT 404 - Distributed Social Networking</p>
     </header>
     <main>
+        {% block content %}
         <p>Minimal project structure. Add user stories here.</p>
         <p>API available at <a href="/api/authors/">/api/authors/</a></p>
+        {% endblock %}
     </main>
 </body>
 </html>
