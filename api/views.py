@@ -67,6 +67,8 @@ def author_detail(request, author_serial):
             return JsonResponse({"detail": "Invalid JSON."}, status=400)
         if "displayName" in data:
             author.displayName = str(data["displayName"])[:255]
+        if "description" in data:
+            author.description = str(data["description"])[:2000]
         if "github" in data:
             author.github = str(data["github"])[:500]
         if "profileImage" in data:

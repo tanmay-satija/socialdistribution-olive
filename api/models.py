@@ -6,6 +6,7 @@ CMPUT 404 - Project spec: https://uofa-cmput404.github.io/general/project.html
 
 import uuid
 
+from django.conf import settings
 from django.db import models
 
 
@@ -15,10 +16,7 @@ class Author(models.Model):
 
     User story: As an author, I want a consistent identity per node,
     so that URLs to me/my entries are predictable and don't stop working.
-
-    Spec allows: "Entries may be generated a UUID, or ID#, or whatever"
-    - Using UUID for stable, unique serial in URLs.
-    - Serial must not start with http or contain ':' (UUID satisfies this).
+    User story: As an author, I want to be able to edit my profile.
     """
 
     id = models.UUIDField(
@@ -28,8 +26,17 @@ class Author(models.Model):
         help_text="Stable serial for URLs - never changes.",
     )
     displayName = models.CharField(max_length=255, default="")
+    description = models.TextField(blank=True, default="")
     github = models.URLField(blank=True, default="")
     profileImage = models.URLField(blank=True, default="")
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="author_profile",
+        help_text="Linked user can edit this profile via web.",
+    )
 
     class Meta:
         ordering = ["displayName"]

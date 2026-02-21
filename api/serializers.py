@@ -26,6 +26,7 @@ def author_to_json(author, request):
         "id": author_id,
         "host": api_base,
         "displayName": author.displayName,
+        "description": getattr(author, "description", "") or "",
         "github": author.github,
         "profileImage": author.profileImage,
         "web": f"{base}/authors/{author.id}",

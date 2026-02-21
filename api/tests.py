@@ -4,9 +4,12 @@ API tests for SocialDistribution.
 CMPUT 404 - Project spec: https://uofa-cmput404.github.io/general/project.html
 """
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase, Client
 
 from .models import Author
+
+User = get_user_model()
 
 
 class APIRootTestCase(TestCase):
@@ -165,3 +168,119 @@ class AuthorPublicProfileTestCase(TestCase):
         """Profile page returns 404 for non-existent author."""
         response = self.client.get("/authors/00000000-0000-0000-0000-000000000000/")
         self.assertEqual(response.status_code, 404)
+
+
+class AuthorEditProfileTestCase(TestCase):
+    """
+    User story: As an author, I want to be able to edit my profile:
+    name, description, picture, and GitHub.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.author = Author.objects.create(
+            displayName="Editable Author",
+            description="My bio",
+            github="http://github.com/editable",
+            profileImage="https://example.com/avatar.png",
+        )
+        self.staff_user = User.objects.create_user(
+            username="staff",
+            password="testpass123",
+            is_staff=True,
+        )
+        self.regular_user = User.objects.create_user(
+            username="regular",
+            password="testpass123",
+        )
+
+    def test_edit_page_requires_login(self):
+        """Edit profile redirects to login when not authenticated."""
+        url = f"/authors/{self.author.id}/edit/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/accounts/login/", response["Location"])
+
+    def test_staff_can_edit_any_profile(self):
+        """Staff user can access edit form and save changes."""
+        self.client.login(username="staff", password="testpass123")
+        url = f"/authors/{self.author.id}/edit/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Editable Author")
+        self.assertContains(response, "My bio")
+        # POST update
+        response = self.client.post(
+            url,
+            {
+                "displayName": "Updated Name",
+                "description": "New bio",
+                "github": "http://github.com/new",
+                "profileImage": "https://example.com/new.png",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.author.refresh_from_db()
+        self.assertEqual(self.author.displayName, "Updated Name")
+        self.assertEqual(self.author.description, "New bio")
+        self.assertEqual(self.author.github, "http://github.com/new")
+
+    def test_profile_shows_edit_link_for_staff(self):
+        """Profile page shows Edit link when staff is logged in."""
+        self.client.login(username="staff", password="testpass123")
+        response = self.client.get(f"/authors/{self.author.id}/")
+        self.assertContains(response, "Edit profile")
+
+    def test_profile_hides_edit_link_when_anonymous(self):
+        """Profile page does not show Edit link when not logged in."""
+        response = self.client.get(f"/authors/{self.author.id}/")
+        self.assertNotContains(response, "Edit profile")
+
+    def test_linked_user_can_edit_own_profile(self):
+        """Author linked to user can edit their own profile."""
+        self.author.user = self.regular_user
+        self.author.save()
+        self.client.login(username="regular", password="testpass123")
+        url = f"/authors/{self.author.id}/edit/"
+        response = self.client.post(
+            url,
+            {
+                "displayName": "My Own Name",
+                "description": "",
+                "github": "",
+                "profileImage": "",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.author.refresh_from_db()
+        self.assertEqual(self.author.displayName, "My Own Name")
+
+    def test_regular_user_cannot_edit_unlinked_profile(self):
+        """Regular user cannot edit profile they are not linked to."""
+        self.client.login(username="regular", password="testpass123")
+        url = f"/authors/{self.author.id}/edit/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(str(self.author.id), response["Location"])
+
+    def test_api_put_includes_description(self):
+        """PUT /api/authors/{id}/ updates description."""
+        url = f"/api/authors/{self.author.id}/"
+        response = self.client.put(
+            url,
+            data='{"displayName":"API Name","description":"API description"}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["description"], "API description")
+        self.author.refresh_from_db()
+        self.assertEqual(self.author.description, "API description")
+
+    def test_api_get_includes_description(self):
+        """GET /api/authors/{id}/ returns description."""
+        response = self.client.get(f"/api/authors/{self.author.id}/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIn("description", data)
+        self.assertEqual(data["description"], "My bio")

@@ -55,6 +55,12 @@ a {
     margin-bottom: 0.5rem;
 }
 
+.profile-description {
+    margin-top: 0.5rem;
+    color: #444;
+    white-space: pre-wrap;
+}
+
 .profile-github {
     margin-top: 0.5rem;
 }
@@ -72,4 +78,32 @@ a {
 header h1 a {
     color: inherit;
     text-decoration: none;
+}
+
+/* Auth and edit forms */
+.auth-form input[type="text"],
+.auth-form input[type="password"],
+.profile-edit-form input[type="text"],
+.profile-edit-form input[type="url"],
+.profile-edit-form textarea {
+    display: block;
+    width: 100%;
+    max-width: 400px;
+    padding: 0.5rem;
+    margin-top: 0.25rem;
+}
+
+.profile-edit-form textarea {
+    resize: vertical;
+}
+
+.form-error {
+    color: #c00;
+    margin-bottom: 1rem;
+}
+
+.auth-form button,
+.profile-edit-form button {
+    padding: 0.5rem 1rem;
+    margin-right: 0.5rem;
 }
