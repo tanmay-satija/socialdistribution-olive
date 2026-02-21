@@ -11,7 +11,7 @@ from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import get_object_or_404, redirect, render
 
-from api.models import Author
+from api.models import Author, Entry
 
 User = get_user_model()
 
@@ -47,13 +47,21 @@ def author_profile(request, author_id):
 
     User story: As an author, I want a public page with my profile information,
     so that I can link people to it.
+    User story: As an author, I want my profile page to show my public entries
+    (most recent first), so they can decide if they want to follow me.
     """
     author = get_object_or_404(Author, pk=author_id)
     can_edit = _can_edit_author(request, author)
+    entries = list(
+        Entry.objects.filter(
+            author=author,
+            visibility="PUBLIC",
+        ).order_by("-published")[:20]
+    )
     return render(
         request,
         "author_profile.html",
-        {"author": author, "can_edit": can_edit},
+        {"author": author, "can_edit": can_edit, "entries": entries},
     )
 
 
@@ -113,3 +121,41 @@ def signup(request):
         login(request, user)
         return redirect("author_profile", author_id=author.id)
     return render(request, "signup.html", {})
+
+
+@login_required
+def create_entry(request, author_id):
+    """
+    Create a new public entry for an author.
+    User story: Profile page shows public entries - authors need a way to create them.
+    """
+    author = get_object_or_404(Author, pk=author_id)
+    if not _can_edit_author(request, author):
+        return redirect("author_profile", author_id=author.id)
+
+    if request.method == "POST":
+        title = (request.POST.get("title") or "")[:255]
+        description = (request.POST.get("description") or "")[:500]
+        content = request.POST.get("content") or ""
+        Entry.objects.create(
+            author=author,
+            title=title,
+            description=description,
+            content=content,
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        return redirect("author_profile", author_id=author.id)
+
+    return render(request, "create_entry.html", {"author": author})
+
+
+def entry_detail(request, author_id, entry_id):
+    """
+    Public entry page at /authors/{id}/entries/{id}/.
+    """
+    author = get_object_or_404(Author, pk=author_id)
+    entry = get_object_or_404(Entry, pk=entry_id, author=author)
+    if entry.visibility != Entry.VISIBILITY_PUBLIC and entry.visibility != Entry.VISIBILITY_UNLISTED:
+        return redirect("author_profile", author_id=author.id)
+    return render(request, "entry_detail.html", {"author": author, "entry": entry})

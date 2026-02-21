@@ -7,7 +7,7 @@ CMPUT 404 - Project spec: https://uofa-cmput404.github.io/general/project.html
 from django.contrib.auth import get_user_model
 from django.test import TestCase, Client
 
-from .models import Author
+from .models import Author, Entry
 
 User = get_user_model()
 
@@ -354,3 +354,104 @@ class NodeHostMultipleAuthorsTestCase(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "already taken")
+
+
+class ProfilePublicEntriesTestCase(TestCase):
+    """
+    User story: As an author, I want my profile page to show my public entries
+    (most recent first), so they can decide if they want to follow me.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.author = Author.objects.create(displayName="Entry Author")
+
+    def test_api_entries_list_returns_public_entries(self):
+        """GET /api/authors/{id}/entries/ returns public entries."""
+        Entry.objects.create(
+            author=self.author,
+            title="First Post",
+            content="Hello world",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "entries")
+        self.assertEqual(len(data["entries"]), 1)
+        self.assertEqual(data["entries"][0]["title"], "First Post")
+
+    def test_api_entries_excludes_non_public(self):
+        """API does not return friends-only or unlisted in list."""
+        Entry.objects.create(
+            author=self.author,
+            title="Public",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        Entry.objects.create(
+            author=self.author,
+            title="Friends Only",
+            visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.get(url)
+        data = response.json()
+        self.assertEqual(len(data["entries"]), 1)
+        self.assertEqual(data["entries"][0]["title"], "Public")
+
+    def test_profile_page_shows_public_entries(self):
+        """Profile page displays author's public entries."""
+        Entry.objects.create(
+            author=self.author,
+            title="My First Entry",
+            description="A test",
+            content="Content here",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        response = self.client.get(f"/authors/{self.author.id}/")
+        self.assertContains(response, "Public entries")
+        self.assertContains(response, "My First Entry")
+
+    def test_entries_most_recent_first(self):
+        """Entries appear most recent first."""
+        e1 = Entry.objects.create(author=self.author, title="Old", visibility=Entry.VISIBILITY_PUBLIC)
+        e2 = Entry.objects.create(author=self.author, title="New", visibility=Entry.VISIBILITY_PUBLIC)
+        response = self.client.get(f"/api/authors/{self.author.id}/entries/")
+        data = response.json()
+        self.assertEqual(data["entries"][0]["title"], "New")
+        self.assertEqual(data["entries"][1]["title"], "Old")
+
+    def test_entry_detail_page(self):
+        """Entry detail page at /authors/{id}/entries/{id}/ displays entry."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Detail Test",
+            content="Full content",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        response = self.client.get(f"/authors/{self.author.id}/entries/{entry.id}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Detail Test")
+        self.assertContains(response, "Full content")
+
+    def test_create_entry_requires_login(self):
+        """Create entry page requires authentication."""
+        url = f"/authors/{self.author.id}/entries/new/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/accounts/login/", response["Location"])
+
+    def test_staff_can_create_entry(self):
+        """Staff can create entry for any author."""
+        User.objects.create_user(username="staff", password="pass", is_staff=True)
+        self.client.login(username="staff", password="pass")
+        url = f"/authors/{self.author.id}/entries/new/"
+        response = self.client.post(
+            url,
+            {"title": "Staff Post", "description": "", "content": "From staff"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Entry.objects.filter(author=self.author).count(), 1)
+        entry = Entry.objects.get(author=self.author)
+        self.assertEqual(entry.title, "Staff Post")

@@ -10,8 +10,8 @@ from django.core.paginator import Paginator
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 
-from .models import Author
-from .serializers import author_to_json
+from .models import Author, Entry
+from .serializers import author_to_json, entry_to_json
 
 
 def _not_implemented(request, *args, **kwargs):
@@ -91,8 +91,50 @@ follow_requests_list = _not_implemented
 inbox_post = _not_implemented
 
 # Entries
-author_entries_list = _not_implemented
-author_entry_detail = _not_implemented
+@require_http_methods(["GET", "POST"])
+def author_entries_list(request, author_serial):
+    """
+    GET /api/authors/{id}/entries/ - list public entries (most recent first).
+    POST - create entry (local auth only, for later).
+    """
+    try:
+        author = Author.objects.get(pk=author_serial)
+    except (Author.DoesNotExist, ValueError):
+        return JsonResponse({"detail": "Not found."}, status=404)
+
+    if request.method == "GET":
+        entries_qs = Entry.objects.filter(
+            author=author,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        ).order_by("-published")
+        page_num = max(1, int(request.GET.get("page", 1)))
+        size = max(1, min(50, int(request.GET.get("size", 10))))
+        paginator = Paginator(entries_qs, size)
+        page = paginator.get_page(page_num)
+        entries = [entry_to_json(e, request) for e in page.object_list]
+        return JsonResponse({
+            "type": "entries",
+            "entries": entries,
+        })
+
+    return JsonResponse({"detail": "Not implemented."}, status=501)
+
+
+@require_http_methods(["GET"])
+def author_entry_detail(request, author_serial, entry_serial):
+    """
+    GET /api/authors/{id}/entries/{id}/ - get a single public entry.
+    """
+    try:
+        author = Author.objects.get(pk=author_serial)
+        entry = Entry.objects.get(pk=entry_serial, author=author)
+    except (Author.DoesNotExist, Entry.DoesNotExist, ValueError):
+        return JsonResponse({"detail": "Not found."}, status=404)
+    if entry.visibility != Entry.VISIBILITY_PUBLIC and entry.visibility != Entry.VISIBILITY_UNLISTED:
+        return JsonResponse({"detail": "Not found."}, status=404)
+    return JsonResponse(entry_to_json(entry, request))
+
+
 entry_image = _not_implemented
 
 # Comments

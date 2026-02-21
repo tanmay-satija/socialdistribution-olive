@@ -166,3 +166,39 @@ header h1 a {
     padding: 0.5rem 1rem;
     margin-right: 0.5rem;
 }
+
+/* Profile entries */
+.profile-entries {
+    margin-top: 2rem;
+}
+
+.profile-entries h2 {
+    margin-bottom: 1rem;
+}
+
+.entry-card {
+    padding: 1rem;
+    margin-bottom: 1rem;
+    border: 1px solid #eee;
+    border-radius: 8px;
+}
+
+.entry-card h3 {
+    margin-top: 0;
+    margin-bottom: 0.5rem;
+}
+
+.entry-description {
+    color: #666;
+    font-size: 0.9em;
+}
+
+.entry-meta {
+    color: #888;
+    font-size: 0.85em;
+}
+
+.entry-detail .entry-content pre {
+    white-space: pre-wrap;
+    word-wrap: break-word;
+}
