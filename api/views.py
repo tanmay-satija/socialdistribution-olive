@@ -95,7 +95,10 @@ inbox_post = _not_implemented
 def author_entries_list(request, author_serial):
     """
     GET /api/authors/{id}/entries/ - list public entries (most recent first).
-    POST - create entry (local auth only, for later).
+    POST /api/authors/{id}/entries/ - create a new entry (authenticated).
+
+    User story: As an author, I want to be able to make my entries "public",
+    so that everyone can see them.
     """
     try:
         author = Author.objects.get(pk=author_serial)
@@ -117,7 +120,48 @@ def author_entries_list(request, author_serial):
             "entries": entries,
         })
 
-    return JsonResponse({"detail": "Not implemented."}, status=501)
+    # POST: create a new entry
+    if not request.user.is_authenticated:
+        return JsonResponse({"detail": "Authentication required."}, status=403)
+    # Only the linked author or staff may create entries for this author.
+    is_owner = getattr(author, "user_id", None) == request.user.pk
+    if not is_owner and not request.user.is_staff:
+        return JsonResponse({"detail": "Forbidden."}, status=403)
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"detail": "Invalid JSON."}, status=400)
+
+    title = str(data.get("title", ""))[:255]
+    description = str(data.get("description", ""))[:500]
+    content = str(data.get("content", ""))
+
+    # Validate visibility (default PUBLIC).
+    valid_visibility = {
+        Entry.VISIBILITY_PUBLIC,
+        Entry.VISIBILITY_UNLISTED,
+        Entry.VISIBILITY_FRIENDS,
+    }
+    visibility = data.get("visibility", Entry.VISIBILITY_PUBLIC)
+    if visibility not in valid_visibility:
+        visibility = Entry.VISIBILITY_PUBLIC
+
+    # Validate contentType (default plain text).
+    valid_content_types = {Entry.CONTENT_PLAIN, Entry.CONTENT_MARKDOWN}
+    content_type = data.get("contentType", Entry.CONTENT_PLAIN)
+    if content_type not in valid_content_types:
+        content_type = Entry.CONTENT_PLAIN
+
+    entry = Entry.objects.create(
+        author=author,
+        title=title,
+        description=description,
+        content=content,
+        contentType=content_type,
+        visibility=visibility,
+    )
+    return JsonResponse(entry_to_json(entry, request), status=201)
 
 
 @require_http_methods(["GET"])
