@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Edit profile{% endblock %}
+{% block content %}
+<h2>Edit your profile</h2>
+<form method="post" action="{% url 'web_profile_edit' author_serial=profile_author.id %}">
+    {% csrf_token %}
+    <p>
+        <label for="display_name">Display name</label>
+        <input type="text" name="display_name" id="display_name" value="{{ profile_author.displayName }}" maxlength="255">
+    </p>
+    <p>
+        <label for="github">GitHub URL</label>
+        <input type="url" name="github" id="github" value="{{ profile_author.github }}" maxlength="255">
+    </p>
+    <p>
+        <label for="profile_image">Profile image URL</label>
+        <input type="url" name="profile_image" id="profile_image" value="{{ profile_author.profileImage }}" maxlength="512">
+    </p>
+    <button type="submit">Save</button>
+</form>
+<p><a href="{% url 'web_profile' author_serial=profile_author.id %}">Cancel</a></p>
+{% endblock %}

@@ -1,0 +1,130 @@
+"""
+Web UI views for SocialDistribution.
+
+User story #7: manage profile in browser.
+User stories #8, #10, #12, #13, #14: create/edit entries (plain, markdown, image) in browser.
+"""
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.views import LoginView, LogoutView
+from django.shortcuts import render, redirect, get_object_or_404
+from django.views.decorators.http import require_http_methods
+
+from .models import Author, Entry
+
+User = get_user_model()
+
+
+def _get_author_for_user(user):
+    return getattr(user, "author_profile", None)
+
+
+class SocialLoginView(LoginView):
+    template_name = "registration/login.html"
+
+
+def home(request):
+    """Landing: link to API and login or profile."""
+    return render(request, "base.html")
+
+
+@login_required
+def profile_redirect(request):
+    """Redirect logged-in user to their profile page."""
+    author = _get_author_for_user(request.user)
+    if not author:
+        return render(request, "no_profile.html")
+    return redirect("web_profile", author_serial=str(author.id))
+
+
+def profile_view(request, author_serial):
+    """Public profile page; show edit form only if viewer is the author (#7)."""
+    author = get_object_or_404(Author, id=author_serial)
+    entries = Entry.objects.filter(author=author, visibility=Entry.VISIBILITY_PUBLIC).order_by("-published")[:20]
+    can_edit = request.user.is_authenticated and _get_author_for_user(request.user) and _get_author_for_user(request.user).pk == author.pk
+    return render(request, "profile.html", {
+        "profile_author": author,
+        "entries": entries,
+        "can_edit": can_edit,
+    })
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def profile_edit(request, author_serial):
+    """Edit profile in browser (#7)."""
+    author = get_object_or_404(Author, id=author_serial)
+    if _get_author_for_user(request.user) is None or _get_author_for_user(request.user).pk != author.pk:
+        return redirect("web_profile", author_serial=author_serial)
+    if request.method == "POST":
+        author.displayName = request.POST.get("display_name", author.displayName)[:255]
+        author.github = request.POST.get("github", author.github)[:255]
+        author.profileImage = request.POST.get("profile_image", author.profileImage)[:512]
+        author.save()
+        return redirect("web_profile", author_serial=author_serial)
+    return render(request, "profile_edit.html", {"profile_author": author})
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def entry_create(request, author_serial):
+    """Create entry in browser (#8, #12, #13, #14: plain, markdown, image)."""
+    author = get_object_or_404(Author, id=author_serial)
+    if _get_author_for_user(request.user) is None or _get_author_for_user(request.user).pk != author.pk:
+        return redirect("web_profile", author_serial=author_serial)
+    if request.method == "POST":
+        title = request.POST.get("title", "")[:255]
+        description = request.POST.get("description", "")[:255]
+        content = request.POST.get("content", "")
+        content_type = request.POST.get("content_type", Entry.CONTENT_PLAIN)
+        visibility = request.POST.get("visibility", Entry.VISIBILITY_PUBLIC)
+        if visibility not in dict(Entry.VISIBILITY_CHOICES):
+            visibility = Entry.VISIBILITY_PUBLIC
+        Entry.objects.create(
+            author=author,
+            title=title,
+            description=description,
+            content=content,
+            contentType=content_type[:50],
+            visibility=visibility,
+        )
+        return redirect("web_profile", author_serial=str(author.id))
+    return render(request, "entry_form.html", {
+        "profile_author": author,
+        "entry": None,
+        "is_edit": False,
+    })
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def entry_edit(request, author_serial, entry_serial):
+    """Edit entry in browser (#10)."""
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, author=author, id=entry_serial)
+    if _get_author_for_user(request.user) is None or _get_author_for_user(request.user).pk != author.pk:
+        return redirect("web_profile", author_serial=author_serial)
+    if request.method == "POST":
+        entry.title = request.POST.get("title", entry.title)[:255]
+        entry.description = request.POST.get("description", entry.description)[:255]
+        entry.content = request.POST.get("content", entry.content)
+        ct = request.POST.get("content_type", entry.contentType)
+        if ct in (
+            Entry.CONTENT_PLAIN,
+            Entry.CONTENT_MARKDOWN,
+            Entry.CONTENT_IMAGE_PNG,
+            Entry.CONTENT_IMAGE_JPEG,
+            Entry.CONTENT_APPLICATION_BASE64,
+        ):
+            entry.contentType = ct[:50]
+        vis = request.POST.get("visibility", entry.visibility)
+        if vis in dict(Entry.VISIBILITY_CHOICES):
+            entry.visibility = vis
+        entry.save()
+        return redirect("web_profile", author_serial=str(author.id))
+    return render(request, "entry_form.html", {
+        "profile_author": author,
+        "entry": entry,
+        "is_edit": True,
+    })

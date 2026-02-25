@@ -24,3 +24,75 @@ header p {
 a {
     color: #0077cc;
 }
+
+.nav-links {
+    margin-bottom: 1rem;
+}
+.nav-links a {
+    margin-right: 1rem;
+}
+
+.profile .profile-image {
+    border-radius: 8px;
+    vertical-align: middle;
+    margin-right: 1rem;
+}
+.profile .meta {
+    color: #666;
+    font-size: 0.9rem;
+}
+.btn {
+    display: inline-block;
+    margin-right: 0.5rem;
+    padding: 0.25rem 0.75rem;
+    background: #0077cc;
+    color: #fff;
+    text-decoration: none;
+    border-radius: 4px;
+}
+.btn:hover {
+    background: #005a9e;
+}
+
+.entries {
+    margin-top: 2rem;
+}
+.entry {
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    padding: 1rem;
+    margin-bottom: 1rem;
+}
+.entry .entry-content {
+    white-space: pre-wrap;
+}
+.entry figure img {
+    max-width: 100%;
+    height: auto;
+}
+
+form p {
+    margin-bottom: 1rem;
+}
+form label {
+    display: block;
+    margin-bottom: 0.25rem;
+}
+form input[type="text"],
+form input[type="url"],
+form input[type="password"],
+form select,
+form textarea {
+    width: 100%;
+    max-width: 400px;
+    padding: 0.35rem;
+}
+form .hint {
+    display: block;
+    font-size: 0.85rem;
+    color: #666;
+    margin-top: 0.25rem;
+}
+.error {
+    color: #c00;
+}
