@@ -1,3 +1,5 @@
+# CMPUT 404 - Project spec: no built/downloaded artifacts in repo
+
 # Python
 __pycache__/
 *.py[cod]
@@ -19,6 +21,11 @@ db.sqlite3
 db.sqlite3-journal
 /media
 /staticfiles
+
+# Migrations: KEEP and PUSH - they are source code, not built artifacts
+
+# JS (no node_modules, no bundler output per spec)
+node_modules/
 
 # Environment
 .env
