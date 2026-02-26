@@ -13,7 +13,7 @@ from django.http import JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.shortcuts import get_object_or_404
 
-from .models import Author, Entry
+from .models import Author, Entry, Follow
 from .utils import build_author_obj, build_entry_obj
 
 User = get_user_model()
@@ -189,12 +189,135 @@ def entry_image(request, author_serial, entry_serial):
     return HttpResponse(raw, content_type=ct)
 
 
+# ----- Helpers for FQID-based lookups -----
+
+
+def _extract_author_serial_from_fqid(fqid):
+    """
+    Extract the author UUID from a fully-qualified ID like
+    http://host/api/authors/<uuid>/ — returns the last path segment.
+    """
+    stripped = fqid.rstrip("/")
+    return stripped.rsplit("/", 1)[-1]
+
+
+def _resolve_local_author_from_fqid(fqid):
+    """Return local Author for the given FQID, or None."""
+    serial = _extract_author_serial_from_fqid(fqid)
+    try:
+        return Author.objects.get(id=serial)
+    except (Author.DoesNotExist, ValueError):
+        return None
+
+
+# ----- Following (US 6.1) -----
+
+
+@require_http_methods(["GET"])
+def following_list(request, author_serial):
+    """GET: list of authors that author_serial is following (paginated)."""
+    author = get_object_or_404(Author, id=author_serial)
+    follows = Follow.objects.filter(follower=author).select_related("following")
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    paginator = Paginator(follows, size)
+    page = paginator.get_page(page_num)
+    authors = [build_author_obj(f.following, request) for f in page.object_list]
+    return JsonResponse({
+        "type": "authors",
+        "authors": authors,
+        "page_number": page_num,
+        "size": size,
+        "count": paginator.count,
+    })
+
+
+@require_http_methods(["GET", "PUT", "DELETE"])
+def following_detail(request, author_serial, foreign_author_id):
+    """
+    GET: check if author_serial follows foreign_author_id (200/404).
+    PUT: author_serial wants to follow foreign_author_id (creates follow).
+    DELETE: unfollow.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    target = _resolve_local_author_from_fqid(foreign_author_id)
+    if target is None:
+        return JsonResponse({"detail": "Author not found."}, status=404)
+
+    if request.method == "GET":
+        exists = Follow.objects.filter(follower=author, following=target).exists()
+        if not exists:
+            return JsonResponse({"detail": "Not following."}, status=404)
+        return JsonResponse(build_author_obj(target, request))
+
+    if request.method == "PUT":
+        if not _author_can_edit(request, author):
+            return JsonResponse({"detail": "Authentication required."}, status=403)
+        if author.pk == target.pk:
+            return JsonResponse({"detail": "Cannot follow yourself."}, status=400)
+        Follow.objects.get_or_create(follower=author, following=target)
+        return JsonResponse({
+            "type": "follow",
+            "summary": f"{author.displayName} follows {target.displayName}",
+            "actor": build_author_obj(author, request),
+            "object": build_author_obj(target, request),
+        }, status=200)
+
+    if request.method == "DELETE":
+        if not _author_can_edit(request, author):
+            return JsonResponse({"detail": "Authentication required."}, status=403)
+        Follow.objects.filter(follower=author, following=target).delete()
+        return JsonResponse({"detail": "Unfollowed."}, status=200)
+
+
+# ----- Followers (US 6.1) -----
+
+
+@require_http_methods(["GET"])
+def followers_list(request, author_serial):
+    """GET: list of authors who follow author_serial (paginated)."""
+    author = get_object_or_404(Author, id=author_serial)
+    follows = Follow.objects.filter(following=author).select_related("follower")
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    paginator = Paginator(follows, size)
+    page = paginator.get_page(page_num)
+    authors = [build_author_obj(f.follower, request) for f in page.object_list]
+    return JsonResponse({
+        "type": "authors",
+        "authors": authors,
+        "page_number": page_num,
+        "size": size,
+        "count": paginator.count,
+    })
+
+
+@require_http_methods(["GET", "DELETE"])
+def follower_detail(request, author_serial, foreign_author_id):
+    """
+    GET: check if foreign_author_id is a follower of author_serial (200/404).
+    DELETE: remove foreign_author_id as a follower (auth required as author_serial).
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    other = _resolve_local_author_from_fqid(foreign_author_id)
+    if other is None:
+        return JsonResponse({"detail": "Author not found."}, status=404)
+
+    if request.method == "GET":
+        exists = Follow.objects.filter(follower=other, following=author).exists()
+        if not exists:
+            return JsonResponse({"detail": "Not a follower."}, status=404)
+        return JsonResponse(build_author_obj(other, request))
+
+    if request.method == "DELETE":
+        if not _author_can_edit(request, author):
+            return JsonResponse({"detail": "Authentication required."}, status=403)
+        Follow.objects.filter(follower=other, following=author).delete()
+        return JsonResponse({"detail": "Follower removed."}, status=200)
+
+
 # ----- Unchanged placeholders -----
 
-following_list = _not_implemented
-following_detail = _not_implemented
-followers_list = _not_implemented
-follower_detail = _not_implemented
 follow_requests_list = _not_implemented
 inbox_post = _not_implemented
 entry_comments_list = _not_implemented

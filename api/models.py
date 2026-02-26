@@ -125,3 +125,36 @@ class Entry(models.Model):
         base64 blob (application/base64).
         """
         return self.contentType.startswith("image/") or self.contentType == self.CONTENT_APPLICATION_BASE64
+
+
+class Follow(models.Model):
+    """
+    Follow relationship: follower follows following.
+
+    US 6.1: As an author, I want to follow local authors, so that I can
+    see their entries.
+
+    For local follows this is created directly. For remote follows (Part 3+)
+    the follower field will store the remote author's FQID.
+    """
+
+    follower = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="following_set",
+        help_text="The author who is following.",
+    )
+    following = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="follower_set",
+        help_text="The author being followed.",
+    )
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("follower", "following")
+        ordering = ["-created"]
+
+    def __str__(self):
+        return f"{self.follower} → {self.following}"

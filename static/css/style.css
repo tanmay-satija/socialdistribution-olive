@@ -441,3 +441,69 @@ header h1 a {
     color: #666;
     font-size: 0.9rem;
 }
+
+/* US 6.1: Follow button and stats on profile */
+.follow-stats {
+    font-size: 0.95rem;
+    color: #555;
+    margin: 0.5rem 0;
+}
+
+.follow-stats a {
+    color: #555;
+    text-decoration: none;
+    font-weight: 500;
+}
+
+.follow-stats a:hover {
+    color: #0077cc;
+    text-decoration: underline;
+}
+
+.follow-form {
+    margin: 0.75rem 0;
+}
+
+.btn-follow {
+    background: #0077cc;
+    color: #fff;
+    border: 2px solid #0077cc;
+    cursor: pointer;
+    font-size: 0.9rem;
+    padding: 0.35rem 1.25rem;
+    border-radius: 4px;
+}
+
+.btn-follow:hover {
+    background: #005a9e;
+    border-color: #005a9e;
+}
+
+.btn-unfollow {
+    background: #fff;
+    color: #c00;
+    border: 2px solid #c00;
+    cursor: pointer;
+    font-size: 0.9rem;
+    padding: 0.35rem 1.25rem;
+    border-radius: 4px;
+}
+
+.btn-unfollow:hover {
+    background: #c00;
+    color: #fff;
+}
+
+/* US 6.1: Follow page */
+.follow-page {
+    margin-top: 1rem;
+}
+
+.follow-page h2 {
+    margin-bottom: 1rem;
+}
+
+.follow-empty {
+    color: #888;
+    font-style: italic;
+}

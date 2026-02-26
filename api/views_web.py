@@ -13,7 +13,7 @@ from django.core.paginator import Paginator
 from django.shortcuts import render, redirect, get_object_or_404
 from django.views.decorators.http import require_http_methods
 
-from .models import Author, Entry
+from .models import Author, Entry, Follow
 
 User = get_user_model()
 
@@ -65,11 +65,21 @@ def profile_view(request, author_serial):
     """Public profile page; show edit form only if viewer is the author (#7)."""
     author = get_object_or_404(Author, id=author_serial)
     entries = Entry.objects.filter(author=author, visibility=Entry.VISIBILITY_PUBLIC).order_by("-published")[:20]
-    can_edit = request.user.is_authenticated and _get_author_for_user(request.user) and _get_author_for_user(request.user).pk == author.pk
+    me = _get_author_for_user(request.user) if request.user.is_authenticated else None
+    can_edit = me is not None and me.pk == author.pk
+    is_following = False
+    if me and me.pk != author.pk:
+        is_following = Follow.objects.filter(follower=me, following=author).exists()
+    followers_count = Follow.objects.filter(following=author).count()
+    following_count = Follow.objects.filter(follower=author).count()
     return render(request, "profile.html", {
         "profile_author": author,
         "entries": entries,
         "can_edit": can_edit,
+        "is_following": is_following,
+        "show_follow_btn": me is not None and me.pk != author.pk,
+        "followers_count": followers_count,
+        "following_count": following_count,
     })
 
 
@@ -173,4 +183,87 @@ def entry_edit(request, author_serial, entry_serial):
         "profile_author": author,
         "entry": entry,
         "is_edit": True,
+    })
+
+
+# ----- Following (US 6.1) -----
+
+
+@login_required
+@require_http_methods(["POST"])
+def follow_toggle(request, author_serial):
+    """
+    US 6.1: Toggle follow/unfollow via POST from the profile page.
+
+    POST param 'action' = 'follow' | 'unfollow'.
+    """
+    target = get_object_or_404(Author, id=author_serial)
+    me = _get_author_for_user(request.user)
+    if me is None or me.pk == target.pk:
+        return redirect("web_profile", author_serial=author_serial)
+    action = request.POST.get("action", "")
+    if action == "follow":
+        Follow.objects.get_or_create(follower=me, following=target)
+    elif action == "unfollow":
+        Follow.objects.filter(follower=me, following=target).delete()
+    return redirect("web_profile", author_serial=author_serial)
+
+
+def following_list_view(request, author_serial):
+    """US 6.1: Show the list of authors that author_serial is following."""
+    author = get_object_or_404(Author, id=author_serial)
+    follows = Follow.objects.filter(follower=author).select_related("following")
+    following_authors = [f.following for f in follows]
+    is_own = (
+        request.user.is_authenticated
+        and _get_author_for_user(request.user)
+        and _get_author_for_user(request.user).pk == author.pk
+    )
+    return render(request, "following_list.html", {
+        "profile_author": author,
+        "following_authors": following_authors,
+        "is_own": is_own,
+    })
+
+
+def followers_list_view(request, author_serial):
+    """US 6.1: Show the list of authors who follow author_serial."""
+    author = get_object_or_404(Author, id=author_serial)
+    follows = Follow.objects.filter(following=author).select_related("follower")
+    follower_authors = [f.follower for f in follows]
+    is_own = (
+        request.user.is_authenticated
+        and _get_author_for_user(request.user)
+        and _get_author_for_user(request.user).pk == author.pk
+    )
+    return render(request, "followers_list.html", {
+        "profile_author": author,
+        "follower_authors": follower_authors,
+        "is_own": is_own,
+    })
+
+
+@login_required
+def my_stream(request):
+    """
+    US 6.1: Personal feed — entries from authors the logged-in user follows.
+
+    Shows PUBLIC entries from followed authors, ordered most recent first.
+    """
+    me = _get_author_for_user(request.user)
+    if me is None:
+        return render(request, "no_profile.html")
+    following_ids = Follow.objects.filter(follower=me).values_list("following_id", flat=True)
+    qs = Entry.objects.filter(
+        author_id__in=following_ids,
+        visibility=Entry.VISIBILITY_PUBLIC,
+    ).select_related("author").order_by("-published")
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(50, int(request.GET.get("size", 10))))
+    paginator = Paginator(qs, size)
+    page = paginator.get_page(page_num)
+    return render(request, "stream.html", {
+        "entries": page.object_list,
+        "page_obj": page,
+        "paginator": paginator,
     })

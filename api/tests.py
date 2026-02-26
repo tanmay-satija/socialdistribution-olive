@@ -11,7 +11,7 @@ from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from .models import Author, Entry
+from .models import Author, Entry, Follow
 
 User = get_user_model()
 
@@ -660,3 +660,392 @@ class UserStory5_3PublicTimelineTests(TestCase):
         """The 'public_timeline' URL name resolves correctly."""
         url = reverse("public_timeline")
         self.assertEqual(url, "/public/")
+
+
+class UserStory6_1FollowLocalAuthorsTests(TestCase):
+    """
+    US 6.1: As an author, I want to follow local authors, so that I can
+    see their entries.
+
+    Tests cover:
+    - Follow model: unique constraint, self-follow prevention
+    - Following API: list, check, create (PUT), delete
+    - Followers API: list, check, remove
+    - Web UI: follow/unfollow button, follower/following counts
+    - Web UI: following/followers list pages
+    - Stream/feed page: shows entries from followed authors only
+    - Navigation: "My Feed" link in nav bar
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(
+            user=self.user_a,
+            displayName="Alice",
+        )
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(
+            user=self.user_b,
+            displayName="Bob",
+        )
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(
+            user=self.user_c,
+            displayName="Carol",
+        )
+        self.bob_public = Entry.objects.create(
+            author=self.author_b,
+            title="Bob Public Post",
+            content="Hello from Bob",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.carol_public = Entry.objects.create(
+            author=self.author_c,
+            title="Carol Public Post",
+            content="Hello from Carol",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    def _fqid(self, author):
+        return f"http://testserver/api/authors/{author.id}/"
+
+    # --- Follow Model ---
+
+    def test_follow_model_creates_relationship(self):
+        """Follow.objects.create creates a follow relationship."""
+        follow = Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.assertEqual(follow.follower, self.author_a)
+        self.assertEqual(follow.following, self.author_b)
+
+    def test_follow_model_unique_constraint(self):
+        """Cannot create duplicate follow relationship."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        from django.db import IntegrityError
+        with self.assertRaises(IntegrityError):
+            Follow.objects.create(follower=self.author_a, following=self.author_b)
+
+    # --- Following API (GET list) ---
+
+    def test_following_list_empty(self):
+        """GET following list returns empty when not following anyone."""
+        response = self.client.get(_api(f"/authors/{self.author_a.id}/following/"))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "authors")
+        self.assertEqual(data["count"], 0)
+        self.assertEqual(len(data["authors"]), 0)
+
+    def test_following_list_with_follows(self):
+        """GET following list returns followed authors."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
+        response = self.client.get(_api(f"/authors/{self.author_a.id}/following/"))
+        data = response.json()
+        self.assertEqual(data["count"], 2)
+        names = [a["displayName"] for a in data["authors"]]
+        self.assertIn("Bob", names)
+        self.assertIn("Carol", names)
+
+    # --- Following API (GET detail) ---
+
+    def test_following_detail_returns_200_when_following(self):
+        """GET following detail returns 200 with author object when following."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.get(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["displayName"], "Bob")
+
+    def test_following_detail_returns_404_when_not_following(self):
+        """GET following detail returns 404 when not following."""
+        response = self.client.get(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        self.assertEqual(response.status_code, 404)
+
+    # --- Following API (PUT: create follow) ---
+
+    def test_put_following_creates_follow(self):
+        """PUT following creates a follow relationship (authenticated)."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.put(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "follow")
+        self.assertTrue(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    def test_put_following_idempotent(self):
+        """PUT following twice does not create duplicate."""
+        self.client.login(username="alice", password="pass123")
+        self.client.put(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
+        self.client.put(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
+        self.assertEqual(Follow.objects.filter(follower=self.author_a, following=self.author_b).count(), 1)
+
+    def test_put_following_requires_auth(self):
+        """PUT following without auth returns 403."""
+        response = self.client.put(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_put_following_self_returns_400(self):
+        """Cannot follow yourself."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.put(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 400)
+
+    # --- Following API (DELETE: unfollow) ---
+
+    def test_delete_following_removes_follow(self):
+        """DELETE following removes the follow relationship."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.delete(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    def test_delete_following_requires_auth(self):
+        """DELETE following without auth returns 403."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.delete(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        self.assertEqual(response.status_code, 403)
+
+    # --- Followers API (GET list) ---
+
+    def test_followers_list_empty(self):
+        """GET followers list returns empty when no followers."""
+        response = self.client.get(_api(f"/authors/{self.author_b.id}/followers/"))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["count"], 0)
+
+    def test_followers_list_with_followers(self):
+        """GET followers list returns followers."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.get(_api(f"/authors/{self.author_b.id}/followers/"))
+        data = response.json()
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["authors"][0]["displayName"], "Alice")
+
+    # --- Followers API (GET detail) ---
+
+    def test_follower_detail_returns_200_when_follower(self):
+        """GET follower detail returns 200 when is a follower."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.get(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_follower_detail_returns_404_when_not_follower(self):
+        """GET follower detail returns 404 when not a follower."""
+        response = self.client.get(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 404)
+
+    # --- Followers API (DELETE: remove follower) ---
+
+    def test_delete_follower_removes_follower(self):
+        """DELETE follower removes the follower relationship."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.delete(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    # --- Web UI: Follow button on profile ---
+
+    def test_profile_shows_follow_button(self):
+        """Profile page shows Follow button when viewing another author."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Follow")
+        self.assertContains(response, 'name="action"')
+
+    def test_profile_shows_unfollow_button_when_following(self):
+        """Profile page shows Unfollow button when already following."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(response, "Unfollow")
+
+    def test_profile_no_follow_button_on_own_profile(self):
+        """Profile page does NOT show follow button on your own profile."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertNotContains(response, "btn-follow")
+        self.assertNotContains(response, "btn-unfollow")
+
+    def test_follow_toggle_follow_action(self):
+        """POST follow action creates follow relationship."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "follow"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    def test_follow_toggle_unfollow_action(self):
+        """POST unfollow action removes follow relationship."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    def test_follow_toggle_requires_login(self):
+        """Follow toggle redirects to login when not authenticated."""
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "follow"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login/", response.url)
+
+    # --- Web UI: Follower/Following counts on profile ---
+
+    def test_profile_shows_follower_count(self):
+        """Profile page shows follower count."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(response, "1 follower")
+
+    def test_profile_shows_following_count(self):
+        """Profile page shows following count."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "2 following")
+
+    # --- Web UI: Following list page ---
+
+    def test_following_list_page_loads(self):
+        """Following list page at /authors/{id}/following/ returns 200."""
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_following_list_page_shows_followed_authors(self):
+        """Following list page shows authors being followed."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "Bob")
+
+    def test_following_list_page_empty_message(self):
+        """Following list page shows message when not following anyone."""
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "Not following anyone yet")
+
+    # --- Web UI: Followers list page ---
+
+    def test_followers_list_page_loads(self):
+        """Followers list page at /authors/{id}/followers/ returns 200."""
+        response = self.client.get(
+            reverse("web_followers_list", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_followers_list_page_shows_followers(self):
+        """Followers list page shows follower authors."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.get(
+            reverse("web_followers_list", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(response, "Alice")
+
+    # --- Stream / My Feed ---
+
+    def test_stream_requires_login(self):
+        """Stream page redirects to login when not authenticated."""
+        response = self.client.get("/stream/")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login/", response.url)
+
+    def test_stream_shows_followed_authors_entries(self):
+        """Stream shows entries from followed authors."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Bob Public Post")
+
+    def test_stream_excludes_unfollowed_authors(self):
+        """Stream does NOT show entries from unfollowed authors."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Carol Public Post")
+
+    def test_stream_empty_when_not_following_anyone(self):
+        """Stream shows empty message when not following anyone."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "No entries yet")
+
+    def test_stream_updates_after_follow(self):
+        """Stream updates after following a new author."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Carol Public Post")
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Carol Public Post")
+
+    def test_stream_updates_after_unfollow(self):
+        """Stream removes entries after unfollowing an author."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Bob Public Post")
+        Follow.objects.filter(follower=self.author_a, following=self.author_b).delete()
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Bob Public Post")
+
+    # --- Navigation ---
+
+    def test_nav_has_my_feed_link_when_authenticated(self):
+        """Nav bar shows 'My Feed' link when logged in."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, "/stream/")
+        self.assertContains(response, "My Feed")
+
+    def test_nav_no_my_feed_link_when_anonymous(self):
+        """Nav bar does NOT show 'My Feed' link when not logged in."""
+        response = self.client.get("/")
+        self.assertNotContains(response, "My Feed")

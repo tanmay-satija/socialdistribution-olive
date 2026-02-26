@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}My Feed{% endblock %}
+{% block content %}
+<div class="timeline">
+    <h2>My Feed</h2>
+    <p class="timeline-subtitle">Entries from authors you follow</p>
+    {% for entry in entries %}
+    <article class="timeline-entry">
+        <h3><a href="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a></h3>
+        <p class="meta">
+            by <a href="{% url 'web_profile' author_serial=entry.author.id %}">{{ entry.author.displayName|default:entry.author.id }}</a>
+            · {{ entry.published|date:"Y-m-d H:i" }}
+        </p>
+        {% if entry.description %}
+        <p class="timeline-description">{{ entry.description }}</p>
+        {% endif %}
+        {% if entry.is_image %}
+        <figure>
+            <img src="/api/authors/{{ entry.author.id }}/entries/{{ entry.id }}/image/" alt="{{ entry.description|default:entry.title }}">
+        </figure>
+        {% else %}
+        <div class="entry-content">{{ entry.content|truncatewords:50|linebreaks }}</div>
+        {% endif %}
+    </article>
+    {% empty %}
+    <p class="timeline-empty">No entries yet. Follow some authors to see their entries here!</p>
+    {% endfor %}
+
+    {% if paginator.num_pages > 1 %}
+    <div class="pagination">
+        {% if page_obj.has_previous %}
+        <a href="?page={{ page_obj.previous_page_number }}" class="btn btn-small">&laquo; Prev</a>
+        {% endif %}
+        <span class="pagination-info">Page {{ page_obj.number }} of {{ paginator.num_pages }}</span>
+        {% if page_obj.has_next %}
+        <a href="?page={{ page_obj.next_page_number }}" class="btn btn-small">Next &raquo;</a>
+        {% endif %}
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
