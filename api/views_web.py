@@ -205,12 +205,10 @@ def entry_edit(request, author_serial, entry_serial):
 @require_http_methods(["POST"])
 def follow_toggle(request, author_serial):
     """
-    US 6.1 + 6.3: Toggle follow request / unfollow via POST.
+    US 6.1 + 6.3 + 6.5: Toggle follow request / unfollow via POST.
 
     POST param 'action' = 'follow' | 'unfollow' | 'cancel_request'.
-    - follow: creates a pending FollowRequest (target must approve).
-    - unfollow: removes the Follow and any FollowRequest.
-    - cancel_request: withdraws a pending FollowRequest.
+    POST param 'next' = optional URL to redirect to after the action.
     """
     target = get_object_or_404(Author, id=author_serial)
     me = _get_author_for_user(request.user)
@@ -233,6 +231,9 @@ def follow_toggle(request, author_serial):
         FollowRequest.objects.filter(
             actor=me, object=target, status=FollowRequest.STATUS_PENDING,
         ).delete()
+    next_url = request.POST.get("next", "")
+    if next_url and next_url.startswith("/"):
+        return redirect(next_url)
     return redirect("web_profile", author_serial=author_serial)
 
 
