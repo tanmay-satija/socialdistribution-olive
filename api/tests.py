@@ -2124,3 +2124,235 @@ class UserStory6_6FriendsTests(TestCase):
             reverse("web_profile", kwargs={"author_serial": self.author_b.id})
         )
         self.assertContains(resp, "2 friends")
+
+
+class VisibilityPublicTestCase(TestCase):
+    """
+    User story: As an author, I want to be able to make my entries "public",
+    so that everyone can see them.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(
+            username="author_user",
+            password="testpass123",
+        )
+        self.author = Author.objects.create(
+            displayName="Visibility Author",
+            user=self.user,
+        )
+
+    # --- API POST: create entry with visibility ---
+
+    def test_api_create_public_entry(self):
+        """POST /api/authors/{id}/entries/ creates a public entry."""
+        self.client.login(username="author_user", password="testpass123")
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.post(
+            url,
+            data='{"title":"My Public Post","content":"Hello world","visibility":"PUBLIC"}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        data = response.json()
+        self.assertEqual(data["type"], "entry")
+        self.assertEqual(data["title"], "My Public Post")
+        self.assertEqual(data["visibility"], "PUBLIC")
+        # Entry exists in DB
+        self.assertEqual(Entry.objects.filter(author=self.author).count(), 1)
+
+    def test_api_create_entry_defaults_to_public(self):
+        """POST without visibility field defaults to PUBLIC."""
+        self.client.login(username="author_user", password="testpass123")
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.post(
+            url,
+            data='{"title":"Default Vis","content":"test"}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        entry = Entry.objects.get(author=self.author)
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_api_create_entry_invalid_visibility_defaults_public(self):
+        """POST with invalid visibility defaults to PUBLIC."""
+        self.client.login(username="author_user", password="testpass123")
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.post(
+            url,
+            data='{"title":"Bad Vis","content":"test","visibility":"INVALID"}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        entry = Entry.objects.get(author=self.author)
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_api_create_entry_requires_auth(self):
+        """POST /api/authors/{id}/entries/ requires authentication."""
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.post(
+            url,
+            data='{"title":"Anon Post","content":"Should fail"}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Entry.objects.count(), 0)
+
+    def test_api_create_entry_forbidden_for_wrong_user(self):
+        """POST is forbidden for a user who is not the author or staff."""
+        other_user = User.objects.create_user(username="other", password="pass")
+        self.client.login(username="other", password="pass")
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.post(
+            url,
+            data='{"title":"Hijack","content":"Not allowed"}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Entry.objects.count(), 0)
+
+    # --- Public entries are visible to everyone ---
+
+    def test_public_entry_visible_to_unauthenticated(self):
+        """Public entries appear in API listing without authentication."""
+        Entry.objects.create(
+            author=self.author,
+            title="Public Post",
+            content="Everyone sees this",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        # Not logged in
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(len(data["src"]), 1)
+        self.assertEqual(data["src"][0]["title"], "Public Post")
+
+    def test_non_public_entries_excluded_from_unauthenticated_listing(self):
+        """Friends-only and unlisted entries do NOT appear in unauthenticated API listing."""
+        Entry.objects.create(
+            author=self.author,
+            title="Public",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        Entry.objects.create(
+            author=self.author,
+            title="Friends Only",
+            visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        Entry.objects.create(
+            author=self.author,
+            title="Unlisted",
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.get(url)
+        data = response.json()
+        self.assertEqual(len(data["src"]), 1)
+        self.assertEqual(data["src"][0]["title"], "Public")
+
+    def test_public_entry_visible_on_profile_page(self):
+        """Public entry appears on the author's profile page for anyone."""
+        Entry.objects.create(
+            author=self.author,
+            title="Profile Public",
+            content="Visible on profile",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        response = self.client.get(f"/authors/{self.author.id}/")
+        self.assertContains(response, "Profile Public")
+
+    def test_public_entry_detail_accessible_to_anyone(self):
+        """Public entry detail page accessible without authentication."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Detail Public",
+            content="Anyone can see",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        response = self.client.get(f"/authors/{self.author.id}/entries/{entry.id}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Detail Public")
+
+    def test_api_entry_detail_accessible_to_anyone(self):
+        """GET /api/authors/{id}/entries/{id}/ returns public entry without auth."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="API Detail Public",
+            content="API access",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        response = self.client.get(
+            f"/api/authors/{self.author.id}/entries/{entry.id}/"
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["title"], "API Detail Public")
+        self.assertEqual(data["visibility"], "PUBLIC")
+
+    # --- Visibility field in API response ---
+
+    def test_visibility_field_in_entry_response(self):
+        """Entry API response includes the visibility field."""
+        Entry.objects.create(
+            author=self.author,
+            title="Has Visibility",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.get(url)
+        data = response.json()
+        entry_data = data["src"][0]
+        self.assertIn("visibility", entry_data)
+        self.assertEqual(entry_data["visibility"], "PUBLIC")
+
+    # --- Web form visibility selector ---
+
+    def test_web_form_creates_public_entry(self):
+        """Web form creates entry with PUBLIC visibility when selected."""
+        self.client.login(username="author_user", password="testpass123")
+        url = f"/authors/{self.author.id}/entries/new/"
+        response = self.client.post(url, {
+            "title": "Form Public",
+            "description": "",
+            "content": "Created via form",
+            "contentType": "text/plain",
+            "visibility": "PUBLIC",
+        })
+        self.assertEqual(response.status_code, 302)
+        entry = Entry.objects.get(author=self.author)
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_PUBLIC)
+        self.assertEqual(entry.title, "Form Public")
+
+    def test_web_form_creates_unlisted_entry(self):
+        """Web form creates entry with UNLISTED visibility when selected."""
+        self.client.login(username="author_user", password="testpass123")
+        url = f"/authors/{self.author.id}/entries/new/"
+        response = self.client.post(url, {
+            "title": "Form Unlisted",
+            "description": "",
+            "content": "Unlisted content",
+            "contentType": "text/plain",
+            "visibility": "UNLISTED",
+        })
+        self.assertEqual(response.status_code, 302)
+        entry = Entry.objects.get(author=self.author)
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_UNLISTED)
+
+    def test_web_form_creates_friends_entry(self):
+        """Web form creates entry with FRIENDS visibility when selected."""
+        self.client.login(username="author_user", password="testpass123")
+        url = f"/authors/{self.author.id}/entries/new/"
+        response = self.client.post(url, {
+            "title": "Form Friends",
+            "description": "",
+            "content": "Friends only",
+            "contentType": "text/plain",
+            "visibility": "FRIENDS",
+        })
+        self.assertEqual(response.status_code, 302)
+        entry = Entry.objects.get(author=self.author)
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_FRIENDS)
+
