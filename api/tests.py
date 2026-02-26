@@ -290,3 +290,202 @@ class UserStory7WebProfileTests(AuthorAndEntryTestBase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.url.startswith("/login/"))
+
+
+class UserStory5_1ShareableLinkTests(TestCase):
+    """
+    US 5.1: As a reader, I can get a link to a public or unlisted entry,
+    so I can send it to my friends over email, discord, slack, etc.
+
+    Tests verify:
+    - Public entries are accessible by direct link (web UI and API).
+    - Unlisted entries are accessible by direct link (web UI and API).
+    - Friends-only entries are NOT accessible by direct link.
+    - Deleted entries are NOT accessible by direct link.
+    - Entry detail page contains a shareable link input and copy button.
+    - Profile page entry cards link to detail page and have copy-link buttons.
+    - The API returns a 'web' field with the shareable HTML URL.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.author = Author.objects.create(
+            displayName="Share Author",
+            github="https://github.com/shareauthor",
+        )
+        self.public_entry = Entry.objects.create(
+            author=self.author,
+            title="Public Post",
+            content="Visible to everyone",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.unlisted_entry = Entry.objects.create(
+            author=self.author,
+            title="Unlisted Post",
+            content="Only via direct link",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.friends_entry = Entry.objects.create(
+            author=self.author,
+            title="Friends Only Post",
+            content="Secret stuff",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.deleted_entry = Entry.objects.create(
+            author=self.author,
+            title="Deleted Post",
+            content="Gone",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_DELETED,
+        )
+
+    def _web_entry_url(self, entry):
+        return reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author.id),
+            "entry_serial": str(entry.id),
+        })
+
+    def _api_entry_url(self, entry):
+        return _api(f"/authors/{self.author.id}/entries/{entry.id}/")
+
+    # --- Public entry: accessible by direct link ---
+
+    def test_public_entry_accessible_by_web_link(self):
+        """Unauthenticated reader can view a public entry at its web URL."""
+        response = self.client.get(self._web_entry_url(self.public_entry))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Public Post")
+        self.assertContains(response, "Visible to everyone")
+
+    def test_public_entry_accessible_by_api_link(self):
+        """Unauthenticated reader can get a public entry via the API."""
+        response = self.client.get(self._api_entry_url(self.public_entry))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "entry")
+        self.assertEqual(data["title"], "Public Post")
+
+    def test_public_entry_api_has_web_field(self):
+        """API response for public entry includes 'web' with the shareable HTML URL."""
+        response = self.client.get(self._api_entry_url(self.public_entry))
+        data = response.json()
+        self.assertIn("web", data)
+        self.assertIn(str(self.public_entry.id), data["web"])
+        self.assertTrue(data["web"].startswith("http"))
+
+    # --- Unlisted entry: accessible by direct link ---
+
+    def test_unlisted_entry_accessible_by_web_link(self):
+        """Unauthenticated reader can view an unlisted entry at its web URL."""
+        response = self.client.get(self._web_entry_url(self.unlisted_entry))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Unlisted Post")
+        self.assertContains(response, "Only via direct link")
+
+    def test_unlisted_entry_accessible_by_api_link(self):
+        """Unauthenticated reader can get an unlisted entry via the API."""
+        response = self.client.get(self._api_entry_url(self.unlisted_entry))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["title"], "Unlisted Post")
+
+    def test_unlisted_entry_api_has_web_field(self):
+        """API response for unlisted entry includes 'web' with shareable URL."""
+        response = self.client.get(self._api_entry_url(self.unlisted_entry))
+        data = response.json()
+        self.assertIn("web", data)
+        self.assertIn(str(self.unlisted_entry.id), data["web"])
+
+    def test_unlisted_not_in_public_entries_list(self):
+        """Unlisted entries do NOT appear in the public entries list API."""
+        response = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
+        data = response.json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Public Post", titles)
+        self.assertNotIn("Unlisted Post", titles)
+
+    # --- Friends-only entry: NOT accessible by link ---
+
+    def test_friends_entry_not_accessible_by_web_link(self):
+        """Unauthenticated reader cannot view a friends-only entry by web URL."""
+        response = self.client.get(self._web_entry_url(self.friends_entry))
+        self.assertNotEqual(response.status_code, 200)
+
+    def test_friends_entry_not_accessible_by_api_link(self):
+        """Friends-only entry returns 404 via the API for unauthenticated reader."""
+        response = self.client.get(self._api_entry_url(self.friends_entry))
+        self.assertEqual(response.status_code, 404)
+
+    # --- Deleted entry: NOT accessible by link ---
+
+    def test_deleted_entry_not_accessible_by_web_link(self):
+        """Unauthenticated reader cannot view a deleted entry by web URL."""
+        response = self.client.get(self._web_entry_url(self.deleted_entry))
+        self.assertNotEqual(response.status_code, 200)
+
+    def test_deleted_entry_not_accessible_by_api_link(self):
+        """Deleted entry returns 404 via the API."""
+        response = self.client.get(self._api_entry_url(self.deleted_entry))
+        self.assertEqual(response.status_code, 404)
+
+    # --- UI: share affordances on entry detail page ---
+
+    def test_entry_detail_has_share_input(self):
+        """Entry detail page contains a read-only input with the shareable URL."""
+        response = self.client.get(self._web_entry_url(self.public_entry))
+        self.assertContains(response, 'id="share-link"')
+        self.assertContains(response, str(self.public_entry.id))
+
+    def test_entry_detail_has_copy_button(self):
+        """Entry detail page has a 'Copy link' button."""
+        response = self.client.get(self._web_entry_url(self.public_entry))
+        self.assertContains(response, "Copy link")
+        self.assertContains(response, 'id="copy-link-btn"')
+
+    def test_unlisted_detail_also_has_share_bar(self):
+        """Unlisted entry detail page also has the share bar."""
+        response = self.client.get(self._web_entry_url(self.unlisted_entry))
+        self.assertContains(response, 'id="share-link"')
+        self.assertContains(response, "Copy link")
+
+    def test_share_link_is_full_url(self):
+        """The share link input contains a full http URL to the entry."""
+        response = self.client.get(self._web_entry_url(self.public_entry))
+        content = response.content.decode()
+        self.assertIn(f"/authors/{self.author.id}/entries/{self.public_entry.id}/", content)
+        self.assertIn("http", content)
+
+    # --- UI: profile page has copy-link buttons ---
+
+    def test_profile_page_has_copy_link_buttons(self):
+        """Profile page shows copy-link buttons for public entries."""
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertContains(response, "btn-copy-link")
+
+    def test_profile_page_entry_titles_link_to_detail(self):
+        """Profile page entry titles link to the entry detail page."""
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        )
+        expected_url = self._web_entry_url(self.public_entry)
+        self.assertContains(response, expected_url)
+
+    # --- Entry detail has back link to profile ---
+
+    def test_entry_detail_links_back_to_profile(self):
+        """Entry detail page has a link back to the author's profile."""
+        response = self.client.get(self._web_entry_url(self.public_entry))
+        profile_url = reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        self.assertContains(response, profile_url)
+
+    def test_entry_detail_shows_visibility_badge(self):
+        """Entry detail page shows a visibility badge (PUBLIC or UNLISTED)."""
+        response = self.client.get(self._web_entry_url(self.public_entry))
+        self.assertContains(response, "PUBLIC")
+        response2 = self.client.get(self._web_entry_url(self.unlisted_entry))
+        self.assertContains(response2, "UNLISTED")

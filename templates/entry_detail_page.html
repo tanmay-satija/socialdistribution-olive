@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}{{ entry.title|default:"Entry" }} - {{ profile_author.displayName|default:profile_author.id }}{% endblock %}
+{% block content %}
+<article class="entry-detail">
+  <h2>{{ entry.title|default:"(no title)" }}</h2>
+  <p class="meta">
+    By <a href="{% url 'web_profile' author_serial=profile_author.id %}">{{ profile_author.displayName|default:profile_author.id }}</a>
+    · {{ entry.published|date:"Y-m-d H:i" }}
+    · <span class="badge badge-{{ entry.visibility|lower }}">{{ entry.visibility }}</span>
+  </p>
+
+  <div class="share-bar" aria-label="Share this entry">
+    <label for="share-link" class="share-label">Link</label>
+    <input type="text" id="share-link" class="share-input" readonly
+           value="{{ request.scheme }}://{{ request.get_host }}{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}">
+    <button type="button" id="copy-link-btn" class="btn btn-small">Copy link</button>
+  </div>
+
+  {% if entry.description %}
+  <p class="entry-description">{{ entry.description }}</p>
+  {% endif %}
+
+  <div class="entry-body">
+    {% if entry.is_image %}
+    <figure>
+      <img src="/api/authors/{{ profile_author.id }}/entries/{{ entry.id }}/image/"
+           alt="{{ entry.description|default:entry.title }}">
+    </figure>
+    {% elif entry.contentType == "text/markdown" %}
+    <div class="entry-content markdown">{{ entry.content|linebreaks }}</div>
+    {% else %}
+    <div class="entry-content">{{ entry.content|linebreaks }}</div>
+    {% endif %}
+  </div>
+
+  <nav class="entry-nav">
+    <a href="{% url 'web_profile' author_serial=profile_author.id %}">← Back to profile</a>
+    {% if can_edit %}
+    <a href="{% url 'web_entry_edit' author_serial=profile_author.id entry_serial=entry.id %}">Edit</a>
+    {% endif %}
+  </nav>
+</article>
+<script>
+(function () {
+  var btn = document.getElementById("copy-link-btn");
+  var input = document.getElementById("share-link");
+  if (!btn || !input) return;
+  btn.addEventListener("click", function () {
+    input.select();
+    input.setSelectionRange(0, input.value.length);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(input.value).then(function () {
+        btn.textContent = "Copied!";
+        setTimeout(function () { btn.textContent = "Copy link"; }, 2000);
+      });
+    } else {
+      document.execCommand("copy");
+      btn.textContent = "Copied!";
+      setTimeout(function () { btn.textContent = "Copy link"; }, 2000);
+    }
+  });
+})();
+</script>
+{% endblock %}

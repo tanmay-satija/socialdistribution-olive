@@ -141,7 +141,8 @@ def author_entry_detail(request, author_serial, entry_serial):
     entry = get_object_or_404(Entry, author=author, id=entry_serial)
     if request.method == "GET":
         req_author = _get_request_author(request)
-        if entry.visibility != Entry.VISIBILITY_PUBLIC and (req_author is None or req_author.pk != author.pk):
+        is_author = req_author is not None and req_author.pk == author.pk
+        if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author:
             return JsonResponse({"detail": "Not found or not allowed"}, status=404)
         return JsonResponse(build_entry_obj(entry, request, include_comments_likes=True))
     if request.method == "PUT":

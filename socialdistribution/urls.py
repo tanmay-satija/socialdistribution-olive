@@ -13,6 +13,7 @@ from api.views_web import (
     profile_view,
     profile_edit,
     entry_create,
+    entry_detail,
     entry_edit,
     SocialLoginView,
 )
@@ -26,6 +27,7 @@ urlpatterns = [
     path("authors/<str:author_serial>/", profile_view, name="web_profile"),
     path("authors/<str:author_serial>/edit/", profile_edit, name="web_profile_edit"),
     path("authors/<str:author_serial>/entries/new/", entry_create, name="web_entry_create"),
+    path("authors/<str:author_serial>/entries/<str:entry_serial>/", entry_detail, name="web_entry_detail"),
     path("authors/<str:author_serial>/entries/<str:entry_serial>/edit/", entry_edit, name="web_entry_edit"),
     path("admin/", admin.site.urls),
     path("api/", include("api.urls")),

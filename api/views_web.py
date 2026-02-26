@@ -97,6 +97,29 @@ def entry_create(request, author_serial):
     })
 
 
+def entry_detail(request, author_serial, entry_serial):
+    """
+    Public entry detail page: accessible by anyone for PUBLIC and UNLISTED entries.
+
+    US 5.1: As a reader, I can get a link to a public or unlisted entry,
+    so I can send it to my friends over email, discord, slack, etc.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, author=author, id=entry_serial)
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED):
+        return render(request, "entry_not_available.html", {"profile_author": author}, status=403)
+    can_edit = (
+        request.user.is_authenticated
+        and _get_author_for_user(request.user)
+        and _get_author_for_user(request.user).pk == author.pk
+    )
+    return render(request, "entry_detail_page.html", {
+        "profile_author": author,
+        "entry": entry,
+        "can_edit": can_edit,
+    })
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def entry_edit(request, author_serial, entry_serial):

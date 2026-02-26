@@ -21,7 +21,12 @@
     <h3>Public entries</h3>
     {% for entry in entries %}
     <article class="entry">
-        <h4>{{ entry.title|default:"(no title)" }}</h4>
+        <div class="entry-header">
+            <h4><a href="{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a></h4>
+            <button type="button" class="btn btn-small btn-copy-link"
+                    data-link="{{ request.scheme }}://{{ request.get_host }}{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}"
+                    title="Copy link to this entry">Copy link</button>
+        </div>
         <p class="meta">{{ entry.contentType }} · {{ entry.published|date:"Y-m-d H:i" }} · {{ entry.visibility }}</p>
         {% if entry.is_image %}
         <figure>
@@ -38,4 +43,28 @@
     <p>No public entries yet.</p>
     {% endfor %}
 </section>
+<script>
+(function () {
+  document.querySelectorAll(".btn-copy-link").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var link = btn.getAttribute("data-link");
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(function () {
+          btn.textContent = "Copied!";
+          setTimeout(function () { btn.textContent = "Copy link"; }, 2000);
+        });
+      } else {
+        var tmp = document.createElement("input");
+        tmp.value = link;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand("copy");
+        document.body.removeChild(tmp);
+        btn.textContent = "Copied!";
+        setTimeout(function () { btn.textContent = "Copy link"; }, 2000);
+      }
+    });
+  });
+})();
+</script>
 {% endblock %}

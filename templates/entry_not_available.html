@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Entry not available{% endblock %}
+{% block content %}
+<h2>Entry not available</h2>
+<p>This entry is not publicly available. It may be friends-only or deleted.</p>
+<p><a href="{% url 'web_profile' author_serial=profile_author.id %}">← Back to {{ profile_author.displayName|default:"author" }}'s profile</a></p>
+{% endblock %}

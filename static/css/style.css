@@ -271,3 +271,123 @@ header h1 a {
     white-space: pre-wrap;
     word-wrap: break-word;
 }
+
+/* US 5.1: Share bar on entry detail page */
+.share-bar {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    margin: 1rem 0 1.5rem;
+    padding: 0.75rem;
+    background: #f7f7f8;
+    border: 1px solid #e0e0e0;
+    border-radius: 6px;
+}
+
+.share-label {
+    font-weight: 500;
+    font-size: 0.85rem;
+    color: #555;
+    white-space: nowrap;
+}
+
+.share-input {
+    flex: 1;
+    padding: 0.35rem 0.5rem;
+    font-size: 0.85rem;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    background: #fff;
+    color: #333;
+    font-family: inherit;
+}
+
+.btn-small {
+    padding: 0.25rem 0.6rem;
+    font-size: 0.8rem;
+    border: none;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+/* US 5.1: Entry header with copy-link on profile page */
+.entry-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+}
+
+.entry-header h4 {
+    margin: 0;
+    flex: 1;
+}
+
+.btn-copy-link {
+    flex-shrink: 0;
+    background: #f0f0f0;
+    color: #555;
+    border: 1px solid #ccc;
+    transition: border-color 0.15s, color 0.15s;
+}
+
+.btn-copy-link:hover {
+    border-color: #0077cc;
+    color: #0077cc;
+    background: #f0f0f0;
+}
+
+/* Visibility badges */
+.badge {
+    display: inline-block;
+    padding: 0.1rem 0.4rem;
+    font-size: 0.75rem;
+    border-radius: 3px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.badge-public {
+    background: #e6f4ea;
+    color: #1e7e34;
+}
+
+.badge-unlisted {
+    background: #fff3cd;
+    color: #856404;
+}
+
+/* Entry detail page */
+.entry-detail {
+    margin-top: 1rem;
+}
+
+.entry-detail .entry-body {
+    margin: 1.5rem 0;
+}
+
+.entry-detail .entry-body img {
+    max-width: 100%;
+    height: auto;
+}
+
+.entry-detail .entry-content {
+    white-space: pre-wrap;
+    word-wrap: break-word;
+}
+
+.entry-nav {
+    margin-top: 2rem;
+    padding-top: 1rem;
+    border-top: 1px solid #eee;
+}
+
+.entry-nav a {
+    margin-right: 1rem;
+}
+
+.meta {
+    color: #666;
+    font-size: 0.9rem;
+}
