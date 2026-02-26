@@ -1389,3 +1389,181 @@ class UserStory6_3FollowApprovalTests(TestCase):
         self.client.login(username="alice", password="pass123")
         response = self.client.get("/stream/")
         self.assertNotContains(response, "Bob Post")
+
+
+class UserStory6_4FollowRequestNotificationTests(TestCase):
+    """
+    US 6.4: As an author, I want to know if I have "follow requests,"
+    so I can approve them.
+
+    Tests verify:
+    - Nav bar shows "Requests" link with badge count on EVERY page when pending requests exist.
+    - Nav bar shows "Requests" link without badge when no pending requests.
+    - Badge count updates after approving/denying requests.
+    - Badge is NOT visible to anonymous users.
+    - Badge is visible on home, explore, stream, profile, and entry detail pages.
+    - Context processor provides the count correctly.
+    - "Requests" link goes to the follow requests page.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+    # --- Nav badge appears on every page when pending requests exist ---
+
+    def test_nav_badge_on_home_page(self):
+        """Nav badge with count appears on home page when pending requests exist."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, "nav-badge")
+        self.assertContains(response, "nav-requests-active")
+        self.assertContains(response, ">1</span>")
+
+    def test_nav_badge_on_explore_page(self):
+        """Nav badge appears on the explore page."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/public/")
+        self.assertContains(response, "nav-badge")
+
+    def test_nav_badge_on_stream_page(self):
+        """Nav badge appears on the stream page."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "nav-badge")
+
+    def test_nav_badge_on_other_profile(self):
+        """Nav badge appears when viewing another author's profile."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "nav-badge")
+
+    def test_nav_badge_on_own_profile(self):
+        """Nav badge appears on own profile page."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(response, "nav-badge")
+
+    def test_nav_badge_on_follow_requests_page(self):
+        """Nav badge appears on the follow requests page itself."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(reverse("web_follow_requests"))
+        self.assertContains(response, "nav-badge")
+
+    # --- Badge count is accurate ---
+
+    def test_badge_shows_correct_count(self):
+        """Badge shows correct count when multiple pending requests exist."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        FollowRequest.objects.create(actor=self.author_c, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, ">2</span>")
+
+    def test_badge_excludes_non_pending(self):
+        """Badge only counts PENDING requests, not accepted or denied."""
+        FollowRequest.objects.create(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_ACCEPTED,
+        )
+        FollowRequest.objects.create(
+            actor=self.author_c, object=self.author_b, status=FollowRequest.STATUS_DENIED,
+        )
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertNotContains(response, "nav-badge")
+
+    # --- No badge when no pending requests ---
+
+    def test_no_badge_when_zero_pending(self):
+        """Nav shows Requests link but no badge when no pending requests."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, "Requests")
+        self.assertNotContains(response, "nav-badge")
+        self.assertNotContains(response, "nav-requests-active")
+
+    # --- Badge disappears after approval ---
+
+    def test_badge_disappears_after_approve(self):
+        """Badge disappears after the only pending request is approved."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, "nav-badge")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "approve",
+        })
+        response = self.client.get("/")
+        self.assertNotContains(response, "nav-badge")
+
+    def test_badge_disappears_after_deny(self):
+        """Badge disappears after the only pending request is denied."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "deny",
+        })
+        response = self.client.get("/")
+        self.assertNotContains(response, "nav-badge")
+
+    def test_badge_count_decrements(self):
+        """Badge count decreases from 2 to 1 after approving one request."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        FollowRequest.objects.create(actor=self.author_c, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, ">2</span>")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "approve",
+        })
+        response = self.client.get("/")
+        self.assertContains(response, ">1</span>")
+
+    # --- Anonymous users ---
+
+    def test_no_requests_link_for_anonymous(self):
+        """Anonymous users do NOT see the Requests nav link."""
+        response = self.client.get("/")
+        self.assertNotContains(response, "nav-requests")
+
+    def test_no_badge_for_anonymous(self):
+        """Anonymous users do NOT see any badge even if requests exist."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        response = self.client.get("/")
+        self.assertNotContains(response, "nav-badge")
+
+    # --- Requests link points to follow requests page ---
+
+    def test_requests_link_goes_to_follow_requests_page(self):
+        """Requests nav link points to /follow-requests/."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, reverse("web_follow_requests"))
+
+    # --- User with no author profile ---
+
+    def test_no_badge_when_user_has_no_author(self):
+        """User without an author profile sees Requests link but no badge."""
+        User.objects.create_user(username="noauthor", password="pass123")
+        self.client.login(username="noauthor", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, "Requests")
+        self.assertNotContains(response, "nav-badge")
