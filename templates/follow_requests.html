@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Follow Requests{% endblock %}
+{% block content %}
+<div class="follow-requests-page">
+    <h2>Follow Requests</h2>
+    {% if pending_requests %}
+    <ul class="follow-requests-list">
+        {% for fr in pending_requests %}
+        <li class="follow-request-card">
+            <div class="follow-request-info">
+                <a href="{% url 'web_profile' author_serial=fr.actor.id %}" class="follow-request-author">
+                    {% if fr.actor.profileImage %}
+                    <img src="{{ fr.actor.profileImage }}" alt="" class="follow-request-avatar">
+                    {% else %}
+                    <div class="follow-request-avatar-placeholder"></div>
+                    {% endif %}
+                    <span class="follow-request-name">{{ fr.actor.displayName|default:fr.actor.id }}</span>
+                </a>
+                <span class="follow-request-date">{{ fr.created|date:"Y-m-d H:i" }}</span>
+            </div>
+            <div class="follow-request-actions">
+                <form method="post" action="{% url 'web_follow_requests' %}" class="inline-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="actor_id" value="{{ fr.actor.id }}">
+                    <input type="hidden" name="decision" value="approve">
+                    <button type="submit" class="btn btn-approve">Approve</button>
+                </form>
+                <form method="post" action="{% url 'web_follow_requests' %}" class="inline-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="actor_id" value="{{ fr.actor.id }}">
+                    <input type="hidden" name="decision" value="deny">
+                    <button type="submit" class="btn btn-deny">Deny</button>
+                </form>
+            </div>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="follow-empty">No pending follow requests.</p>
+    {% endif %}
+</div>
+{% endblock %}

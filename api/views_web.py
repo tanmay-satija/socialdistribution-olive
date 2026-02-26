@@ -13,7 +13,7 @@ from django.core.paginator import Paginator
 from django.shortcuts import render, redirect, get_object_or_404
 from django.views.decorators.http import require_http_methods
 
-from .models import Author, Entry, Follow
+from .models import Author, Entry, Follow, FollowRequest
 
 User = get_user_model()
 
@@ -68,18 +68,30 @@ def profile_view(request, author_serial):
     me = _get_author_for_user(request.user) if request.user.is_authenticated else None
     can_edit = me is not None and me.pk == author.pk
     is_following = False
+    has_pending_request = False
     if me and me.pk != author.pk:
         is_following = Follow.objects.filter(follower=me, following=author).exists()
+        if not is_following:
+            has_pending_request = FollowRequest.objects.filter(
+                actor=me, object=author, status=FollowRequest.STATUS_PENDING,
+            ).exists()
     followers_count = Follow.objects.filter(following=author).count()
     following_count = Follow.objects.filter(follower=author).count()
+    pending_requests_count = 0
+    if can_edit:
+        pending_requests_count = FollowRequest.objects.filter(
+            object=author, status=FollowRequest.STATUS_PENDING,
+        ).count()
     return render(request, "profile.html", {
         "profile_author": author,
         "entries": entries,
         "can_edit": can_edit,
         "is_following": is_following,
+        "has_pending_request": has_pending_request,
         "show_follow_btn": me is not None and me.pk != author.pk,
         "followers_count": followers_count,
         "following_count": following_count,
+        "pending_requests_count": pending_requests_count,
     })
 
 
@@ -193,9 +205,12 @@ def entry_edit(request, author_serial, entry_serial):
 @require_http_methods(["POST"])
 def follow_toggle(request, author_serial):
     """
-    US 6.1: Toggle follow/unfollow via POST from the profile page.
+    US 6.1 + 6.3: Toggle follow request / unfollow via POST.
 
-    POST param 'action' = 'follow' | 'unfollow'.
+    POST param 'action' = 'follow' | 'unfollow' | 'cancel_request'.
+    - follow: creates a pending FollowRequest (target must approve).
+    - unfollow: removes the Follow and any FollowRequest.
+    - cancel_request: withdraws a pending FollowRequest.
     """
     target = get_object_or_404(Author, id=author_serial)
     me = _get_author_for_user(request.user)
@@ -203,9 +218,21 @@ def follow_toggle(request, author_serial):
         return redirect("web_profile", author_serial=author_serial)
     action = request.POST.get("action", "")
     if action == "follow":
-        Follow.objects.get_or_create(follower=me, following=target)
+        if not Follow.objects.filter(follower=me, following=target).exists():
+            fr, created = FollowRequest.objects.get_or_create(
+                actor=me, object=target,
+                defaults={"status": FollowRequest.STATUS_PENDING},
+            )
+            if not created and fr.status == FollowRequest.STATUS_DENIED:
+                fr.status = FollowRequest.STATUS_PENDING
+                fr.save()
     elif action == "unfollow":
         Follow.objects.filter(follower=me, following=target).delete()
+        FollowRequest.objects.filter(actor=me, object=target).delete()
+    elif action == "cancel_request":
+        FollowRequest.objects.filter(
+            actor=me, object=target, status=FollowRequest.STATUS_PENDING,
+        ).delete()
     return redirect("web_profile", author_serial=author_serial)
 
 
@@ -240,6 +267,42 @@ def followers_list_view(request, author_serial):
         "profile_author": author,
         "follower_authors": follower_authors,
         "is_own": is_own,
+    })
+
+
+@login_required
+def follow_requests_view(request):
+    """
+    US 6.3: Show pending follow requests for the logged-in author.
+    Approve or deny via POST.
+    """
+    me = _get_author_for_user(request.user)
+    if me is None:
+        return render(request, "no_profile.html")
+    if request.method == "POST":
+        request_actor_id = request.POST.get("actor_id", "")
+        decision = request.POST.get("decision", "")
+        try:
+            actor = Author.objects.get(id=request_actor_id)
+        except (Author.DoesNotExist, ValueError):
+            return redirect("web_follow_requests")
+        fr = FollowRequest.objects.filter(
+            actor=actor, object=me, status=FollowRequest.STATUS_PENDING,
+        ).first()
+        if fr:
+            if decision == "approve":
+                fr.status = FollowRequest.STATUS_ACCEPTED
+                fr.save()
+                Follow.objects.get_or_create(follower=actor, following=me)
+            elif decision == "deny":
+                fr.status = FollowRequest.STATUS_DENIED
+                fr.save()
+        return redirect("web_follow_requests")
+    pending = FollowRequest.objects.filter(
+        object=me, status=FollowRequest.STATUS_PENDING,
+    ).select_related("actor")
+    return render(request, "follow_requests.html", {
+        "pending_requests": pending,
     })
 
 

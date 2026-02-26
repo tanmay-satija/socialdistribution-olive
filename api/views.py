@@ -13,7 +13,7 @@ from django.http import JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.shortcuts import get_object_or_404
 
-from .models import Author, Entry, Follow
+from .models import Author, Entry, Follow, FollowRequest
 from .utils import build_author_obj, build_entry_obj
 
 User = get_user_model()
@@ -255,10 +255,23 @@ def following_detail(request, author_serial, foreign_author_id):
             return JsonResponse({"detail": "Authentication required."}, status=403)
         if author.pk == target.pk:
             return JsonResponse({"detail": "Cannot follow yourself."}, status=400)
-        Follow.objects.get_or_create(follower=author, following=target)
+        if Follow.objects.filter(follower=author, following=target).exists():
+            return JsonResponse({
+                "type": "follow",
+                "summary": f"{author.displayName} already follows {target.displayName}",
+                "actor": build_author_obj(author, request),
+                "object": build_author_obj(target, request),
+            }, status=200)
+        fr, created = FollowRequest.objects.get_or_create(
+            actor=author, object=target,
+            defaults={"status": FollowRequest.STATUS_PENDING},
+        )
+        if not created and fr.status == FollowRequest.STATUS_DENIED:
+            fr.status = FollowRequest.STATUS_PENDING
+            fr.save()
         return JsonResponse({
             "type": "follow",
-            "summary": f"{author.displayName} follows {target.displayName}",
+            "summary": f"{author.displayName} wants to follow {target.displayName}",
             "actor": build_author_obj(author, request),
             "object": build_author_obj(target, request),
         }, status=200)
@@ -267,6 +280,7 @@ def following_detail(request, author_serial, foreign_author_id):
         if not _author_can_edit(request, author):
             return JsonResponse({"detail": "Authentication required."}, status=403)
         Follow.objects.filter(follower=author, following=target).delete()
+        FollowRequest.objects.filter(actor=author, object=target).delete()
         return JsonResponse({"detail": "Unfollowed."}, status=200)
 
 
@@ -292,11 +306,12 @@ def followers_list(request, author_serial):
     })
 
 
-@require_http_methods(["GET", "DELETE"])
+@require_http_methods(["GET", "PUT", "DELETE"])
 def follower_detail(request, author_serial, foreign_author_id):
     """
     GET: check if foreign_author_id is a follower of author_serial (200/404).
-    DELETE: remove foreign_author_id as a follower (auth required as author_serial).
+    PUT: accept a pending follow request from foreign_author_id (US 6.3).
+    DELETE: deny request / remove follower (auth required as author_serial).
     """
     author = get_object_or_404(Author, id=author_serial)
     other = _resolve_local_author_from_fqid(foreign_author_id)
@@ -309,16 +324,57 @@ def follower_detail(request, author_serial, foreign_author_id):
             return JsonResponse({"detail": "Not a follower."}, status=404)
         return JsonResponse(build_author_obj(other, request))
 
+    if request.method == "PUT":
+        if not _author_can_edit(request, author):
+            return JsonResponse({"detail": "Authentication required."}, status=403)
+        try:
+            fr = FollowRequest.objects.get(
+                actor=other, object=author, status=FollowRequest.STATUS_PENDING,
+            )
+        except FollowRequest.DoesNotExist:
+            return JsonResponse({"detail": "No pending follow request."}, status=404)
+        fr.status = FollowRequest.STATUS_ACCEPTED
+        fr.save()
+        Follow.objects.get_or_create(follower=other, following=author)
+        return JsonResponse(build_author_obj(other, request))
+
     if request.method == "DELETE":
         if not _author_can_edit(request, author):
             return JsonResponse({"detail": "Authentication required."}, status=403)
+        fr = FollowRequest.objects.filter(actor=other, object=author).first()
+        if fr and fr.status == FollowRequest.STATUS_PENDING:
+            fr.status = FollowRequest.STATUS_DENIED
+            fr.save()
         Follow.objects.filter(follower=other, following=author).delete()
-        return JsonResponse({"detail": "Follower removed."}, status=200)
+        return JsonResponse({"detail": "Follower removed / request denied."}, status=200)
 
 
 # ----- Unchanged placeholders -----
 
-follow_requests_list = _not_implemented
+@require_http_methods(["GET"])
+def follow_requests_list(request, author_serial):
+    """
+    GET: list of pending follow requests for author_serial (US 6.3).
+    Only the target author (authenticated) can see their pending requests.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    if not _author_can_edit(request, author):
+        return JsonResponse({"detail": "Authentication required."}, status=403)
+    pending = FollowRequest.objects.filter(
+        object=author, status=FollowRequest.STATUS_PENDING,
+    ).select_related("actor")
+    items = []
+    for fr in pending:
+        items.append({
+            "type": "follow",
+            "summary": f"{fr.actor.displayName} wants to follow {author.displayName}",
+            "actor": build_author_obj(fr.actor, request),
+            "object": build_author_obj(author, request),
+        })
+    return JsonResponse({
+        "type": "follow_requests",
+        "items": items,
+    })
 inbox_post = _not_implemented
 entry_comments_list = _not_implemented
 entry_comment_detail = _not_implemented
