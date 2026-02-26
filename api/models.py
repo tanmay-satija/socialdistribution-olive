@@ -2,6 +2,10 @@
 Models for SocialDistribution API.
 
 CMPUT 404 - Project spec: https://uofa-cmput404.github.io/general/project.html
+
+This file is based on the models from the `vansh-dev` branch, with
+additional helpers/choices added to support image entries for user
+stories #12, #13, and #14.
 """
 
 import uuid
@@ -51,6 +55,8 @@ class Entry(models.Model):
 
     User story: As an author, I want my profile page to show my public entries
     (most recent first), so they can decide if they want to follow me.
+    User stories #12, #13, #14 extend this with CommonMark, plain text, and
+    image entries.
     """
 
     VISIBILITY_PUBLIC = "PUBLIC"
@@ -66,9 +72,16 @@ class Entry(models.Model):
 
     CONTENT_PLAIN = "text/plain"
     CONTENT_MARKDOWN = "text/markdown"
+    # Extra content types for user story #14 (image entries)
+    CONTENT_IMAGE_PNG = "image/png;base64"
+    CONTENT_IMAGE_JPEG = "image/jpeg;base64"
+    CONTENT_APPLICATION_BASE64 = "application/base64"
     CONTENT_CHOICES = [
         (CONTENT_PLAIN, "text/plain"),
         (CONTENT_MARKDOWN, "text/markdown"),
+        (CONTENT_IMAGE_PNG, "image/png;base64"),
+        (CONTENT_IMAGE_JPEG, "image/jpeg;base64"),
+        (CONTENT_APPLICATION_BASE64, "application/base64"),
     ]
 
     id = models.UUIDField(
@@ -102,3 +115,13 @@ class Entry(models.Model):
 
     def __str__(self):
         return self.title or str(self.id)
+
+    @property
+    def is_image(self) -> bool:
+        """
+        Helper used by image endpoint and templates.
+
+        Image entries are those whose contentType is an image/* or generic
+        base64 blob (application/base64).
+        """
+        return self.contentType.startswith("image/") or self.contentType == self.CONTENT_APPLICATION_BASE64

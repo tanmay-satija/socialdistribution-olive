@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ profile_author.displayName|default:profile_author.id }}{% endblock %}
+{% block content %}
+<div class="profile">
+    {% if profile_author.profileImage %}
+    <img src="{{ profile_author.profileImage }}" alt="" class="profile-image" width="80" height="80">
+    {% endif %}
+    <h2>{{ profile_author.displayName|default:profile_author.id }}</h2>
+    {% if profile_author.github %}
+    <p>GitHub: <a href="{{ profile_author.github }}" rel="noopener">{{ profile_author.github }}</a></p>
+    {% endif %}
+    <p class="meta">Author ID: <code>{{ profile_author.id }}</code></p>
+    {% if can_edit %}
+    <p>
+        <a href="{% url 'web_profile_edit' author_serial=profile_author.id %}" class="btn">Edit profile</a>
+        <a href="{% url 'web_entry_create' author_serial=profile_author.id %}" class="btn">New entry</a>
+    </p>
+    {% endif %}
+</div>
+<section class="entries">
+    <h3>Public entries</h3>
+    {% for entry in entries %}
+    <article class="entry">
+        <h4>{{ entry.title|default:"(no title)" }}</h4>
+        <p class="meta">{{ entry.contentType }} · {{ entry.published|date:"Y-m-d H:i" }} · {{ entry.visibility }}</p>
+        {% if entry.is_image %}
+        <figure>
+            <img src="/api/authors/{{ profile_author.id }}/entries/{{ entry.id }}/image/" alt="{{ entry.description|default:entry.title }}">
+        </figure>
+        {% else %}
+        <div class="entry-content">{{ entry.content|linebreaks }}</div>
+        {% endif %}
+        {% if can_edit %}
+        <p><a href="{% url 'web_entry_edit' author_serial=profile_author.id entry_serial=entry.id %}">Edit</a></p>
+        {% endif %}
+    </article>
+    {% empty %}
+    <p>No public entries yet.</p>
+    {% endfor %}
+</section>
+{% endblock %}

@@ -5,29 +5,28 @@ API prefix: /api/
 """
 
 from django.contrib import admin
-from django.contrib.auth.views import LoginView, LogoutView
 from django.urls import include, path
 
-from .views import (
-    author_profile,
-    authors_list,
-    create_entry,
-    edit_author_profile,
-    entry_detail,
+from api.views_web import (
     home,
-    signup,
+    profile_redirect,
+    profile_view,
+    profile_edit,
+    entry_create,
+    entry_edit,
+    SocialLoginView,
 )
+from django.contrib.auth.views import LogoutView
 
 urlpatterns = [
-    path("", home),
-    path("authors/", authors_list, name="authors_list"),
-    path("authors/<uuid:author_id>/", author_profile, name="author_profile"),
-    path("authors/<uuid:author_id>/edit/", edit_author_profile, name="edit_author_profile"),
-    path("authors/<uuid:author_id>/entries/new/", create_entry, name="create_entry"),
-    path("authors/<uuid:author_id>/entries/<uuid:entry_id>/", entry_detail, name="entry_detail"),
-    path("accounts/login/", LoginView.as_view(template_name="login.html"), name="login"),
-    path("accounts/logout/", LogoutView.as_view(), name="logout"),
-    path("accounts/signup/", signup, name="signup"),
+    path("", home, name="home"),
+    path("login/", SocialLoginView.as_view(), name="login"),
+    path("logout/", LogoutView.as_view(), name="logout"),
+    path("profile/", profile_redirect, name="my_profile"),
+    path("authors/<str:author_serial>/", profile_view, name="web_profile"),
+    path("authors/<str:author_serial>/edit/", profile_edit, name="web_profile_edit"),
+    path("authors/<str:author_serial>/entries/new/", entry_create, name="web_entry_create"),
+    path("authors/<str:author_serial>/entries/<str:entry_serial>/edit/", entry_edit, name="web_entry_edit"),
     path("admin/", admin.site.urls),
     path("api/", include("api.urls")),
 ]
