@@ -137,26 +137,13 @@ def create_entry(request, author_id):
         title = (request.POST.get("title") or "")[:255]
         description = (request.POST.get("description") or "")[:500]
         content = request.POST.get("content") or ""
-
-        # Read visibility from form; default to PUBLIC.
-        VALID_VISIBILITY = {Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS}
-        visibility = request.POST.get("visibility", Entry.VISIBILITY_PUBLIC)
-        if visibility not in VALID_VISIBILITY:
-            visibility = Entry.VISIBILITY_PUBLIC
-
-        # Read contentType from form; default to plain text.
-        VALID_CONTENT_TYPES = {Entry.CONTENT_PLAIN, Entry.CONTENT_MARKDOWN}
-        content_type = request.POST.get("contentType", Entry.CONTENT_PLAIN)
-        if content_type not in VALID_CONTENT_TYPES:
-            content_type = Entry.CONTENT_PLAIN
-
         Entry.objects.create(
             author=author,
             title=title,
             description=description,
             content=content,
-            contentType=content_type,
-            visibility=visibility,
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
         )
         return redirect("author_profile", author_id=author.id)
 
