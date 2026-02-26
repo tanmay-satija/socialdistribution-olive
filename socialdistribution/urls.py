@@ -9,6 +9,7 @@ from django.urls import include, path
 
 from api.views_web import (
     home,
+    public_timeline,
     profile_redirect,
     profile_view,
     profile_edit,
@@ -21,6 +22,7 @@ from django.contrib.auth.views import LogoutView
 
 urlpatterns = [
     path("", home, name="home"),
+    path("public/", public_timeline, name="public_timeline"),
     path("login/", SocialLoginView.as_view(), name="login"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("profile/", profile_redirect, name="my_profile"),

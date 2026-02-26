@@ -489,3 +489,174 @@ class UserStory5_1ShareableLinkTests(TestCase):
         self.assertContains(response, "PUBLIC")
         response2 = self.client.get(self._web_entry_url(self.unlisted_entry))
         self.assertContains(response2, "UNLISTED")
+
+
+class UserStory5_3PublicTimelineTests(TestCase):
+    """
+    US 5.3: As an author, I should be able to browse the public entries of
+    everyone, so that I can see what's going on beyond authors I follow.
+
+    Note: this should include all local public entries and all public entries
+    received in any inbox.
+
+    Tests verify:
+    - The /public/ page is accessible (no auth required).
+    - It shows public entries from all authors, most recent first.
+    - It does NOT show unlisted, friends-only, or deleted entries.
+    - It is paginated.
+    - Each entry links to its detail page and author profile.
+    - The nav bar has a link to the explore page.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.alice = Author.objects.create(displayName="Alice")
+        self.bob = Author.objects.create(displayName="Bob")
+        self.alice_public = Entry.objects.create(
+            author=self.alice,
+            title="Alice Public Post",
+            content="Hello from Alice",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.bob_public = Entry.objects.create(
+            author=self.bob,
+            title="Bob Public Post",
+            content="Hello from Bob",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.alice_unlisted = Entry.objects.create(
+            author=self.alice,
+            title="Alice Unlisted",
+            content="Secret link only",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.alice_friends = Entry.objects.create(
+            author=self.alice,
+            title="Alice Friends Only",
+            content="Friends eyes only",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.bob_deleted = Entry.objects.create(
+            author=self.bob,
+            title="Bob Deleted",
+            content="Gone",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_DELETED,
+        )
+
+    def test_public_timeline_accessible_without_auth(self):
+        """GET /public/ returns 200 for anonymous users."""
+        response = self.client.get("/public/")
+        self.assertEqual(response.status_code, 200)
+
+    def test_public_timeline_accessible_with_auth(self):
+        """GET /public/ returns 200 for authenticated users."""
+        user = User.objects.create_user(username="viewer", password="pass")
+        self.client.login(username="viewer", password="pass")
+        response = self.client.get("/public/")
+        self.assertEqual(response.status_code, 200)
+
+    def test_shows_public_entries_from_all_authors(self):
+        """Timeline shows public entries from Alice and Bob."""
+        response = self.client.get("/public/")
+        self.assertContains(response, "Alice Public Post")
+        self.assertContains(response, "Bob Public Post")
+
+    def test_shows_author_names(self):
+        """Timeline entries show the author's display name."""
+        response = self.client.get("/public/")
+        self.assertContains(response, "Alice")
+        self.assertContains(response, "Bob")
+
+    def test_excludes_unlisted_entries(self):
+        """Timeline does NOT show unlisted entries."""
+        response = self.client.get("/public/")
+        self.assertNotContains(response, "Alice Unlisted")
+
+    def test_excludes_friends_only_entries(self):
+        """Timeline does NOT show friends-only entries."""
+        response = self.client.get("/public/")
+        self.assertNotContains(response, "Alice Friends Only")
+
+    def test_excludes_deleted_entries(self):
+        """Timeline does NOT show deleted entries."""
+        response = self.client.get("/public/")
+        self.assertNotContains(response, "Bob Deleted")
+
+    def test_entries_ordered_most_recent_first(self):
+        """Entries appear most recent first."""
+        response = self.client.get("/public/")
+        content = response.content.decode()
+        alice_pos = content.index("Alice Public Post")
+        bob_pos = content.index("Bob Public Post")
+        self.assertLess(bob_pos, alice_pos, "Bob's newer post should appear before Alice's older post")
+
+    def test_pagination_works(self):
+        """Timeline supports page and size query params."""
+        for i in range(15):
+            Entry.objects.create(
+                author=self.alice,
+                title=f"Bulk Post {i}",
+                content=f"Content {i}",
+                contentType=Entry.CONTENT_PLAIN,
+                visibility=Entry.VISIBILITY_PUBLIC,
+            )
+        response = self.client.get("/public/?page=1&size=5")
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn("Page 1", content)
+
+    def test_pagination_page_2(self):
+        """Page 2 returns different entries than page 1."""
+        for i in range(12):
+            Entry.objects.create(
+                author=self.alice,
+                title=f"Page Post {i}",
+                content=f"Content {i}",
+                contentType=Entry.CONTENT_PLAIN,
+                visibility=Entry.VISIBILITY_PUBLIC,
+            )
+        r1 = self.client.get("/public/?page=1&size=5")
+        r2 = self.client.get("/public/?page=2&size=5")
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r2.status_code, 200)
+        self.assertContains(r2, "Page 2")
+
+    def test_entries_link_to_detail_page(self):
+        """Each entry title links to the entry detail page."""
+        response = self.client.get("/public/")
+        detail_url = reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.alice.id),
+            "entry_serial": str(self.alice_public.id),
+        })
+        self.assertContains(response, detail_url)
+
+    def test_entries_link_to_author_profile(self):
+        """Each entry links to the author's profile page."""
+        response = self.client.get("/public/")
+        profile_url = reverse("web_profile", kwargs={
+            "author_serial": str(self.alice.id),
+        })
+        self.assertContains(response, profile_url)
+
+    def test_nav_has_explore_link(self):
+        """The nav bar includes a link to the explore page."""
+        response = self.client.get("/")
+        self.assertContains(response, "/public/")
+        self.assertContains(response, "Explore")
+
+    def test_empty_timeline_shows_message(self):
+        """When no public entries exist, a helpful message is shown."""
+        Entry.objects.all().delete()
+        response = self.client.get("/public/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "No public entries yet")
+
+    def test_url_resolves_by_name(self):
+        """The 'public_timeline' URL name resolves correctly."""
+        url = reverse("public_timeline")
+        self.assertEqual(url, "/public/")

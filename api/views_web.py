@@ -3,11 +3,13 @@ Web UI views for SocialDistribution.
 
 User story #7: manage profile in browser.
 User stories #8, #10, #12, #13, #14: create/edit entries (plain, markdown, image) in browser.
+US 5.3: browse public entries of everyone.
 """
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView, LogoutView
+from django.core.paginator import Paginator
 from django.shortcuts import render, redirect, get_object_or_404
 from django.views.decorators.http import require_http_methods
 
@@ -27,6 +29,27 @@ class SocialLoginView(LoginView):
 def home(request):
     """Landing: link to API and login or profile."""
     return render(request, "base.html")
+
+
+def public_timeline(request):
+    """
+    US 5.3: Browse all public entries from every author, most recent first.
+
+    Includes all local public entries (and, once inbox is implemented,
+    all public entries received in any inbox).
+    """
+    qs = Entry.objects.filter(
+        visibility=Entry.VISIBILITY_PUBLIC,
+    ).select_related("author").order_by("-published")
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(50, int(request.GET.get("size", 10))))
+    paginator = Paginator(qs, size)
+    page = paginator.get_page(page_num)
+    return render(request, "public_timeline.html", {
+        "entries": page.object_list,
+        "page_obj": page,
+        "paginator": paginator,
+    })
 
 
 @login_required
