@@ -13,7 +13,9 @@ from django.core.paginator import Paginator
 from django.shortcuts import render, redirect, get_object_or_404
 from django.views.decorators.http import require_http_methods
 
-from .models import Author, Entry, Follow, FollowRequest
+from django.db.models import Q
+
+from .models import Author, Entry, Follow, FollowRequest, are_friends
 
 User = get_user_model()
 
@@ -64,19 +66,36 @@ def profile_redirect(request):
 def profile_view(request, author_serial):
     """Public profile page; show edit form only if viewer is the author (#7)."""
     author = get_object_or_404(Author, id=author_serial)
-    entries = Entry.objects.filter(author=author, visibility=Entry.VISIBILITY_PUBLIC).order_by("-published")[:20]
     me = _get_author_for_user(request.user) if request.user.is_authenticated else None
     can_edit = me is not None and me.pk == author.pk
     is_following = False
     has_pending_request = False
+    is_friend = False
     if me and me.pk != author.pk:
         is_following = Follow.objects.filter(follower=me, following=author).exists()
         if not is_following:
             has_pending_request = FollowRequest.objects.filter(
                 actor=me, object=author, status=FollowRequest.STATUS_PENDING,
             ).exists()
+        if is_following:
+            is_friend = are_friends(me, author)
+    if can_edit:
+        entries = Entry.objects.filter(author=author).exclude(
+            visibility=Entry.VISIBILITY_DELETED,
+        ).order_by("-published")[:20]
+    elif is_friend:
+        entries = Entry.objects.filter(
+            author=author,
+            visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_FRIENDS],
+        ).order_by("-published")[:20]
+    else:
+        entries = Entry.objects.filter(
+            author=author, visibility=Entry.VISIBILITY_PUBLIC,
+        ).order_by("-published")[:20]
     followers_count = Follow.objects.filter(following=author).count()
     following_count = Follow.objects.filter(follower=author).count()
+    following_ids = Follow.objects.filter(follower=author).values_list("following_id", flat=True)
+    friends_count = Follow.objects.filter(following=author, follower_id__in=following_ids).count()
     pending_requests_count = 0
     if can_edit:
         pending_requests_count = FollowRequest.objects.filter(
@@ -88,9 +107,11 @@ def profile_view(request, author_serial):
         "can_edit": can_edit,
         "is_following": is_following,
         "has_pending_request": has_pending_request,
+        "is_friend": is_friend,
         "show_follow_btn": me is not None and me.pk != author.pk,
         "followers_count": followers_count,
         "following_count": following_count,
+        "friends_count": friends_count,
         "pending_requests_count": pending_requests_count,
     })
 
@@ -144,20 +165,21 @@ def entry_create(request, author_serial):
 
 def entry_detail(request, author_serial, entry_serial):
     """
-    Public entry detail page: accessible by anyone for PUBLIC and UNLISTED entries.
+    Entry detail page: accessible by anyone for PUBLIC and UNLISTED entries,
+    and by friends for FRIENDS entries.
 
-    US 5.1: As a reader, I can get a link to a public or unlisted entry,
-    so I can send it to my friends over email, discord, slack, etc.
+    US 5.1 + US 6.6.
     """
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, author=author, id=entry_serial)
-    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED):
-        return render(request, "entry_not_available.html", {"profile_author": author}, status=403)
-    can_edit = (
-        request.user.is_authenticated
-        and _get_author_for_user(request.user)
-        and _get_author_for_user(request.user).pk == author.pk
-    )
+    me = _get_author_for_user(request.user) if request.user.is_authenticated else None
+    is_author = me is not None and me.pk == author.pk
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author:
+        if entry.visibility == Entry.VISIBILITY_FRIENDS and me and are_friends(me, author):
+            pass
+        else:
+            return render(request, "entry_not_available.html", {"profile_author": author}, status=403)
+    can_edit = is_author
     return render(request, "entry_detail_page.html", {
         "profile_author": author,
         "entry": entry,
@@ -310,17 +332,24 @@ def follow_requests_view(request):
 @login_required
 def my_stream(request):
     """
-    US 6.1: Personal feed — entries from authors the logged-in user follows.
+    US 6.1 + 6.6: Personal feed — entries from authors the logged-in user follows.
 
-    Shows PUBLIC entries from followed authors, ordered most recent first.
+    Shows PUBLIC entries from all followed authors plus FRIENDS entries
+    from mutual followers (friends).
     """
     me = _get_author_for_user(request.user)
     if me is None:
         return render(request, "no_profile.html")
     following_ids = Follow.objects.filter(follower=me).values_list("following_id", flat=True)
+    friend_ids = Follow.objects.filter(
+        follower_id__in=following_ids,
+        following=me,
+    ).values_list("follower_id", flat=True)
     qs = Entry.objects.filter(
         author_id__in=following_ids,
-        visibility=Entry.VISIBILITY_PUBLIC,
+    ).filter(
+        Q(visibility=Entry.VISIBILITY_PUBLIC)
+        | Q(visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
     ).select_related("author").order_by("-published")
     page_num = max(1, int(request.GET.get("page", 1)))
     size = max(1, min(50, int(request.GET.get("size", 10))))

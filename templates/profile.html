@@ -14,7 +14,12 @@
         <a href="{% url 'web_followers_list' author_serial=profile_author.id %}">{{ followers_count }} follower{{ followers_count|pluralize }}</a>
         &middot;
         <a href="{% url 'web_following_list' author_serial=profile_author.id %}">{{ following_count }} following</a>
+        &middot;
+        <span class="friends-count">{{ friends_count }} friend{{ friends_count|pluralize }}</span>
     </p>
+    {% if is_friend %}
+    <p class="friends-badge">Friends</p>
+    {% endif %}
     {% if show_follow_btn %}
     <form method="post" action="{% url 'web_follow_toggle' author_serial=profile_author.id %}" class="follow-form">
         {% csrf_token %}
@@ -41,7 +46,7 @@
     {% endif %}
 </div>
 <section class="entries">
-    <h3>Public entries</h3>
+    <h3>{% if can_edit %}Your entries{% elif is_friend %}Entries{% else %}Public entries{% endif %}</h3>
     {% for entry in entries %}
     <article class="entry">
         <div class="entry-header">
@@ -63,7 +68,7 @@
         {% endif %}
     </article>
     {% empty %}
-    <p>No public entries yet.</p>
+    <p>No entries yet.</p>
     {% endfor %}
 </section>
 <script>

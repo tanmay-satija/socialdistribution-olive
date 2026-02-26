@@ -204,3 +204,18 @@ class FollowRequest(models.Model):
 
     def __str__(self):
         return f"{self.actor} → {self.object} ({self.status})"
+
+
+def are_friends(author_a, author_b):
+    """
+    US 6.6: Two authors are friends iff they mutually follow each other
+    (both follow requests were approved, so both Follow records exist).
+    """
+    if author_a is None or author_b is None:
+        return False
+    if author_a.pk == author_b.pk:
+        return False
+    return (
+        Follow.objects.filter(follower=author_a, following=author_b).exists()
+        and Follow.objects.filter(follower=author_b, following=author_a).exists()
+    )
