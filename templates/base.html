@@ -3,18 +3,30 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SocialDistribution - CMPUT 404</title>
+    <title>{% block title %}SocialDistribution - CMPUT 404{% endblock %}</title>
     {% load static %}
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
 </head>
 <body>
     <header>
-        <h1>SocialDistribution</h1>
+        <h1><a href="/">SocialDistribution</a></h1>
         <p>CMPUT 404 - Distributed Social Networking</p>
     </header>
     <main>
-        <p>Minimal project structure. Add user stories here.</p>
+        <nav class="site-nav">
+            <a href="/">Home</a>
+            <a href="/authors/">Authors</a>
+            {% if user.is_authenticated %}
+            <a href="/accounts/logout/">Log out</a>
+            {% else %}
+            <a href="/accounts/signup/">Sign up</a>
+            <a href="/accounts/login/">Log in</a>
+            {% endif %}
+        </nav>
+        {% block content %}
+        <p>Welcome to SocialDistribution. <a href="/authors/">Browse authors</a>{% if not user.is_authenticated %} or <a href="/accounts/signup/">Sign up to join</a>{% endif %}.</p>
         <p>API available at <a href="/api/authors/">/api/authors/</a></p>
+        {% endblock %}
     </main>
 </body>
 </html>

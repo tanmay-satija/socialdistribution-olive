@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+
+{% block title %}Create entry - {{ author.displayName }}{% endblock %}
+
+{% block content %}
+<h2>Create entry</h2>
+<form method="post" action="" class="profile-edit-form">
+  {% csrf_token %}
+  <p>
+    <label for="title">Title</label>
+    <input type="text" name="title" id="title" maxlength="255" required>
+  </p>
+  <p>
+    <label for="description">Description (brief)</label>
+    <input type="text" name="description" id="description" maxlength="500">
+  </p>
+  <p>
+    <label for="content">Content</label>
+    <textarea name="content" id="content" rows="8"></textarea>
+  </p>
+  <p>
+    <button type="submit">Publish</button>
+    <a href="{% url 'author_profile' author.id %}">Cancel</a>
+  </p>
+</form>
+{% endblock %}

@@ -24,3 +24,181 @@ header p {
 a {
     color: #0077cc;
 }
+
+/* Profile page */
+.profile {
+    margin-top: 2rem;
+}
+
+.profile-header {
+    text-align: center;
+    margin-bottom: 2rem;
+}
+
+.profile-image {
+    width: 120px;
+    height: 120px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 3px solid #ddd;
+}
+
+.profile-image-placeholder {
+    width: 120px;
+    height: 120px;
+    margin: 0 auto 1rem;
+    border-radius: 50%;
+    background: #ddd;
+}
+
+.profile-header h1 {
+    margin-bottom: 0.5rem;
+}
+
+.profile-description {
+    margin-top: 0.5rem;
+    color: #444;
+    white-space: pre-wrap;
+}
+
+.profile-github {
+    margin-top: 0.5rem;
+}
+
+.profile-nav {
+    margin-top: 2rem;
+    padding-top: 1rem;
+    border-top: 1px solid #eee;
+}
+
+.profile-nav a {
+    margin-right: 1rem;
+}
+
+header h1 a {
+    color: inherit;
+    text-decoration: none;
+}
+
+.site-nav {
+    margin-bottom: 1.5rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid #eee;
+}
+
+.site-nav a {
+    margin-right: 1rem;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+/* Authors list */
+.authors-list {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 1rem;
+}
+
+.authors-list li {
+    margin: 0;
+}
+
+.author-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 1rem;
+    border: 1px solid #eee;
+    border-radius: 8px;
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 0.2s;
+}
+
+.author-card:hover {
+    border-color: #0077cc;
+}
+
+.author-card-image,
+.author-card-placeholder {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    object-fit: cover;
+    margin-bottom: 0.5rem;
+}
+
+.author-card-placeholder {
+    background: #ddd;
+}
+
+.author-card-name {
+    font-weight: 500;
+    text-align: center;
+}
+
+/* Auth and edit forms */
+.auth-form input[type="text"],
+.auth-form input[type="password"],
+.profile-edit-form input[type="text"],
+.profile-edit-form input[type="url"],
+.profile-edit-form textarea {
+    display: block;
+    width: 100%;
+    max-width: 400px;
+    padding: 0.5rem;
+    margin-top: 0.25rem;
+}
+
+.profile-edit-form textarea {
+    resize: vertical;
+}
+
+.form-error {
+    color: #c00;
+    margin-bottom: 1rem;
+}
+
+.auth-form button,
+.profile-edit-form button {
+    padding: 0.5rem 1rem;
+    margin-right: 0.5rem;
+}
+
+/* Profile entries */
+.profile-entries {
+    margin-top: 2rem;
+}
+
+.profile-entries h2 {
+    margin-bottom: 1rem;
+}
+
+.entry-card {
+    padding: 1rem;
+    margin-bottom: 1rem;
+    border: 1px solid #eee;
+    border-radius: 8px;
+}
+
+.entry-card h3 {
+    margin-top: 0;
+    margin-bottom: 0.5rem;
+}
+
+.entry-description {
+    color: #666;
+    font-size: 0.9em;
+}
+
+.entry-meta {
+    color: #888;
+    font-size: 0.85em;
+}
+
+.entry-detail .entry-content pre {
+    white-space: pre-wrap;
+    word-wrap: break-word;
+}

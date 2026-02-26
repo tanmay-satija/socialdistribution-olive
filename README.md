@@ -10,14 +10,15 @@ Make a distributed social network!
 
 ## License
 
-* The MIT License
+- The MIT License
 
 ## Copyright
-The authors of the repository:-
-* Divit Singhal 
-* Prisha Sarna 
-* Rohan Jethwani 
-* Syed Ayman Quadri
-* Tanmay Satija 
-* Vansh Taneja
 
+The authors of the repository:-
+
+- Divit Singhal
+- Prisha Sarna
+- Rohan Jethwani
+- Syed Ayman Quadri
+- Tanmay Satija
+- Vansh Taneja
