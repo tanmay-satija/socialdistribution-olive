@@ -6,7 +6,15 @@
     <p class="timeline-subtitle">Entries from authors you follow</p>
     {% for entry in entries %}
     <article class="timeline-entry">
-        <h3><a href="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a></h3>
+        <div class="timeline-entry-header">
+            <h3><a href="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a></h3>
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=entry.author.id %}" class="stream-unfollow-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="unfollow">
+                <input type="hidden" name="next" value="/stream/">
+                <button type="submit" class="btn btn-small btn-unfollow">Unfollow</button>
+            </form>
+        </div>
         <p class="meta">
             by <a href="{% url 'web_profile' author_serial=entry.author.id %}">{{ entry.author.displayName|default:entry.author.id }}</a>
             · {{ entry.published|date:"Y-m-d H:i" }}

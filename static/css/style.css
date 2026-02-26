@@ -656,3 +656,67 @@ header h1 a {
     border-radius: 10px;
     vertical-align: super;
 }
+
+/* US 6.5: Following list with unfollow buttons */
+.follow-list {
+    list-style: none;
+    padding: 0;
+}
+
+.follow-list-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.6rem 0.75rem;
+    margin-bottom: 0.5rem;
+    border: 1px solid #eee;
+    border-radius: 8px;
+}
+
+.follow-list-author {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    text-decoration: none;
+    color: inherit;
+    font-weight: 500;
+}
+
+.follow-list-author:hover {
+    color: #0077cc;
+}
+
+.follow-list-avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.follow-list-avatar-placeholder {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: #ddd;
+}
+
+.follow-list-action {
+    flex-shrink: 0;
+}
+
+/* US 6.5: Stream entry header with inline unfollow */
+.timeline-entry-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+}
+
+.timeline-entry-header h3 {
+    margin: 0 0 0.25rem;
+    flex: 1;
+}
+
+.stream-unfollow-form {
+    flex-shrink: 0;
+}

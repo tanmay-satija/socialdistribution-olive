@@ -1567,3 +1567,208 @@ class UserStory6_4FollowRequestNotificationTests(TestCase):
         response = self.client.get("/")
         self.assertContains(response, "Requests")
         self.assertNotContains(response, "nav-badge")
+
+
+class UserStory6_5UnfollowTests(TestCase):
+    """
+    US 6.5: As an author, I want to unfollow authors I am following,
+    so that I don't have to see their entries anymore.
+
+    Tests cover:
+    - Unfollow from profile page removes Follow and entries vanish from stream
+    - Unfollow from following list page (own list shows Unfollow buttons)
+    - Unfollow from stream page (inline Unfollow button per entry)
+    - follow_toggle 'next' redirect parameter works correctly
+    - Following list page does NOT show Unfollow buttons for other users' lists
+    - After unfollow, following count decreases
+    - API DELETE following still works end-to-end
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+        self.bob_post = Entry.objects.create(
+            author=self.author_b, title="Bob Post", content="Hello from Bob",
+            contentType=Entry.CONTENT_PLAIN, visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.carol_post = Entry.objects.create(
+            author=self.author_c, title="Carol Post", content="Hello from Carol",
+            contentType=Entry.CONTENT_PLAIN, visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
+
+    def _fqid(self, author):
+        return f"http://testserver/api/authors/{author.id}/"
+
+    # --- Profile page unfollow (existing, but verify stream impact) ---
+
+    def test_unfollow_from_profile_removes_entries_from_stream(self):
+        """Unfollowing via profile page removes that author's entries from stream."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Bob Post")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Bob Post")
+        self.assertContains(response, "Carol Post")
+
+    def test_unfollow_from_profile_decreases_following_count(self):
+        """After unfollow, the following count on profile decreases."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "2 following")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "1 following")
+
+    # --- Following list page: Unfollow buttons ---
+
+    def test_following_list_shows_unfollow_buttons_for_own_list(self):
+        """Own following list shows Unfollow buttons next to each author."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "btn-unfollow")
+        self.assertContains(response, "Bob")
+        self.assertContains(response, "Carol")
+
+    def test_following_list_no_unfollow_buttons_for_others(self):
+        """Viewing another user's following list does NOT show Unfollow buttons."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertNotContains(response, "btn-unfollow")
+
+    def test_following_list_no_unfollow_buttons_for_anonymous(self):
+        """Anonymous user viewing a following list does NOT see Unfollow buttons."""
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertNotContains(response, "btn-unfollow")
+
+    def test_unfollow_from_following_list_removes_author(self):
+        """Unfollowing from the following list removes that author from the list."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow", "next": reverse("web_following_list", kwargs={"author_serial": str(self.author_a.id)})},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/following/", response.url)
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertNotContains(response, "Bob")
+        self.assertContains(response, "Carol")
+
+    def test_unfollow_from_following_list_redirects_back(self):
+        """Unfollow from following list redirects back to the following list."""
+        self.client.login(username="alice", password="pass123")
+        next_url = reverse("web_following_list", kwargs={"author_serial": str(self.author_a.id)})
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow", "next": next_url},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, next_url)
+
+    # --- Stream page: Unfollow buttons ---
+
+    def test_stream_shows_unfollow_buttons(self):
+        """Stream page shows Unfollow button next to each entry."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "btn-unfollow")
+        self.assertContains(response, "stream-unfollow-form")
+
+    def test_unfollow_from_stream_redirects_back_to_stream(self):
+        """Unfollow from stream redirects back to /stream/."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow", "next": "/stream/"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, "/stream/")
+
+    def test_unfollow_from_stream_removes_entries(self):
+        """After unfollowing from stream, that author's entries disappear."""
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow", "next": "/stream/"},
+        )
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Bob Post")
+        self.assertContains(response, "Carol Post")
+
+    # --- 'next' parameter safety ---
+
+    def test_next_param_ignores_external_urls(self):
+        """'next' parameter only accepts relative paths, ignores external URLs."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow", "next": "http://evil.com/steal"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn("evil.com", response.url)
+
+    def test_next_param_defaults_to_profile_when_missing(self):
+        """Without 'next', unfollow redirects to the target's profile."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(str(self.author_b.id), response.url)
+
+    # --- API unfollow still works ---
+
+    def test_api_delete_following_removes_from_stream(self):
+        """API DELETE following removes entries from stream."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Bob Post")
+        self.client.delete(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Bob Post")
+
+    # --- Unfollow all: stream becomes empty ---
+
+    def test_unfollow_all_empties_stream(self):
+        """Unfollowing everyone results in an empty stream."""
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_c.id}),
+            {"action": "unfollow"},
+        )
+        response = self.client.get("/stream/")
+        self.assertContains(response, "No entries yet")
+        self.assertNotContains(response, "Bob Post")
+        self.assertNotContains(response, "Carol Post")
