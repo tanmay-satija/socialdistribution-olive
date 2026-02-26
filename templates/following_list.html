@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Following – {{ profile_author.displayName|default:profile_author.id }}{% endblock %}
+{% block content %}
+<div class="follow-page">
+    <h2>
+        <a href="{% url 'web_profile' author_serial=profile_author.id %}">{{ profile_author.displayName|default:profile_author.id }}</a>
+        is following
+    </h2>
+    {% if following_authors %}
+    <ul class="authors-list">
+        {% for author in following_authors %}
+        <li>
+            <a href="{% url 'web_profile' author_serial=author.id %}" class="author-card">
+                {% if author.profileImage %}
+                <img src="{{ author.profileImage }}" alt="" class="author-card-image">
+                {% else %}
+                <div class="author-card-placeholder"></div>
+                {% endif %}
+                <span class="author-card-name">{{ author.displayName|default:author.id }}</span>
+            </a>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="follow-empty">Not following anyone yet.</p>
+    {% endif %}
+</div>
+{% endblock %}

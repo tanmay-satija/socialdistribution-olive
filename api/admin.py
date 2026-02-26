@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Author, Entry
+from .models import Author, Entry, Follow
 
 
 @admin.register(Author)
@@ -20,3 +20,10 @@ class EntryAdmin(admin.ModelAdmin):
     list_filter = ("visibility",)
     search_fields = ("title", "content")
     readonly_fields = ("id", "published")
+
+
+@admin.register(Follow)
+class FollowAdmin(admin.ModelAdmin):
+    list_display = ("follower", "following", "created")
+    search_fields = ("follower__displayName", "following__displayName")
+    readonly_fields = ("created",)
