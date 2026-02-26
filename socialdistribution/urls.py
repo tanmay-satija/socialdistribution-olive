@@ -19,6 +19,7 @@ from api.views_web import (
     follow_toggle,
     following_list_view,
     followers_list_view,
+    follow_requests_view,
     my_stream,
     SocialLoginView,
 )
@@ -28,6 +29,7 @@ urlpatterns = [
     path("", home, name="home"),
     path("public/", public_timeline, name="public_timeline"),
     path("stream/", my_stream, name="my_stream"),
+    path("follow-requests/", follow_requests_view, name="web_follow_requests"),
     path("login/", SocialLoginView.as_view(), name="login"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("profile/", profile_redirect, name="my_profile"),

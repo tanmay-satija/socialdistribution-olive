@@ -11,7 +11,7 @@ from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from .models import Author, Entry, Follow
+from .models import Author, Entry, Follow, FollowRequest
 
 User = get_user_model()
 
@@ -769,8 +769,8 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
 
     # --- Following API (PUT: create follow) ---
 
-    def test_put_following_creates_follow(self):
-        """PUT following creates a follow relationship (authenticated)."""
+    def test_put_following_creates_follow_request(self):
+        """PUT following creates a pending FollowRequest (US 6.3 approval flow)."""
         self.client.login(username="alice", password="pass123")
         response = self.client.put(
             _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
@@ -778,14 +778,17 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data["type"], "follow")
-        self.assertTrue(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        self.assertTrue(FollowRequest.objects.filter(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_PENDING,
+        ).exists())
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
 
     def test_put_following_idempotent(self):
-        """PUT following twice does not create duplicate."""
+        """PUT following twice does not create duplicate FollowRequest."""
         self.client.login(username="alice", password="pass123")
         self.client.put(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
         self.client.put(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
-        self.assertEqual(Follow.objects.filter(follower=self.author_a, following=self.author_b).count(), 1)
+        self.assertEqual(FollowRequest.objects.filter(actor=self.author_a, object=self.author_b).count(), 1)
 
     def test_put_following_requires_auth(self):
         """PUT following without auth returns 403."""
@@ -899,18 +902,22 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
         self.assertNotContains(response, "btn-unfollow")
 
     def test_follow_toggle_follow_action(self):
-        """POST follow action creates follow relationship."""
+        """POST follow action creates a pending FollowRequest (US 6.3 approval flow)."""
         self.client.login(username="alice", password="pass123")
         response = self.client.post(
             reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
             {"action": "follow"},
         )
         self.assertEqual(response.status_code, 302)
-        self.assertTrue(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        self.assertTrue(FollowRequest.objects.filter(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_PENDING,
+        ).exists())
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
 
     def test_follow_toggle_unfollow_action(self):
-        """POST unfollow action removes follow relationship."""
+        """POST unfollow action removes follow relationship and request."""
         Follow.objects.create(follower=self.author_a, following=self.author_b)
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_ACCEPTED)
         self.client.login(username="alice", password="pass123")
         response = self.client.post(
             reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
@@ -918,6 +925,7 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        self.assertFalse(FollowRequest.objects.filter(actor=self.author_a, object=self.author_b).exists())
 
     def test_follow_toggle_requires_login(self):
         """Follow toggle redirects to login when not authenticated."""
@@ -1049,3 +1057,335 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
         """Nav bar does NOT show 'My Feed' link when not logged in."""
         response = self.client.get("/")
         self.assertNotContains(response, "My Feed")
+
+
+class UserStory6_3FollowApprovalTests(TestCase):
+    """
+    US 6.3: As an author, I want to be able to approve or deny other authors
+    following me, so that I don't get followed by people I don't like.
+
+    Tests cover:
+    - FollowRequest model: creation, unique constraint, status transitions
+    - API: PUT following now creates FollowRequest (not direct Follow)
+    - API: PUT followers/{fqid} accepts a pending request
+    - API: DELETE followers/{fqid} denies a pending request
+    - API: GET follow_requests returns pending requests (auth required)
+    - Web UI: profile shows Follow/Requested/Unfollow button states
+    - Web UI: cancel pending request
+    - Web UI: follow requests page with approve/deny
+    - Full flow: request → approve → follow exists → stream shows entries
+    - Full flow: request → deny → follow does NOT exist
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+        self.bob_post = Entry.objects.create(
+            author=self.author_b,
+            title="Bob Post",
+            content="Hello from Bob",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    def _fqid(self, author):
+        return f"http://testserver/api/authors/{author.id}/"
+
+    # --- FollowRequest Model ---
+
+    def test_follow_request_model_creates(self):
+        """FollowRequest can be created with PENDING status."""
+        fr = FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.assertEqual(fr.status, FollowRequest.STATUS_PENDING)
+        self.assertEqual(fr.actor, self.author_a)
+        self.assertEqual(fr.object, self.author_b)
+
+    def test_follow_request_unique_constraint(self):
+        """Cannot create duplicate FollowRequest for same actor/object pair."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        from django.db import IntegrityError
+        with self.assertRaises(IntegrityError):
+            FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+
+    # --- API: PUT following creates FollowRequest, not Follow ---
+
+    def test_api_put_following_creates_request_not_follow(self):
+        """PUT /api/authors/{id}/following/{fqid} creates FollowRequest, not Follow."""
+        self.client.login(username="alice", password="pass123")
+        self.client.put(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
+        self.assertTrue(FollowRequest.objects.filter(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_PENDING,
+        ).exists())
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    def test_api_put_following_returns_already_following(self):
+        """PUT following returns 200 with summary if already following."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.put(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("already", response.json()["summary"])
+
+    def test_api_put_following_resets_denied_to_pending(self):
+        """PUT following after denial resets status to PENDING."""
+        FollowRequest.objects.create(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_DENIED,
+        )
+        self.client.login(username="alice", password="pass123")
+        self.client.put(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
+        fr = FollowRequest.objects.get(actor=self.author_a, object=self.author_b)
+        self.assertEqual(fr.status, FollowRequest.STATUS_PENDING)
+
+    # --- API: DELETE following removes Follow AND FollowRequest ---
+
+    def test_api_delete_following_cleans_up_request(self):
+        """DELETE following removes both Follow and FollowRequest."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        FollowRequest.objects.create(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_ACCEPTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        self.client.delete(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        self.assertFalse(FollowRequest.objects.filter(actor=self.author_a, object=self.author_b).exists())
+
+    # --- API: PUT followers/{fqid} accepts a pending request ---
+
+    def test_api_accept_follow_request(self):
+        """PUT /api/authors/{id}/followers/{fqid} accepts pending request and creates Follow."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.put(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        fr = FollowRequest.objects.get(actor=self.author_a, object=self.author_b)
+        self.assertEqual(fr.status, FollowRequest.STATUS_ACCEPTED)
+
+    def test_api_accept_requires_auth(self):
+        """PUT followers/{fqid} without auth returns 403."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        response = self.client.put(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_api_accept_no_pending_request_returns_404(self):
+        """PUT followers/{fqid} when no pending request returns 404."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.put(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 404)
+
+    # --- API: DELETE followers/{fqid} denies a pending request ---
+
+    def test_api_deny_follow_request(self):
+        """DELETE /api/authors/{id}/followers/{fqid} denies pending request."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.delete(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 200)
+        fr = FollowRequest.objects.get(actor=self.author_a, object=self.author_b)
+        self.assertEqual(fr.status, FollowRequest.STATUS_DENIED)
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    # --- API: GET follow_requests ---
+
+    def test_api_follow_requests_list(self):
+        """GET /api/authors/{id}/follow_requests/ returns pending requests."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        FollowRequest.objects.create(actor=self.author_c, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(_api(f"/authors/{self.author_b.id}/follow_requests/"))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "follow_requests")
+        self.assertEqual(len(data["items"]), 2)
+
+    def test_api_follow_requests_excludes_non_pending(self):
+        """GET follow_requests does NOT return accepted or denied requests."""
+        FollowRequest.objects.create(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_ACCEPTED,
+        )
+        FollowRequest.objects.create(
+            actor=self.author_c, object=self.author_b, status=FollowRequest.STATUS_DENIED,
+        )
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(_api(f"/authors/{self.author_b.id}/follow_requests/"))
+        data = response.json()
+        self.assertEqual(len(data["items"]), 0)
+
+    def test_api_follow_requests_requires_auth(self):
+        """GET follow_requests without auth returns 403."""
+        response = self.client.get(_api(f"/authors/{self.author_b.id}/follow_requests/"))
+        self.assertEqual(response.status_code, 403)
+
+    # --- Web UI: Profile button states ---
+
+    def test_profile_shows_follow_button_default(self):
+        """Profile shows Follow button when no request or follow exists."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(reverse("web_profile", kwargs={"author_serial": self.author_b.id}))
+        self.assertContains(response, "btn-follow")
+        self.assertNotContains(response, "btn-requested")
+        self.assertNotContains(response, "btn-unfollow")
+
+    def test_profile_shows_requested_button(self):
+        """Profile shows Requested button when pending request exists."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(reverse("web_profile", kwargs={"author_serial": self.author_b.id}))
+        self.assertContains(response, "btn-requested")
+        self.assertContains(response, "Requested")
+
+    def test_profile_shows_unfollow_when_following(self):
+        """Profile shows Unfollow button when Follow exists."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(reverse("web_profile", kwargs={"author_serial": self.author_b.id}))
+        self.assertContains(response, "btn-unfollow")
+
+    # --- Web UI: Cancel pending request ---
+
+    def test_cancel_pending_request(self):
+        """POST cancel_request removes the pending FollowRequest."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "cancel_request"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(FollowRequest.objects.filter(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_PENDING,
+        ).exists())
+
+    # --- Web UI: Follow requests page ---
+
+    def test_follow_requests_page_loads(self):
+        """Follow requests page returns 200 for authenticated user."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(reverse("web_follow_requests"))
+        self.assertEqual(response.status_code, 200)
+
+    def test_follow_requests_page_requires_login(self):
+        """Follow requests page redirects to login for anonymous."""
+        response = self.client.get(reverse("web_follow_requests"))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login/", response.url)
+
+    def test_follow_requests_page_shows_pending(self):
+        """Follow requests page shows pending requests."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(reverse("web_follow_requests"))
+        self.assertContains(response, "Alice")
+        self.assertContains(response, "Approve")
+        self.assertContains(response, "Deny")
+
+    def test_follow_requests_page_empty(self):
+        """Follow requests page shows message when no pending requests."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(reverse("web_follow_requests"))
+        self.assertContains(response, "No pending follow requests")
+
+    # --- Web UI: Approve via follow requests page ---
+
+    def test_web_approve_follow_request(self):
+        """POST approve on follow requests page creates Follow."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "approve",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        fr = FollowRequest.objects.get(actor=self.author_a, object=self.author_b)
+        self.assertEqual(fr.status, FollowRequest.STATUS_ACCEPTED)
+
+    # --- Web UI: Deny via follow requests page ---
+
+    def test_web_deny_follow_request(self):
+        """POST deny on follow requests page sets status to DENIED."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "deny",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        fr = FollowRequest.objects.get(actor=self.author_a, object=self.author_b)
+        self.assertEqual(fr.status, FollowRequest.STATUS_DENIED)
+
+    # --- Web UI: Follow requests badge on profile ---
+
+    def test_profile_shows_requests_badge_for_owner(self):
+        """Own profile shows follow requests badge when there are pending requests."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(reverse("web_profile", kwargs={"author_serial": self.author_b.id}))
+        self.assertContains(response, "Follow requests")
+        self.assertContains(response, "1")
+
+    def test_profile_no_requests_badge_when_zero(self):
+        """Own profile does NOT show follow requests badge when zero pending."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(reverse("web_profile", kwargs={"author_serial": self.author_b.id}))
+        self.assertNotContains(response, "btn-requests-badge")
+
+    # --- Full flow: request → approve → follow works → stream ---
+
+    def test_full_flow_approve(self):
+        """Complete flow: Alice requests → Bob approves → Follow created → Alice sees Bob in stream."""
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "follow"},
+        )
+        self.assertTrue(FollowRequest.objects.filter(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_PENDING,
+        ).exists())
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Bob Post")
+
+        self.client.login(username="bob", password="pass123")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "approve",
+        })
+        self.assertTrue(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Bob Post")
+
+    # --- Full flow: request → deny → no follow ---
+
+    def test_full_flow_deny(self):
+        """Complete flow: Alice requests → Bob denies → No Follow created."""
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "follow"},
+        )
+        self.client.login(username="bob", password="pass123")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "deny",
+        })
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Bob Post")

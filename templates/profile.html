@@ -21,6 +21,9 @@
         {% if is_following %}
         <input type="hidden" name="action" value="unfollow">
         <button type="submit" class="btn btn-unfollow">Unfollow</button>
+        {% elif has_pending_request %}
+        <input type="hidden" name="action" value="cancel_request">
+        <button type="submit" class="btn btn-requested">Requested</button>
         {% else %}
         <input type="hidden" name="action" value="follow">
         <button type="submit" class="btn btn-follow">Follow</button>
@@ -31,6 +34,9 @@
     <p>
         <a href="{% url 'web_profile_edit' author_serial=profile_author.id %}" class="btn">Edit profile</a>
         <a href="{% url 'web_entry_create' author_serial=profile_author.id %}" class="btn">New entry</a>
+        {% if pending_requests_count > 0 %}
+        <a href="{% url 'web_follow_requests' %}" class="btn btn-requests-badge">Follow requests ({{ pending_requests_count }})</a>
+        {% endif %}
     </p>
     {% endif %}
 </div>

@@ -158,3 +158,49 @@ class Follow(models.Model):
 
     def __str__(self):
         return f"{self.follower} → {self.following}"
+
+
+class FollowRequest(models.Model):
+    """
+    Pending follow request: actor wants to follow object.
+
+    US 6.3: As an author, I want to be able to approve or deny other authors
+    following me, so that I don't get followed by people I don't like.
+
+    The target author (object) must approve before a Follow is created.
+    """
+
+    STATUS_PENDING = "PENDING"
+    STATUS_ACCEPTED = "ACCEPTED"
+    STATUS_DENIED = "DENIED"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pending"),
+        (STATUS_ACCEPTED, "Accepted"),
+        (STATUS_DENIED, "Denied"),
+    ]
+
+    actor = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="sent_follow_requests",
+        help_text="The author who wants to follow.",
+    )
+    object = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="received_follow_requests",
+        help_text="The author being requested to follow.",
+    )
+    status = models.CharField(
+        max_length=10,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+    )
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("actor", "object")
+        ordering = ["-created"]
+
+    def __str__(self):
+        return f"{self.actor} → {self.object} ({self.status})"
