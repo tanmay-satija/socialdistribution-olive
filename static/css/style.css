@@ -633,3 +633,26 @@ header h1 a {
     background: #c00;
     color: #fff;
 }
+
+/* US 6.4: Nav bar follow requests notification */
+.nav-requests {
+    position: relative;
+}
+
+.nav-requests-active {
+    font-weight: 600;
+}
+
+.nav-badge {
+    display: inline-block;
+    min-width: 1.1em;
+    padding: 0.1em 0.4em;
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1;
+    text-align: center;
+    color: #fff;
+    background: #e53e3e;
+    border-radius: 10px;
+    vertical-align: super;
+}
