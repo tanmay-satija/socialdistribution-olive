@@ -720,3 +720,25 @@ header h1 a {
 .stream-unfollow-form {
     flex-shrink: 0;
 }
+
+/* US 6.6: Friends badge and count */
+.friends-count {
+    font-weight: 500;
+}
+
+.friends-badge {
+    display: inline-block;
+    padding: 0.2rem 0.7rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: #6f42c1;
+    background: #f3e8ff;
+    border: 1px solid #d8b4fe;
+    border-radius: 16px;
+    margin: 0.25rem 0 0.5rem;
+}
+
+.badge-friends {
+    background: #f3e8ff;
+    color: #6f42c1;
+}

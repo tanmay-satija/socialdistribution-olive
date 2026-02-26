@@ -11,7 +11,7 @@ from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from .models import Author, Entry, Follow, FollowRequest
+from .models import Author, Entry, Follow, FollowRequest, are_friends
 
 User = get_user_model()
 
@@ -1772,3 +1772,355 @@ class UserStory6_5UnfollowTests(TestCase):
         self.assertContains(response, "No entries yet")
         self.assertNotContains(response, "Bob Post")
         self.assertNotContains(response, "Carol Post")
+
+
+# ---------------------------------------------------------------------------
+# US 6.6 – Friends = mutual follow → friends-only entries visible
+# ---------------------------------------------------------------------------
+
+
+class UserStory6_6FriendsTests(TestCase):
+    """
+    US 6.6: If I follow another author and they follow me back
+    (both requests approved), we are friends and can see each other's
+    friends-only entries.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+        self.public_entry = Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="public content", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.friends_entry = Entry.objects.create(
+            author=self.author_b, title="Bob Friends Only",
+            content="secret content", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.friends_image = Entry.objects.create(
+            author=self.author_b, title="Bob Friends Image",
+            content="iVBORw0KGgoAAAANSUhEUg==",
+            contentType=Entry.CONTENT_IMAGE_PNG,
+            visibility=Entry.VISIBILITY_FRIENDS,
+        )
+
+    def _fqid(self, author):
+        return f"http://testserver/api/authors/{author.id}"
+
+    def _make_friends(self, a, b):
+        """Create mutual follows (a↔b)."""
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    def _make_one_way(self, follower, following):
+        Follow.objects.get_or_create(follower=follower, following=following)
+
+    # ---- are_friends helper ----
+
+    def test_are_friends_mutual_follow(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.assertTrue(are_friends(self.author_a, self.author_b))
+        self.assertTrue(are_friends(self.author_b, self.author_a))
+
+    def test_are_friends_one_way_not_friends(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.assertFalse(are_friends(self.author_a, self.author_b))
+
+    def test_are_friends_no_follows(self):
+        self.assertFalse(are_friends(self.author_a, self.author_b))
+
+    def test_are_friends_self(self):
+        self.assertFalse(are_friends(self.author_a, self.author_a))
+
+    def test_are_friends_none(self):
+        self.assertFalse(are_friends(None, self.author_a))
+        self.assertFalse(are_friends(self.author_a, None))
+
+    # ---- API: author_entries_list ----
+
+    def test_api_entries_list_friend_sees_friends_entries(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        data = resp.json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertIn("Bob Friends Only", titles)
+
+    def test_api_entries_list_non_friend_no_friends_entries(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertNotIn("Bob Friends Only", titles)
+
+    def test_api_entries_list_anon_no_friends_entries(self):
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertNotIn("Bob Friends Only", titles)
+
+    def test_api_entries_list_author_sees_own_friends_entries(self):
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Friends Only", titles)
+
+    # ---- API: author_entry_detail ----
+
+    def test_api_entry_detail_friend_sees_friends_entry(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.friends_entry.id}/")
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["title"], "Bob Friends Only")
+
+    def test_api_entry_detail_non_friend_blocked(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.friends_entry.id}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_api_entry_detail_anon_blocked(self):
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.friends_entry.id}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    # ---- API: entry_image ----
+
+    def test_api_entry_image_friend_allowed(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.friends_image.id}/image/")
+        )
+        self.assertEqual(resp.status_code, 200)
+
+    def test_api_entry_image_non_friend_blocked(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.friends_image.id}/image/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    # ---- Web: profile_view ----
+
+    def test_profile_friend_sees_friends_entries(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+
+    def test_profile_non_friend_no_friends_entries(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertNotContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+
+    def test_profile_anon_no_friends_entries(self):
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertNotContains(resp, "Bob Friends Only")
+
+    def test_profile_shows_friends_badge(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "friends-badge")
+
+    def test_profile_no_friends_badge_one_way(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertNotContains(resp, "friends-badge")
+
+    def test_profile_friends_count(self):
+        self._make_friends(self.author_a, self.author_b)
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "1 friend")
+
+    def test_profile_friends_count_zero(self):
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "0 friends")
+
+    def test_profile_heading_entries_for_friend(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "<h3>Entries</h3>", html=True)
+
+    def test_profile_heading_public_entries_for_non_friend(self):
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "<h3>Public entries</h3>", html=True)
+
+    def test_profile_heading_your_entries_for_self(self):
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "<h3>Your entries</h3>", html=True)
+
+    # ---- Web: entry_detail ----
+
+    def test_web_entry_detail_friend_sees_friends_entry(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": self.author_b.id,
+                "entry_serial": self.friends_entry.id,
+            })
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Bob Friends Only")
+
+    def test_web_entry_detail_non_friend_blocked(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": self.author_b.id,
+                "entry_serial": self.friends_entry.id,
+            })
+        )
+        self.assertEqual(resp.status_code, 403)
+
+    def test_web_entry_detail_anon_blocked(self):
+        resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": self.author_b.id,
+                "entry_serial": self.friends_entry.id,
+            })
+        )
+        self.assertEqual(resp.status_code, 403)
+
+    def test_web_entry_detail_author_sees_own_friends_entry(self):
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": self.author_b.id,
+                "entry_serial": self.friends_entry.id,
+            })
+        )
+        self.assertEqual(resp.status_code, 200)
+
+    # ---- Web: my_stream ----
+
+    def test_stream_shows_friends_entries_from_friends(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+
+    def test_stream_no_friends_entries_from_non_mutual(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+
+    def test_stream_friends_entry_badge(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "badge-friends")
+
+    def test_stream_no_badge_public_only(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "badge-friends")
+
+    # ---- Friendship formation via approval flow ----
+
+    def test_full_approval_flow_creates_friendship(self):
+        """Both follow requests approved → friends → see friends-only."""
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "follow"},
+        )
+        self.client.login(username="bob", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_a.id}),
+            {"action": "follow"},
+        )
+        self.client.login(username="bob", password="pass123")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id), "decision": "approve",
+        })
+        self.client.login(username="alice", password="pass123")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_b.id), "decision": "approve",
+        })
+        self.assertTrue(are_friends(self.author_a, self.author_b))
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Friends Only")
+
+    def test_unfollow_breaks_friendship(self):
+        """After unfollowing, friend-only entries disappear from stream."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Friends Only")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        self.assertFalse(are_friends(self.author_a, self.author_b))
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Bob Friends Only")
+
+    def test_third_party_not_friend_cannot_see(self):
+        """Carol is not friends with Bob → cannot see Bob's friend-only entries."""
+        self._make_friends(self.author_a, self.author_b)
+        self._make_one_way(self.author_c, self.author_b)
+        self.client.login(username="carol", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertNotContains(resp, "Bob Friends Only")
+
+    def test_friends_count_multiple_friends(self):
+        """Author with two friends shows correct count."""
+        self._make_friends(self.author_b, self.author_a)
+        self._make_friends(self.author_b, self.author_c)
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "2 friends")

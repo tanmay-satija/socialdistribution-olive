@@ -3,7 +3,7 @@
 {% block content %}
 <div class="timeline">
     <h2>My Feed</h2>
-    <p class="timeline-subtitle">Entries from authors you follow</p>
+    <p class="timeline-subtitle">Public entries from authors you follow, plus friends-only entries from your friends</p>
     {% for entry in entries %}
     <article class="timeline-entry">
         <div class="timeline-entry-header">
@@ -18,6 +18,7 @@
         <p class="meta">
             by <a href="{% url 'web_profile' author_serial=entry.author.id %}">{{ entry.author.displayName|default:entry.author.id }}</a>
             · {{ entry.published|date:"Y-m-d H:i" }}
+            {% if entry.visibility == "FRIENDS" %}· <span class="badge badge-friends">Friends</span>{% endif %}
         </p>
         {% if entry.description %}
         <p class="timeline-description">{{ entry.description }}</p>

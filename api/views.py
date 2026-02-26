@@ -13,7 +13,7 @@ from django.http import JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.shortcuts import get_object_or_404
 
-from .models import Author, Entry, Follow, FollowRequest
+from .models import Author, Entry, Follow, FollowRequest, are_friends
 from .utils import build_author_obj, build_entry_obj
 
 User = get_user_model()
@@ -90,13 +90,16 @@ def author_detail(request, author_serial):
 
 @require_http_methods(["GET", "POST"])
 def author_entries_list(request, author_serial):
-    """GET: entries (public only if not auth as author). POST: create entry (auth as author)."""
+    """GET: entries (public only if not auth as author; + friends-only for friends). POST: create entry (auth as author)."""
     author = get_object_or_404(Author, id=author_serial)
     if request.method == "GET":
         qs = Entry.objects.filter(author=author).order_by("-published")
         req_author = _get_request_author(request)
         if req_author is None or req_author.pk != author.pk:
-            qs = qs.filter(visibility=Entry.VISIBILITY_PUBLIC)
+            if req_author and are_friends(req_author, author):
+                qs = qs.filter(visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_FRIENDS])
+            else:
+                qs = qs.filter(visibility=Entry.VISIBILITY_PUBLIC)
         page_num = max(1, int(request.GET.get("page", 1)))
         size = max(1, min(100, int(request.GET.get("size", 10))))
         paginator = Paginator(qs, size)
@@ -143,7 +146,10 @@ def author_entry_detail(request, author_serial, entry_serial):
         req_author = _get_request_author(request)
         is_author = req_author is not None and req_author.pk == author.pk
         if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author:
-            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+            if entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author):
+                pass
+            else:
+                return JsonResponse({"detail": "Not found or not allowed"}, status=404)
         return JsonResponse(build_entry_obj(entry, request, include_comments_likes=True))
     if request.method == "PUT":
         if not _author_can_edit(request, author):
@@ -173,7 +179,9 @@ def entry_image(request, author_serial, entry_serial):
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, author=author, id=entry_serial)
     if not _author_can_edit(request, author) and entry.visibility != Entry.VISIBILITY_PUBLIC:
-        return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+        req_author = _get_request_author(request)
+        if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author)):
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
     if not entry.is_image:
         return JsonResponse({"detail": "Entry is not an image."}, status=404)
     try:
