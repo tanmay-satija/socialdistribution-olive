@@ -34,9 +34,26 @@ def _get_request_author(request):
 
 
 def _author_can_edit(request, author):
-    """True if request is from the author (local, authenticated as that author)."""
+    """
+    US 2.12: True iff the request is from the author (authenticated as that author).
+    Enforces: other authors cannot modify my entries—prevents impersonation.
+    """
     req_author = _get_request_author(request)
     return req_author is not None and req_author.pk == author.pk
+
+
+def _reject_non_author_modification(request, author, action="edit"):
+    """
+    US 2.12: Return 403 JsonResponse when a non-author tries to modify an author's content.
+    action: 'create' | 'edit' | 'delete' — used for error message.
+    """
+    if _author_can_edit(request, author):
+        return None
+    if action == "create":
+        msg = "Only the author can create entries for their profile. Other authors cannot modify your entries."
+    else:
+        msg = f"Only the entry's author can {action} it. Other authors cannot modify your entries."
+    return JsonResponse({"detail": msg}, status=403)
 
 
 # ----- Authors -----
@@ -115,8 +132,9 @@ def author_entries_list(request, author_serial):
             "src": entries,
         })
     if request.method == "POST":
-        if not _author_can_edit(request, author):
-            return JsonResponse({"detail": "Authentication required to create entries."}, status=403)
+        rejection = _reject_non_author_modification(request, author, "create")
+        if rejection:
+            return rejection
         try:
             body = json.loads(request.body) if request.body else {}
         except json.JSONDecodeError:
@@ -159,8 +177,9 @@ def author_entry_detail(request, author_serial, entry_serial):
                 return JsonResponse({"detail": "Not found or not allowed"}, status=404)
         return JsonResponse(build_entry_obj(entry, request, include_comments_likes=True))
     if request.method == "PUT":
-        if not _author_can_edit(request, author):
-            return JsonResponse({"detail": "Authentication required to edit this entry."}, status=403)
+        rejection = _reject_non_author_modification(request, author, "edit")
+        if rejection:
+            return rejection
         try:
             body = json.loads(request.body) if request.body else {}
         except json.JSONDecodeError:
@@ -178,8 +197,9 @@ def author_entry_detail(request, author_serial, entry_serial):
         entry.save()
         return JsonResponse(build_entry_obj(entry, request, include_comments_likes=True))
     if request.method == "DELETE":
-        if not _author_can_edit(request, author):
-            return JsonResponse({"detail": "Authentication required to delete this entry."}, status=403)
+        rejection = _reject_non_author_modification(request, author, "delete")
+        if rejection:
+            return rejection
         if entry.visibility == Entry.VISIBILITY_DELETED:
             return JsonResponse({"detail": "Entry already deleted."}, status=404)
         entry.visibility = Entry.VISIBILITY_DELETED

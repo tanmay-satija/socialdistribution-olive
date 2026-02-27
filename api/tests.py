@@ -2765,3 +2765,166 @@ class UserStory2_11WebBrowserEntryManagementTests(TestCase):
         installed = [app for app in settings.INSTALLED_APPS if isinstance(app, str)]
         self.assertNotIn("rest_framework", installed)
 
+
+class UserStory2_12OtherAuthorsCannotModifyEntriesTests(TestCase):
+    """
+    US 2.12: As an author, other authors cannot modify my entries, so that
+    I don't get impersonated.
+
+    Tests verify that only the entry's author can edit or delete via API
+    and web—other authenticated authors receive 403 (API) or redirect (web)
+    and the entry remains unchanged.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.author_a_user = User.objects.create_user(username="authorA", password="pass123")
+        self.author_a = Author.objects.create(user=self.author_a_user, displayName="Author A")
+        self.author_b_user = User.objects.create_user(username="authorB", password="pass123")
+        self.author_b = Author.objects.create(user=self.author_b_user, displayName="Author B")
+        self.entry = Entry.objects.create(
+            author=self.author_a,
+            title="Author A's Entry",
+            content="Only A can modify this",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    def _api_entry_url(self):
+        return _api(f"/authors/{self.author_a.id}/entries/{self.entry.id}/")
+
+    def _api_create_url(self):
+        return _api(f"/authors/{self.author_a.id}/entries/")
+
+    # --- API: Other author cannot edit ---
+
+    def test_api_put_entry_returns_403_for_other_author(self):
+        """API PUT by Author B on Author A's entry returns 403."""
+        self.client.login(username="authorB", password="pass123")
+        response = self.client.put(
+            self._api_entry_url(),
+            data=json.dumps({"title": "Hacked", "content": "Impersonation"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.title, "Author A's Entry")
+        self.assertEqual(self.entry.content, "Only A can modify this")
+
+    def test_api_delete_entry_returns_403_for_other_author(self):
+        """API DELETE by Author B on Author A's entry returns 403."""
+        self.client.login(username="authorB", password="pass123")
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 403)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_api_post_create_for_other_author_returns_403(self):
+        """API POST to create entry as Author A while logged in as Author B returns 403."""
+        self.client.login(username="authorB", password="pass123")
+        response = self.client.post(
+            self._api_create_url(),
+            data=json.dumps({
+                "title": "Fake entry",
+                "content": "Impersonating A",
+                "contentType": "text/plain",
+                "visibility": "PUBLIC",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Entry.objects.filter(author=self.author_a, title="Fake entry").exists())
+
+    # --- Web: Other author cannot edit ---
+
+    def test_web_edit_entry_redirects_for_other_author(self):
+        """Web edit form POST by Author B on Author A's entry redirects without modifying."""
+        self.client.login(username="authorB", password="pass123")
+        url = reverse("web_entry_edit", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        response = self.client.post(url, {
+            "title": "Hacked via web",
+            "description": self.entry.description,
+            "content": "Impersonation attempt",
+            "content_type": "text/plain",
+            "visibility": "PUBLIC",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.title, "Author A's Entry")
+        self.assertEqual(self.entry.content, "Only A can modify this")
+
+    def test_web_delete_entry_redirects_for_other_author(self):
+        """Web delete POST by Author B on Author A's entry redirects without deleting."""
+        self.client.login(username="authorB", password="pass123")
+        url = reverse("web_entry_delete", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, 302)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_web_edit_form_not_accessible_to_other_author(self):
+        """Web GET edit form by Author B redirects to profile (no access)."""
+        self.client.login(username="authorB", password="pass123")
+        url = reverse("web_entry_edit", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 302)
+
+    # --- Author can modify their own entry ---
+
+    def test_author_can_edit_own_entry_via_api(self):
+        """Author A can PUT their own entry (ownership enforced correctly)."""
+        self.client.login(username="authorA", password="pass123")
+        response = self.client.put(
+            self._api_entry_url(),
+            data=json.dumps({"title": "Updated by owner", "content": "Legitimate edit"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.title, "Updated by owner")
+
+    def test_author_can_edit_own_entry_via_web(self):
+        """Author A can edit their own entry via web form."""
+        self.client.login(username="authorA", password="pass123")
+        url = reverse("web_entry_edit", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        response = self.client.post(url, {
+            "title": "Edited by owner",
+            "description": self.entry.description,
+            "content": "Legitimate web edit",
+            "content_type": "text/plain",
+            "visibility": "PUBLIC",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.title, "Edited by owner")
+
+    def test_entry_detail_hides_edit_delete_for_non_author(self):
+        """Entry detail page does NOT show Edit/Delete buttons to Author B."""
+        self.client.login(username="authorB", password="pass123")
+        url = reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, reverse("web_entry_edit", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        }))
+        self.assertNotContains(response, reverse("web_entry_delete", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        }))
+
