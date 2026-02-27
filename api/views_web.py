@@ -3,6 +3,7 @@ Web UI views for SocialDistribution.
 
 User story #7: manage profile in browser.
 User stories #8, #10, #12, #13, #14: create/edit entries (plain, markdown, image) in browser.
+US 2.11: manage/author entries in web browser—no API/Swagger/DRF required.
 US 5.3: browse public entries of everyone.
 """
 
@@ -381,4 +382,5 @@ def my_stream(request):
         "entries": page.object_list,
         "page_obj": page,
         "paginator": paginator,
+        "my_author": me,
     })

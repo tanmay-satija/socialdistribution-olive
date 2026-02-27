@@ -74,7 +74,13 @@
         {% endif %}
     </article>
     {% empty %}
-    <p>No entries yet.</p>
+    <p class="entries-empty">
+        {% if can_edit %}
+        No entries yet. <a href="{% url 'web_entry_create' author_serial=profile_author.id %}" class="btn">Create your first entry</a>
+        {% else %}
+        No entries yet.
+        {% endif %}
+    </p>
     {% endfor %}
 </section>
 <script>
