@@ -115,8 +115,15 @@ def author_entries_list(request, author_serial):
         ).order_by("-published")
         req_author = _get_request_author(request)
         if req_author is None or req_author.pk != author.pk:
+            is_follower = req_author and Follow.objects.filter(
+                follower=req_author, following=author
+            ).exists()
             if req_author and are_friends(req_author, author):
-                qs = qs.filter(visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_FRIENDS])
+                qs = qs.filter(visibility__in=[
+                    Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS,
+                ])
+            elif is_follower:
+                qs = qs.filter(visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED])
             else:
                 qs = qs.filter(visibility=Entry.VISIBILITY_PUBLIC)
         page_num = max(1, int(request.GET.get("page", 1)))
@@ -214,7 +221,9 @@ def entry_image(request, author_serial, entry_serial):
     entry = get_object_or_404(Entry, author=author, id=entry_serial)
     if entry.visibility == Entry.VISIBILITY_DELETED:
         return JsonResponse({"detail": "Not found or not allowed"}, status=404)
-    if not _author_can_edit(request, author) and entry.visibility != Entry.VISIBILITY_PUBLIC:
+    if not _author_can_edit(request, author) and entry.visibility not in (
+        Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED,
+    ):
         req_author = _get_request_author(request)
         if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author)):
             return JsonResponse({"detail": "Not found or not allowed"}, status=404)

@@ -2928,3 +2928,109 @@ class UserStory2_12OtherAuthorsCannotModifyEntriesTests(TestCase):
             "entry_serial": str(self.entry.id),
         }))
 
+
+class UserStory4_2UnlistedEntriesTests(TestCase):
+    """
+    US 4.2: As an author, I want to make my entries unlisted, so that only
+    my followers can see them in their stream and on my profile, but anyone
+    with the link can view the entry.
+
+    Tests verify:
+    - Followers see unlisted entries in my_stream (feed).
+    - Followers see unlisted entries on author's profile page.
+    - API entries list returns unlisted for followers.
+    - Non-followers do NOT see unlisted in stream, profile, or API list.
+    - Anyone with direct link can view unlisted (web and API) — see US 5.1.
+    - Unlisted excluded from public timeline — see US 5.3.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+        self.bob_public = Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="public", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.bob_unlisted = Entry.objects.create(
+            author=self.author_b, title="Bob Unlisted",
+            content="followers and link only", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+
+    def _make_one_way(self, follower, following):
+        Follow.objects.get_or_create(follower=follower, following=following)
+
+    def test_stream_shows_unlisted_from_followed_author(self):
+        """Followers see unlisted entries from followed authors in their stream."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Public")
+        self.assertContains(resp, "Bob Unlisted")
+
+    def test_stream_excludes_unlisted_from_non_followed(self):
+        """Stream does not show unlisted from authors the user does not follow."""
+        self._make_one_way(self.author_a, self.author_c)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Bob Unlisted")
+        self.assertNotContains(resp, "Bob Public")
+
+    def test_profile_shows_unlisted_to_follower(self):
+        """Followers see unlisted entries on author's profile."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "Bob Public")
+        self.assertContains(resp, "Bob Unlisted")
+
+    def test_profile_hides_unlisted_from_non_follower(self):
+        """Non-followers see only public entries on profile."""
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "Bob Public")
+        self.assertNotContains(resp, "Bob Unlisted")
+
+    def test_api_entries_list_includes_unlisted_for_follower(self):
+        """API entries list returns unlisted when requester follows the author."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        data = resp.json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertIn("Bob Unlisted", titles)
+
+    def test_api_entries_list_excludes_unlisted_for_non_follower(self):
+        """API entries list excludes unlisted for unauthenticated / non-followers."""
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertNotIn("Bob Unlisted", titles)
+
+    def test_unlisted_accessible_by_direct_link(self):
+        """Anyone with the link can view unlisted entry (web and API)."""
+        url = reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author_b.id),
+            "entry_serial": str(self.bob_unlisted.id),
+        })
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Bob Unlisted")
+        api_resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/{self.bob_unlisted.id}/"))
+        self.assertEqual(api_resp.status_code, 200)
+        self.assertEqual(api_resp.json()["title"], "Bob Unlisted")
+
+    def test_unlisted_excluded_from_public_timeline(self):
+        """Unlisted entries do not appear on /public/."""
+        resp = self.client.get("/public/")
+        self.assertNotContains(resp, "Bob Unlisted")
+

@@ -97,7 +97,12 @@ def profile_view(request, author_serial):
     elif is_friend:
         entries = Entry.objects.filter(
             author=author,
-            visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_FRIENDS],
+            visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS],
+        ).order_by("-published")[:20]
+    elif is_following:
+        entries = Entry.objects.filter(
+            author=author,
+            visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED],
         ).order_by("-published")[:20]
     else:
         entries = Entry.objects.filter(
@@ -363,10 +368,10 @@ def follow_requests_view(request):
 @login_required
 def my_stream(request):
     """
-    US 6.1 + 6.6: Personal feed — entries from authors the logged-in user follows.
+    US 6.1 + 6.6 + US 4.2: Personal feed — entries from authors the logged-in user follows.
 
-    Shows PUBLIC entries from all followed authors plus FRIENDS entries
-    from mutual followers (friends).
+    Shows PUBLIC and UNLISTED entries from all followed authors (US 4.2: followers
+    see unlisted), plus FRIENDS entries from mutual followers (friends).
     """
     me = _get_author_for_user(request.user)
     if me is None:
@@ -380,6 +385,7 @@ def my_stream(request):
         author_id__in=following_ids,
     ).filter(
         Q(visibility=Entry.VISIBILITY_PUBLIC)
+        | Q(visibility=Entry.VISIBILITY_UNLISTED)
         | Q(visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
     ).select_related("author").order_by("-published")
     page_num = max(1, int(request.GET.get("page", 1)))
