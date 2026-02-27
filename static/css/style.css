@@ -392,9 +392,29 @@ header h1 a {
     margin-top: 1rem;
 }
 
+.timeline-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 0.25rem;
+}
+
+.timeline-header h2 {
+    margin: 0;
+}
+
 .timeline-subtitle {
     color: #666;
     margin-bottom: 1.5rem;
+}
+
+.entries-empty {
+    padding: 1.5rem;
+    background: #f8f9fa;
+    border: 1px dashed #ddd;
+    border-radius: 8px;
+    color: #555;
 }
 
 .timeline-entry {

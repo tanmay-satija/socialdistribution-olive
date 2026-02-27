@@ -2617,3 +2617,151 @@ class UserStory2_9DeleteEntryTests(TestCase):
         )
         self.assertContains(response, "btn-delete-link")
 
+
+class UserStory2_11WebBrowserEntryManagementTests(TestCase):
+    """
+    US 2.11: As an author, I want to be able to use my web-browser to
+    manage/author my entries, so I don't have to use a clunky API. We don't
+    want authors to have to use django-rest-framework or Swagger.
+
+    Tests verify that authors can create, edit, delete, and view entries
+    entirely through the web UI—no API required.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(username="author1", password="testpass123")
+        self.author = Author.objects.create(
+            user=self.user,
+            displayName="Test Author",
+        )
+
+    def test_create_entry_via_web_form(self):
+        """Author can create an entry via the web form without using the API."""
+        self.client.login(username="author1", password="testpass123")
+        url = reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)})
+        response = self.client.post(url, {
+            "title": "Web-created post",
+            "description": "Made in browser",
+            "content": "Hello from the web UI",
+            "content_type": "text/plain",
+            "visibility": "PUBLIC",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Entry.objects.filter(author=self.author, title="Web-created post").exists())
+
+    def test_edit_entry_via_web_form(self):
+        """Author can edit an entry via the web form without using the API."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Original",
+            content="Original content",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="author1", password="testpass123")
+        url = reverse("web_entry_edit", kwargs={
+            "author_serial": str(self.author.id),
+            "entry_serial": str(entry.id),
+        })
+        response = self.client.post(url, {
+            "title": "Edited via web",
+            "description": entry.description,
+            "content": "Edited content",
+            "content_type": "text/plain",
+            "visibility": "PUBLIC",
+        })
+        self.assertEqual(response.status_code, 302)
+        entry.refresh_from_db()
+        self.assertEqual(entry.title, "Edited via web")
+        self.assertEqual(entry.content, "Edited content")
+
+    def test_delete_entry_via_web_form(self):
+        """Author can delete an entry via the web form without using the API."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="To delete",
+            content="Bye",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="author1", password="testpass123")
+        url = reverse("web_entry_delete", kwargs={
+            "author_serial": str(self.author.id),
+            "entry_serial": str(entry.id),
+        })
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, 302)
+        entry.refresh_from_db()
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_DELETED)
+
+    def test_view_entry_via_web(self):
+        """Author can view an entry via the web detail page without using the API."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Viewable",
+            content="Visible in browser",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        url = reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author.id),
+            "entry_serial": str(entry.id),
+        })
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Viewable")
+        self.assertContains(response, "Visible in browser")
+
+    def test_profile_has_new_entry_button(self):
+        """Author's profile has a 'New entry' button for web-based creation."""
+        self.client.login(username="author1", password="testpass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertContains(response, "New entry")
+        self.assertContains(response, reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)}))
+
+    def test_profile_empty_state_has_create_cta(self):
+        """When author has no entries, profile shows 'Create your first entry' CTA."""
+        self.client.login(username="author1", password="testpass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertContains(response, "Create your first entry")
+        self.assertContains(response, reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)}))
+
+    def test_stream_has_new_entry_button(self):
+        """Stream page has 'New entry' button for quick creation from feed."""
+        self.client.login(username="author1", password="testpass123")
+        response = self.client.get("/stream/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "New entry")
+        self.assertContains(response, reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)}))
+
+    def test_entry_form_has_all_content_types(self):
+        """Entry form offers plain text, markdown, and image options—no API needed."""
+        self.client.login(username="author1", password="testpass123")
+        response = self.client.get(
+            reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertContains(response, "Plain text")
+        self.assertContains(response, "CommonMark")
+        self.assertContains(response, "Image")
+
+    def test_entry_form_has_visibility_options(self):
+        """Entry form has Public, Unlisted, Friends visibility—no API needed."""
+        self.client.login(username="author1", password="testpass123")
+        response = self.client.get(
+            reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertContains(response, "Public")
+        self.assertContains(response, "Unlisted")
+        self.assertContains(response, "Friends only")
+
+    def test_no_drf_or_swagger_required(self):
+        """Project does not require django-rest-framework browsable API or Swagger."""
+        from django.conf import settings
+        installed = [app for app in settings.INSTALLED_APPS if isinstance(app, str)]
+        self.assertNotIn("rest_framework", installed)
+
