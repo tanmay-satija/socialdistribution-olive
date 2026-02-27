@@ -3034,3 +3034,166 @@ class UserStory4_2UnlistedEntriesTests(TestCase):
         resp = self.client.get("/public/")
         self.assertNotContains(resp, "Bob Unlisted")
 
+
+class UserStory4_3FriendsOnlyEntriesTests(TestCase):
+    """
+    US 4.3: As an author, I want to make my entries friends-only, so that only
+    my friends (mutual followers) can see them in their stream and on my profile.
+
+    Tests verify:
+    - Author can create entries with FRIENDS visibility (API and web form).
+    - Friends see friends-only entries in stream, profile, and API.
+    - Followers (non-friends) do NOT see friends-only entries.
+    - Anonymous users do NOT see friends-only entries.
+    - Friends-only entries are NOT accessible by direct link without friendship.
+    - Friends-only excluded from public timeline.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+        self.bob_public = Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="public", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.bob_friends_only = Entry.objects.create(
+            author=self.author_b, title="Bob Friends Only",
+            content="mutual friends only", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+
+    def _make_friends(self, a, b):
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    def _make_one_way(self, follower, following):
+        Follow.objects.get_or_create(follower=follower, following=following)
+
+    def test_api_create_friends_only_entry(self):
+        """API POST creates entry with FRIENDS visibility."""
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.post(
+            _api(f"/authors/{self.author_b.id}/entries/"),
+            data=json.dumps({
+                "title": "API Friends Post",
+                "content": "Friends only via API",
+                "contentType": "text/plain",
+                "visibility": "FRIENDS",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+        entry = Entry.objects.get(author=self.author_b, title="API Friends Post")
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_FRIENDS)
+
+    def test_web_form_creates_friends_only_entry(self):
+        """Web form creates entry with FRIENDS visibility when selected."""
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.post(
+            reverse("web_entry_create", kwargs={"author_serial": self.author_b.id}),
+            {"title": "Web Friends Post", "description": "", "content": "Friends content",
+             "content_type": "text/plain", "visibility": "FRIENDS"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        entry = Entry.objects.get(author=self.author_b, title="Web Friends Post")
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_FRIENDS)
+
+    def test_stream_shows_friends_only_to_friends(self):
+        """Friends see friends-only entries from friends in their stream."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+
+    def test_stream_hides_friends_only_from_followers(self):
+        """Followers (non-friends) do NOT see friends-only in stream."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Public")
+        self.assertNotContains(resp, "Bob Friends Only")
+
+    def test_profile_shows_friends_only_to_friends(self):
+        """Friends see friends-only entries on author's profile."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+
+    def test_profile_hides_friends_only_from_followers(self):
+        """Followers (non-friends) see only public entries on profile."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "Bob Public")
+        self.assertNotContains(resp, "Bob Friends Only")
+
+    def test_api_entries_list_includes_friends_only_for_friends(self):
+        """API entries list returns friends-only when requester is friend."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertIn("Bob Friends Only", titles)
+
+    def test_api_entries_list_excludes_friends_only_for_non_friends(self):
+        """API entries list excludes friends-only for followers and anonymous."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertNotIn("Bob Friends Only", titles)
+
+        self.client.logout()
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertNotIn("Bob Friends Only", titles)
+
+    def test_friends_only_not_accessible_by_direct_link_without_friendship(self):
+        """Friends-only entry returns 403/404 when accessed by non-friend."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        web_resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": str(self.author_b.id),
+                "entry_serial": str(self.bob_friends_only.id),
+            })
+        )
+        self.assertEqual(web_resp.status_code, 403)
+        api_resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.bob_friends_only.id}/")
+        )
+        self.assertEqual(api_resp.status_code, 404)
+
+    def test_friends_only_accessible_by_friend_with_link(self):
+        """Friend can view friends-only entry by direct link."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        web_resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": str(self.author_b.id),
+                "entry_serial": str(self.bob_friends_only.id),
+            })
+        )
+        self.assertEqual(web_resp.status_code, 200)
+        self.assertContains(web_resp, "Bob Friends Only")
+
+    def test_friends_only_excluded_from_public_timeline(self):
+        """Friends-only entries do not appear on /public/."""
+        resp = self.client.get("/public/")
+        self.assertNotContains(resp, "Bob Friends Only")
+
