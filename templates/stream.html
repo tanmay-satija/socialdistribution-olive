@@ -8,7 +8,7 @@
         <a href="{% url 'web_entry_create' author_serial=my_author.id %}" class="btn">New entry</a>
         {% endif %}
     </div>
-    <p class="timeline-subtitle">Public entries from authors you follow, plus friends-only entries from your friends</p>
+    <p class="timeline-subtitle">Public and unlisted entries from authors you follow, plus friends-only entries from your friends</p>
     {% for entry in entries %}
     <article class="timeline-entry">
         <div class="timeline-entry-header">

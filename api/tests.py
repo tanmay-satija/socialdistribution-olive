@@ -3197,3 +3197,53 @@ class UserStory4_3FriendsOnlyEntriesTests(TestCase):
         resp = self.client.get("/public/")
         self.assertNotContains(resp, "Bob Friends Only")
 
+
+class UserStory4_4FriendsStreamTests(TestCase):
+    """
+    US 4.4: Friends see friends-only, unlisted, and public entries in stream.
+
+    Tests verify that when Alice and Bob are friends (mutual followers), Alice's
+    stream shows all of Bob's visible entries: public, unlisted, and friends-only.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+
+        self.bob_public = Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="public post", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.bob_unlisted = Entry.objects.create(
+            author=self.author_b, title="Bob Unlisted",
+            content="unlisted post", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.bob_friends_only = Entry.objects.create(
+            author=self.author_b, title="Bob Friends Only",
+            content="friends post", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+
+    def _make_friends(self, a, b):
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    def test_stream_shows_public_unlisted_friends_only_to_friend(self):
+        """Friend sees all three visibility types (public, unlisted, friends-only) in stream."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Public")
+        self.assertContains(resp, "Bob Unlisted")
+        self.assertContains(resp, "Bob Friends Only")
+
+    def test_stream_subtitle_mentions_unlisted(self):
+        """Stream page subtitle describes public, unlisted, and friends-only."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Public and unlisted")
+        self.assertContains(resp, "friends-only")
+

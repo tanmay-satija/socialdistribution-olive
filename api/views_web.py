@@ -368,10 +368,10 @@ def follow_requests_view(request):
 @login_required
 def my_stream(request):
     """
-    US 6.1 + 6.6 + US 4.2: Personal feed — entries from authors the logged-in user follows.
+    US 6.1 + 6.6 + US 4.2 + US 4.4: Personal feed — entries from authors the logged-in user follows.
 
-    Shows PUBLIC and UNLISTED entries from all followed authors (US 4.2: followers
-    see unlisted), plus FRIENDS entries from mutual followers (friends).
+    US 4.4: Friends see public, unlisted, and friends-only entries in their stream.
+    Shows PUBLIC and UNLISTED from all followed authors; FRIENDS from mutual followers (friends).
     """
     me = _get_author_for_user(request.user)
     if me is None:
