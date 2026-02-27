@@ -166,14 +166,17 @@ def entry_create(request, author_serial):
 def entry_detail(request, author_serial, entry_serial):
     """
     Entry detail page: accessible by anyone for PUBLIC and UNLISTED entries,
-    and by friends for FRIENDS entries.
+    and by friends for FRIENDS entries. Deleted entries are hidden from
+    everyone except node admins (US 2.9).
 
-    US 5.1 + US 6.6.
+    US 5.1 + US 6.6 + US 2.9.
     """
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, author=author, id=entry_serial)
     me = _get_author_for_user(request.user) if request.user.is_authenticated else None
     is_author = me is not None and me.pk == author.pk
+    if entry.visibility == Entry.VISIBILITY_DELETED:
+        return render(request, "entry_not_available.html", {"profile_author": author}, status=404)
     if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author:
         if entry.visibility == Entry.VISIBILITY_FRIENDS and me and are_friends(me, author):
             pass
@@ -185,6 +188,25 @@ def entry_detail(request, author_serial, entry_serial):
         "entry": entry,
         "can_edit": can_edit,
     })
+
+
+@login_required
+@require_http_methods(["POST"])
+def entry_delete(request, author_serial, entry_serial):
+    """
+    US 2.9: Soft-delete an entry (set visibility to DELETED).
+
+    Only the entry's author can delete it. Redirects back to profile.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    me = _get_author_for_user(request.user)
+    if me is None or me.pk != author.pk:
+        return redirect("web_profile", author_serial=author_serial)
+    entry = get_object_or_404(Entry, author=author, id=entry_serial)
+    if entry.visibility != Entry.VISIBILITY_DELETED:
+        entry.visibility = Entry.VISIBILITY_DELETED
+        entry.save()
+    return redirect("web_profile", author_serial=str(author.id))
 
 
 @login_required

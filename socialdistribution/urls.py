@@ -16,6 +16,7 @@ from api.views_web import (
     entry_create,
     entry_detail,
     entry_edit,
+    entry_delete,
     follow_toggle,
     following_list_view,
     followers_list_view,
@@ -41,6 +42,7 @@ urlpatterns = [
     path("authors/<str:author_serial>/entries/new/", entry_create, name="web_entry_create"),
     path("authors/<str:author_serial>/entries/<str:entry_serial>/", entry_detail, name="web_entry_detail"),
     path("authors/<str:author_serial>/entries/<str:entry_serial>/edit/", entry_edit, name="web_entry_edit"),
+    path("authors/<str:author_serial>/entries/<str:entry_serial>/delete/", entry_delete, name="web_entry_delete"),
     path("admin/", admin.site.urls),
     path("api/", include("api.urls")),
 ]

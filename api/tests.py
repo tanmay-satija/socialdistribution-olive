@@ -2356,3 +2356,264 @@ class VisibilityPublicTestCase(TestCase):
         entry = Entry.objects.get(author=self.author)
         self.assertEqual(entry.visibility, Entry.VISIBILITY_FRIENDS)
 
+
+class UserStory2_9DeleteEntryTests(TestCase):
+    """
+    US 2.9: As an author, I want to delete my own entries locally, so I can
+    remove entries that are out of date or made by mistake.
+
+    Tests verify:
+    - API DELETE soft-deletes entry (sets visibility to DELETED).
+    - Only the entry's author can delete via API.
+    - Unauthenticated DELETE returns 403.
+    - Another author cannot delete someone else's entry.
+    - Deleted entries do NOT appear in the entries list API.
+    - Deleted entries return 404 via GET API.
+    - Deleted entries return 404 via web detail page.
+    - Deleting an already-deleted entry returns 404.
+    - Deleted entry still exists in the database (soft delete).
+    - Web UI delete redirects to profile.
+    - Web UI delete requires login.
+    - Web UI delete requires ownership.
+    - Deleted image entries return 404 on /image/ endpoint.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(username="deleter", password="testpass123")
+        self.author = Author.objects.create(
+            user=self.user,
+            displayName="Deleter Author",
+        )
+        self.other_user = User.objects.create_user(username="other", password="testpass123")
+        self.other_author = Author.objects.create(
+            user=self.other_user,
+            displayName="Other Author",
+        )
+        self.entry = Entry.objects.create(
+            author=self.author,
+            title="To Be Deleted",
+            content="This will be deleted.",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    def _api_entry_url(self, entry=None):
+        entry = entry or self.entry
+        return _api(f"/authors/{self.author.id}/entries/{entry.id}/")
+
+    def _web_entry_url(self, entry=None):
+        entry = entry or self.entry
+        return reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author.id),
+            "entry_serial": str(entry.id),
+        })
+
+    def _web_delete_url(self, entry=None):
+        entry = entry or self.entry
+        return reverse("web_entry_delete", kwargs={
+            "author_serial": str(self.author.id),
+            "entry_serial": str(entry.id),
+        })
+
+    # --- API: DELETE endpoint ---
+
+    def test_api_delete_sets_visibility_to_deleted(self):
+        """API DELETE /api/authors/{id}/entries/{serial}/ soft-deletes the entry."""
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 200)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_DELETED)
+
+    def test_api_delete_returns_confirmation(self):
+        """API DELETE returns a JSON confirmation message."""
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.delete(self._api_entry_url())
+        data = response.json()
+        self.assertIn("detail", data)
+        self.assertIn("deleted", data["detail"].lower())
+
+    def test_api_delete_requires_auth(self):
+        """API DELETE without authentication returns 403."""
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 403)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_api_delete_requires_ownership(self):
+        """API DELETE by a different author returns 403."""
+        self.client.login(username="other", password="testpass123")
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 403)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_api_delete_already_deleted_returns_404(self):
+        """API DELETE on an already-deleted entry returns 404."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 404)
+
+    def test_api_delete_preserves_entry_in_database(self):
+        """Soft delete: entry still exists in the database after deletion."""
+        self.client.login(username="deleter", password="testpass123")
+        self.client.delete(self._api_entry_url())
+        self.assertTrue(Entry.objects.filter(id=self.entry.id).exists())
+
+    # --- API: Deleted entries hidden from listings ---
+
+    def test_deleted_entry_hidden_from_entries_list(self):
+        """Deleted entry does NOT appear in GET /api/authors/{id}/entries/."""
+        self.client.login(username="deleter", password="testpass123")
+        self.client.delete(self._api_entry_url())
+        response = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
+        data = response.json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertNotIn("To Be Deleted", titles)
+
+    def test_deleted_entry_hidden_from_unauthenticated_list(self):
+        """Deleted entry not in entries list for unauthenticated users."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        response = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
+        data = response.json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertNotIn("To Be Deleted", titles)
+
+    def test_deleted_entry_get_returns_404(self):
+        """GET on a deleted entry returns 404 for non-authors."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        response = self.client.get(self._api_entry_url())
+        self.assertEqual(response.status_code, 404)
+
+    def test_deleted_entry_get_returns_404_for_other_author(self):
+        """Another authenticated author cannot GET a deleted entry."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        self.client.login(username="other", password="testpass123")
+        response = self.client.get(self._api_entry_url())
+        self.assertEqual(response.status_code, 404)
+
+    # --- API: Can delete entries of any visibility ---
+
+    def test_api_delete_unlisted_entry(self):
+        """API DELETE works on unlisted entries."""
+        self.entry.visibility = Entry.VISIBILITY_UNLISTED
+        self.entry.save()
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 200)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_DELETED)
+
+    def test_api_delete_friends_entry(self):
+        """API DELETE works on friends-only entries."""
+        self.entry.visibility = Entry.VISIBILITY_FRIENDS
+        self.entry.save()
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 200)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_DELETED)
+
+    # --- API: Deleted image entries ---
+
+    def test_deleted_image_entry_returns_404(self):
+        """GET .../image/ on a deleted image entry returns 404."""
+        img_entry = Entry.objects.create(
+            author=self.author,
+            title="Deleted Image",
+            content="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            contentType=Entry.CONTENT_IMAGE_PNG,
+            visibility=Entry.VISIBILITY_DELETED,
+        )
+        response = self.client.get(
+            _api(f"/authors/{self.author.id}/entries/{img_entry.id}/image/")
+        )
+        self.assertEqual(response.status_code, 404)
+
+    # --- Web UI: Delete via form ---
+
+    def test_web_delete_redirects_to_profile(self):
+        """Web POST to delete URL redirects to author profile."""
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.post(self._web_delete_url())
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(str(self.author.id), response.url)
+
+    def test_web_delete_sets_visibility_deleted(self):
+        """Web POST to delete URL soft-deletes the entry."""
+        self.client.login(username="deleter", password="testpass123")
+        self.client.post(self._web_delete_url())
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_DELETED)
+
+    def test_web_delete_requires_login(self):
+        """Web delete redirects to login when not authenticated."""
+        response = self.client.post(self._web_delete_url())
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("login", response.url)
+
+    def test_web_delete_requires_ownership(self):
+        """Web delete by a different author redirects without deleting."""
+        self.client.login(username="other", password="testpass123")
+        response = self.client.post(self._web_delete_url())
+        self.assertEqual(response.status_code, 302)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_web_deleted_entry_detail_returns_404(self):
+        """Deleted entry's web detail page returns 404."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        response = self.client.get(self._web_entry_url())
+        self.assertEqual(response.status_code, 404)
+
+    def test_web_deleted_entry_hidden_from_profile(self):
+        """Deleted entry does NOT appear on the author's profile page."""
+        self.client.login(username="deleter", password="testpass123")
+        self.client.post(self._web_delete_url())
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertNotContains(response, "To Be Deleted")
+
+    def test_web_deleted_entry_hidden_from_public_timeline(self):
+        """Deleted entry does NOT appear on the public timeline."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        response = self.client.get("/public/")
+        self.assertNotContains(response, "To Be Deleted")
+
+    # --- UI: Delete button affordances ---
+
+    def test_entry_detail_shows_delete_button_for_author(self):
+        """Entry detail page shows a delete button when viewed by the author."""
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.get(self._web_entry_url())
+        self.assertContains(response, "Delete")
+        self.assertContains(response, self._web_delete_url())
+
+    def test_entry_detail_no_delete_button_for_other(self):
+        """Entry detail page does NOT show delete button for other authors."""
+        self.client.login(username="other", password="testpass123")
+        response = self.client.get(self._web_entry_url())
+        self.assertNotContains(response, self._web_delete_url())
+
+    def test_entry_detail_no_delete_button_anonymous(self):
+        """Entry detail page does NOT show delete button for anonymous users."""
+        response = self.client.get(self._web_entry_url())
+        self.assertNotContains(response, "btn-delete")
+
+    def test_profile_page_shows_delete_for_own_entries(self):
+        """Author's own profile page shows delete buttons for their entries."""
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertContains(response, "btn-delete-link")
+
