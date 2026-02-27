@@ -93,7 +93,9 @@ def author_entries_list(request, author_serial):
     """GET: entries (public only if not auth as author; + friends-only for friends). POST: create entry (auth as author)."""
     author = get_object_or_404(Author, id=author_serial)
     if request.method == "GET":
-        qs = Entry.objects.filter(author=author).order_by("-published")
+        qs = Entry.objects.filter(author=author).exclude(
+            visibility=Entry.VISIBILITY_DELETED,
+        ).order_by("-published")
         req_author = _get_request_author(request)
         if req_author is None or req_author.pk != author.pk:
             if req_author and are_friends(req_author, author):
@@ -139,12 +141,17 @@ def author_entries_list(request, author_serial):
 
 @require_http_methods(["GET", "PUT", "DELETE"])
 def author_entry_detail(request, author_serial, entry_serial):
-    """GET: single entry. PUT: update entry (auth as author). DELETE: local only (not in 6 stories)."""
+    """
+    GET: single entry. PUT: update entry (auth as author).
+    DELETE: soft-delete entry (US 2.9, auth as author).
+    """
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, author=author, id=entry_serial)
     if request.method == "GET":
         req_author = _get_request_author(request)
         is_author = req_author is not None and req_author.pk == author.pk
+        if entry.visibility == Entry.VISIBILITY_DELETED and not is_author:
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
         if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author:
             if entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author):
                 pass
@@ -170,14 +177,23 @@ def author_entry_detail(request, author_serial, entry_serial):
             entry.visibility = body["visibility"]
         entry.save()
         return JsonResponse(build_entry_obj(entry, request, include_comments_likes=True))
-    return _not_implemented(request, author_serial=author_serial, entry_serial=entry_serial)
+    if request.method == "DELETE":
+        if not _author_can_edit(request, author):
+            return JsonResponse({"detail": "Authentication required to delete this entry."}, status=403)
+        if entry.visibility == Entry.VISIBILITY_DELETED:
+            return JsonResponse({"detail": "Entry already deleted."}, status=404)
+        entry.visibility = Entry.VISIBILITY_DELETED
+        entry.save()
+        return JsonResponse({"detail": "Entry deleted."}, status=200)
 
 
 @require_http_methods(["GET"])
 def entry_image(request, author_serial, entry_serial):
-    """GET: image entry as binary. Return 404 if not an image. User story #14."""
+    """GET: image entry as binary. Return 404 if not an image or deleted. User story #14, US 2.9."""
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, author=author, id=entry_serial)
+    if entry.visibility == Entry.VISIBILITY_DELETED:
+        return JsonResponse({"detail": "Not found or not allowed"}, status=404)
     if not _author_can_edit(request, author) and entry.visibility != Entry.VISIBILITY_PUBLIC:
         req_author = _get_request_author(request)
         if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author)):

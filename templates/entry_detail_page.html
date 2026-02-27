@@ -37,6 +37,10 @@
     <a href="{% url 'web_profile' author_serial=profile_author.id %}">← Back to profile</a>
     {% if can_edit %}
     <a href="{% url 'web_entry_edit' author_serial=profile_author.id entry_serial=entry.id %}">Edit</a>
+    <form method="post" action="{% url 'web_entry_delete' author_serial=profile_author.id entry_serial=entry.id %}" class="inline-form delete-form">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-delete" onclick="return confirm('Are you sure you want to delete this entry? This cannot be undone.')">Delete</button>
+    </form>
     {% endif %}
   </nav>
 </article>
