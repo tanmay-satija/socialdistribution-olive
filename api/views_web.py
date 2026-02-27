@@ -4,6 +4,7 @@ Web UI views for SocialDistribution.
 User story #7: manage profile in browser.
 User stories #8, #10, #12, #13, #14: create/edit entries (plain, markdown, image) in browser.
 US 2.11: manage/author entries in web browser—no API/Swagger/DRF required.
+US 2.12: other authors cannot modify entries (no impersonation).
 US 5.3: browse public entries of everyone.
 """
 
@@ -23,6 +24,15 @@ User = get_user_model()
 
 def _get_author_for_user(user):
     return getattr(user, "author_profile", None)
+
+
+def _is_entry_author(request, author):
+    """
+    US 2.12: True iff the authenticated user is the given author.
+    Used to enforce: other authors cannot modify my entries (no impersonation).
+    """
+    me = _get_author_for_user(request.user)
+    return me is not None and me.pk == author.pk
 
 
 class SocialLoginView(LoginView):
@@ -136,9 +146,9 @@ def profile_edit(request, author_serial):
 @login_required
 @require_http_methods(["GET", "POST"])
 def entry_create(request, author_serial):
-    """Create entry in browser (#8, #12, #13, #14: plain, markdown, image)."""
+    """Create entry in browser (#8, #12, #13, #14). US 2.12: only for own profile—redirects others."""
     author = get_object_or_404(Author, id=author_serial)
-    if _get_author_for_user(request.user) is None or _get_author_for_user(request.user).pk != author.pk:
+    if not _is_entry_author(request, author):
         return redirect("web_profile", author_serial=author_serial)
     if request.method == "POST":
         title = request.POST.get("title", "")[:255]
@@ -196,12 +206,10 @@ def entry_detail(request, author_serial, entry_serial):
 def entry_delete(request, author_serial, entry_serial):
     """
     US 2.9: Soft-delete an entry (set visibility to DELETED).
-
-    Only the entry's author can delete it. Redirects back to profile.
+    US 2.12: Only the entry's author can delete—redirects others (no impersonation).
     """
     author = get_object_or_404(Author, id=author_serial)
-    me = _get_author_for_user(request.user)
-    if me is None or me.pk != author.pk:
+    if not _is_entry_author(request, author):
         return redirect("web_profile", author_serial=author_serial)
     entry = get_object_or_404(Entry, author=author, id=entry_serial)
     if entry.visibility != Entry.VISIBILITY_DELETED:
@@ -213,10 +221,10 @@ def entry_delete(request, author_serial, entry_serial):
 @login_required
 @require_http_methods(["GET", "POST"])
 def entry_edit(request, author_serial, entry_serial):
-    """Edit entry in browser (#10)."""
+    """Edit entry in browser (#10). US 2.12: only author can edit—redirects others."""
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, author=author, id=entry_serial)
-    if _get_author_for_user(request.user) is None or _get_author_for_user(request.user).pk != author.pk:
+    if not _is_entry_author(request, author):
         return redirect("web_profile", author_serial=author_serial)
     if request.method == "POST":
         entry.title = request.POST.get("title", entry.title)[:255]
