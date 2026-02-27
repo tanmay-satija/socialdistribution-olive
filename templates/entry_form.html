@@ -34,7 +34,7 @@
         <label for="visibility">Visibility</label>
         <select name="visibility" id="visibility">
             <option value="PUBLIC" {% if entry.visibility == "PUBLIC" or not entry %}selected{% endif %}>Public</option>
-            <option value="UNLISTED" {% if entry.visibility == "UNLISTED" %}selected{% endif %}>Unlisted</option>
+            <option value="UNLISTED" {% if entry.visibility == "UNLISTED" %}selected{% endif %}>Unlisted – followers see in stream, anyone with link can view</option>
             <option value="FRIENDS" {% if entry.visibility == "FRIENDS" %}selected{% endif %}>Friends only</option>
         </select>
     </p>
