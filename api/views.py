@@ -33,6 +33,11 @@ def _get_request_author(request):
     return getattr(request.user, "author_profile", None)
 
 
+def _is_node_admin(request):
+    """Return True when request.user is an authenticated node admin (staff)."""
+    return bool(getattr(request, "user", None) and request.user.is_authenticated and request.user.is_staff)
+
+
 def _author_can_edit(request, author):
     """
     US 2.12: True iff the request is from the author (authenticated as that author).
@@ -175,9 +180,14 @@ def author_entry_detail(request, author_serial, entry_serial):
     if request.method == "GET":
         req_author = _get_request_author(request)
         is_author = req_author is not None and req_author.pk == author.pk
-        if entry.visibility == Entry.VISIBILITY_DELETED and not is_author:
+        is_admin = _is_node_admin(request)
+        if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
             return JsonResponse({"detail": "Not found or not allowed"}, status=404)
-        if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author:
+        if (
+            entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED)
+            and not is_author
+            and not is_admin
+        ):
             if entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author):
                 pass
             else:
@@ -219,9 +229,10 @@ def entry_image(request, author_serial, entry_serial):
     """GET: image entry as binary. Return 404 if not an image or deleted. User story #14, US 2.9."""
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, author=author, id=entry_serial)
-    if entry.visibility == Entry.VISIBILITY_DELETED:
+    is_admin = _is_node_admin(request)
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
         return JsonResponse({"detail": "Not found or not allowed"}, status=404)
-    if not _author_can_edit(request, author) and entry.visibility not in (
+    if not _author_can_edit(request, author) and not is_admin and entry.visibility not in (
         Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED,
     ):
         req_author = _get_request_author(request)
