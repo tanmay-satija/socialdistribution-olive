@@ -11,6 +11,8 @@ from . import views
 # Path converter for percent-encoded FQIDs (e.g. http%3A%2F%2Fnode%2Fapi%2Fauthors%2F123)
 # Using path() to capture encoded URLs
 urlpatterns = [
+    # Stream (US 3.1) — local only
+    path("stream/", views.stream, name="api_stream"),
     # Authors
     path("authors/", views.authors_list),
     path("authors/<str:author_serial>/", views.author_detail),

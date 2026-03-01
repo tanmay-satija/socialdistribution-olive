@@ -253,6 +253,55 @@ def entry_image(request, author_serial, entry_serial):
     return HttpResponse(raw, content_type=ct)
 
 
+# ----- Stream (US 3.1) -----
+
+
+@require_http_methods(["GET"])
+def stream(request):
+    """
+    GET [local]: personal stream for the authenticated author.
+
+    US 3.1(i):   All PUBLIC entries the node knows about.
+    US 3.1(ii):  UNLISTED entries from followed authors + FRIENDS entries from friends.
+    US 3.1(iii): Always returns the most recent version (reads from DB).
+    US 3.1(iv):  DELETED entries are explicitly excluded.
+    US 3.2:      Sorted most recent first.
+    """
+    req_author = _get_request_author(request)
+    if req_author is None:
+        return JsonResponse({"detail": "Authentication required."}, status=403)
+
+    following_ids = Follow.objects.filter(
+        follower=req_author
+    ).values_list("following_id", flat=True)
+    friend_ids = Follow.objects.filter(
+        follower_id__in=following_ids,
+        following=req_author,
+    ).values_list("follower_id", flat=True)
+
+    from django.db.models import Q
+    qs = Entry.objects.exclude(
+        visibility=Entry.VISIBILITY_DELETED,
+    ).filter(
+        Q(visibility=Entry.VISIBILITY_PUBLIC)
+        | Q(visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
+        | Q(visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
+    ).select_related("author").order_by("-published")
+
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    paginator = Paginator(qs, size)
+    page = paginator.get_page(page_num)
+    entries = [build_entry_obj(e, request, include_comments_likes=True) for e in page.object_list]
+    return JsonResponse({
+        "type": "entries",
+        "page_number": page_num,
+        "size": size,
+        "count": paginator.count,
+        "src": entries,
+    })
+
+
 # ----- Helpers for FQID-based lookups -----
 
 
