@@ -368,10 +368,11 @@ def follow_requests_view(request):
 @login_required
 def my_stream(request):
     """
-    US 6.1 + 6.6 + US 4.2 + US 4.4: Personal feed — entries from authors the logged-in user follows.
+    US 6.1 + 6.6 + US 4.2 + US 4.4 + US 4.6: Personal feed.
 
-    US 4.4: Friends see public, unlisted, and friends-only entries in their stream.
-    Shows PUBLIC and UNLISTED from all followed authors; FRIENDS from mutual followers (friends).
+    - Everyone sees PUBLIC entries in their stream (US 4.6).
+    - Followers additionally see UNLISTED entries from authors they follow (US 4.2).
+    - Friends additionally see FRIENDS entries from mutual followers (US 4.4).
     """
     me = _get_author_for_user(request.user)
     if me is None:
@@ -382,10 +383,8 @@ def my_stream(request):
         following=me,
     ).values_list("follower_id", flat=True)
     qs = Entry.objects.filter(
-        author_id__in=following_ids,
-    ).filter(
         Q(visibility=Entry.VISIBILITY_PUBLIC)
-        | Q(visibility=Entry.VISIBILITY_UNLISTED)
+        | Q(visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
         | Q(visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
     ).select_related("author").order_by("-published")
     page_num = max(1, int(request.GET.get("page", 1)))

@@ -8,7 +8,7 @@
         <a href="{% url 'web_entry_create' author_serial=my_author.id %}" class="btn">New entry</a>
         {% endif %}
     </div>
-    <p class="timeline-subtitle">Public and unlisted entries from authors you follow, plus friends-only entries from your friends</p>
+    <p class="timeline-subtitle">Public entries from everyone on this node, plus unlisted entries from authors you follow and friends-only entries from your friends</p>
     {% for entry in entries %}
     <article class="timeline-entry">
         <div class="timeline-entry-header">
@@ -38,9 +38,9 @@
     </article>
     {% empty %}
     <p class="timeline-empty">
-        No entries yet. Follow some authors to see their entries here!
+        No stream entries available yet.
         {% if my_author %}
-        Or <a href="{% url 'web_entry_create' author_serial=my_author.id %}">create your own entry</a>.
+        You can <a href="{% url 'web_entry_create' author_serial=my_author.id %}">create your own entry</a>.
         {% endif %}
     </p>
     {% endfor %}
