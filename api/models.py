@@ -108,6 +108,12 @@ class Entry(models.Model):
         choices=VISIBILITY_CHOICES,
         default=VISIBILITY_PUBLIC,
     )
+    github_event_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        unique=True,
+        help_text="GitHub event ID for deduplication when importing from GitHub (US 1.4).",
+    )
 
     class Meta:
         ordering = ["-published"]
