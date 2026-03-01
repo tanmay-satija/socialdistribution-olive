@@ -2498,6 +2498,28 @@ class UserStory2_9DeleteEntryTests(TestCase):
         response = self.client.get(self._api_entry_url())
         self.assertEqual(response.status_code, 404)
 
+    def test_deleted_entry_get_returns_404_for_owner(self):
+        """Entry author cannot GET a deleted entry through the API."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.get(self._api_entry_url())
+        self.assertEqual(response.status_code, 404)
+
+    def test_deleted_entry_get_allowed_for_node_admin(self):
+        """Node admin (staff) can inspect deleted entries via API detail."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        admin_user = User.objects.create_user(
+            username="admin",
+            password="testpass123",
+            is_staff=True,
+        )
+        self.client.login(username="admin", password="testpass123")
+        response = self.client.get(self._api_entry_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["title"], "To Be Deleted")
+
     # --- API: Can delete entries of any visibility ---
 
     def test_api_delete_unlisted_entry(self):
@@ -2572,6 +2594,20 @@ class UserStory2_9DeleteEntryTests(TestCase):
         self.entry.save()
         response = self.client.get(self._web_entry_url())
         self.assertEqual(response.status_code, 404)
+
+    def test_web_deleted_entry_detail_accessible_for_node_admin(self):
+        """Node admin (staff) can view deleted entry details in web UI."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        admin_user = User.objects.create_user(
+            username="webadmin",
+            password="testpass123",
+            is_staff=True,
+        )
+        self.client.login(username="webadmin", password="testpass123")
+        response = self.client.get(self._web_entry_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "To Be Deleted")
 
     def test_web_deleted_entry_hidden_from_profile(self):
         """Deleted entry does NOT appear on the author's profile page."""
@@ -3246,4 +3282,3 @@ class UserStory4_4FriendsStreamTests(TestCase):
         resp = self.client.get("/stream/")
         self.assertContains(resp, "Public and unlisted")
         self.assertContains(resp, "friends-only")
-

@@ -191,9 +191,10 @@ def entry_detail(request, author_serial, entry_serial):
     entry = get_object_or_404(Entry, author=author, id=entry_serial)
     me = _get_author_for_user(request.user) if request.user.is_authenticated else None
     is_author = me is not None and me.pk == author.pk
-    if entry.visibility == Entry.VISIBILITY_DELETED:
+    is_admin = request.user.is_authenticated and request.user.is_staff
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
         return render(request, "entry_not_available.html", {"profile_author": author}, status=404)
-    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author:
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
         if entry.visibility == Entry.VISIBILITY_FRIENDS and me and are_friends(me, author):
             pass
         else:
