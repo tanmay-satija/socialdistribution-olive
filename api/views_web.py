@@ -3,11 +3,13 @@ Web UI views for SocialDistribution.
 
 User story #7: manage profile in browser.
 User stories #8, #10, #12, #13, #14: create/edit entries (plain, markdown, image) in browser.
+US 1.4: GitHub activity turned into public entries.
 US 2.11: manage/author entries in web browser—no API/Swagger/DRF required.
 US 2.12: other authors cannot modify entries (no impersonation).
 US 5.3: browse public entries of everyone.
 """
 
+from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView, LogoutView
@@ -146,6 +148,28 @@ def profile_edit(request, author_serial):
         author.save()
         return redirect("web_profile", author_serial=author_serial)
     return render(request, "profile_edit.html", {"profile_author": author})
+
+
+@login_required
+@require_http_methods(["POST"])
+def import_github(request, author_serial):
+    author = get_object_or_404(Author, id=author_serial)
+
+    if not _is_entry_author(request, author) and not request.user.is_staff:
+        return redirect("web_profile", author_serial=author_serial)
+
+    from .github_import import import_github_activity
+    count, err = import_github_activity(author)
+
+    if err:
+        messages.error(request, f"GitHub import: {err}")
+    elif count == 0:
+        messages.info(request, "No new GitHub activity to import.")
+    else:
+        word = "activity" if count == 1 else "activities"
+        messages.success(request, f"Imported {count} GitHub {word}.")
+
+    return redirect("web_profile", author_serial=author_serial)
 
 
 @login_required
