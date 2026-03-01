@@ -3303,6 +3303,563 @@ class UserStory4_4FriendsStreamTests(TestCase):
         self.assertContains(resp, "friends-only")
 
 
+class UserStory3_1StreamTests(TestCase):
+    """
+    US 3.1: As an author, I want a "stream" which shows all the entries I
+    should know about, so I don't have to switch between different pages.
+
+    (i)   Stream shows all public entries my node knows about.
+    (ii)  Stream shows unlisted and friends-only entries from followed authors.
+    (iii) Stream shows the most recent version of an edited entry.
+    (iv)  Stream does NOT show deleted entries.
+    Also: stream is sorted most recent first (US 3.2).
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+    def _make_friends(self, a, b):
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    # ---- (i) Stream shows all public entries the node knows about ----
+
+    def test_stream_shows_public_from_unfollowed_author(self):
+        """US 3.1(i): Public entries from authors I do NOT follow appear in stream."""
+        Entry.objects.create(
+            author=self.author_c, title="Carol Public",
+            content="hello", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Carol Public")
+
+    def test_stream_shows_public_from_followed_author(self):
+        """US 3.1(i): Public entries from authors I follow also appear in stream."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="hello", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Public")
+
+    def test_stream_shows_all_public_when_not_following_anyone(self):
+        """US 3.1(i): With no follows, stream still shows all public entries."""
+        Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="hi", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        Entry.objects.create(
+            author=self.author_c, title="Carol Public",
+            content="hi", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Public")
+        self.assertContains(resp, "Carol Public")
+
+    def test_stream_shows_own_public_entries(self):
+        """US 3.1(i): Author's own public entries appear in their stream."""
+        Entry.objects.create(
+            author=self.author_a, title="My Own Post",
+            content="me", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "My Own Post")
+
+    # ---- (ii) Stream shows unlisted + friends-only from followed authors ----
+
+    def test_stream_shows_unlisted_from_followed_author(self):
+        """US 3.1(ii): Unlisted entries from followed authors appear in stream."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Unlisted",
+            content="unlisted", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Unlisted")
+
+    def test_stream_hides_unlisted_from_non_followed_author(self):
+        """US 3.1(ii): Unlisted entries from non-followed authors do NOT appear."""
+        Entry.objects.create(
+            author=self.author_c, title="Carol Unlisted",
+            content="unlisted", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Carol Unlisted")
+
+    def test_stream_shows_friends_only_from_friends(self):
+        """US 3.1(ii): Friends-only entries appear in stream when mutual follow."""
+        self._make_friends(self.author_a, self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Friends Post",
+            content="friends", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Friends Post")
+
+    def test_stream_hides_friends_only_from_non_friend(self):
+        """US 3.1(ii): Friends-only entries hidden when only one-way follow."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Friends Post",
+            content="friends", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Bob Friends Post")
+
+    def test_stream_shows_all_visibilities_from_friend(self):
+        """US 3.1(ii): Friends see public + unlisted + friends-only in stream."""
+        self._make_friends(self.author_a, self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="pub", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        Entry.objects.create(
+            author=self.author_b, title="Bob Unlisted",
+            content="unl", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        Entry.objects.create(
+            author=self.author_b, title="Bob Friends",
+            content="fri", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Public")
+        self.assertContains(resp, "Bob Unlisted")
+        self.assertContains(resp, "Bob Friends")
+
+    # ---- (iii) Stream shows the most recent version of edited entries ----
+
+    def test_stream_shows_updated_title_after_edit(self):
+        """US 3.1(iii): After editing a public entry's title, stream shows the new title."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Original Title",
+            content="content", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Original Title")
+        entry.title = "Updated Title"
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Updated Title")
+        self.assertNotContains(resp, "Original Title")
+
+    def test_stream_shows_updated_content_after_edit(self):
+        """US 3.1(iii): After editing content, stream shows updated content."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Bob Post",
+            content="old content here", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "old content here")
+        entry.content = "new content here"
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "new content here")
+        self.assertNotContains(resp, "old content here")
+
+    def test_stream_shows_latest_after_api_edit(self):
+        """US 3.1(iii): Editing via API PUT, stream reflects the update."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Before Edit",
+            content="before", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="bob", password="pass123")
+        self.client.put(
+            _api(f"/authors/{self.author_b.id}/entries/{entry.id}/"),
+            data=json.dumps({"title": "After Edit", "content": "after"}),
+            content_type="application/json",
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "After Edit")
+        self.assertNotContains(resp, "Before Edit")
+
+    def test_stream_shows_latest_after_web_edit(self):
+        """US 3.1(iii): Editing via web form, stream reflects the update."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Web Before",
+            content="before", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="bob", password="pass123")
+        self.client.post(
+            f"/authors/{self.author_b.id}/entries/{entry.id}/edit/",
+            {"title": "Web After", "content": "after",
+             "content_type": "text/plain", "visibility": "PUBLIC"},
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Web After")
+        self.assertNotContains(resp, "Web Before")
+
+    def test_stream_shows_latest_unlisted_after_edit(self):
+        """US 3.1(iii): Edited unlisted entry shows latest version to followers."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        entry = Entry.objects.create(
+            author=self.author_b, title="Unlisted Original",
+            content="v1", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Unlisted Original")
+        entry.title = "Unlisted Updated"
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Unlisted Updated")
+        self.assertNotContains(resp, "Unlisted Original")
+
+    def test_stream_shows_latest_friends_only_after_edit(self):
+        """US 3.1(iii): Edited friends-only entry shows latest version to friends."""
+        self._make_friends(self.author_a, self.author_b)
+        entry = Entry.objects.create(
+            author=self.author_b, title="Friends Original",
+            content="v1", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Friends Original")
+        entry.title = "Friends Updated"
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Friends Updated")
+        self.assertNotContains(resp, "Friends Original")
+
+    # ---- (iv) Stream does NOT show deleted entries ----
+
+    def test_stream_excludes_deleted_public_entry(self):
+        """US 3.1(iv): A public entry that is deleted does NOT appear in stream."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Will Be Deleted",
+            content="content", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Will Be Deleted")
+        entry.visibility = Entry.VISIBILITY_DELETED
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Will Be Deleted")
+
+    def test_stream_excludes_deleted_unlisted_entry(self):
+        """US 3.1(iv): A deleted unlisted entry does NOT appear in stream."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        entry = Entry.objects.create(
+            author=self.author_b, title="Unlisted Gone",
+            content="ul", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Unlisted Gone")
+        entry.visibility = Entry.VISIBILITY_DELETED
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Unlisted Gone")
+
+    def test_stream_excludes_deleted_friends_only_entry(self):
+        """US 3.1(iv): A deleted friends-only entry does NOT appear in stream."""
+        self._make_friends(self.author_a, self.author_b)
+        entry = Entry.objects.create(
+            author=self.author_b, title="Friends Gone",
+            content="fr", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Friends Gone")
+        entry.visibility = Entry.VISIBILITY_DELETED
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Friends Gone")
+
+    def test_stream_after_api_delete(self):
+        """US 3.1(iv): Deleting via API removes entry from stream."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="API Delete Me",
+            content="bye", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "API Delete Me")
+        self.client.login(username="bob", password="pass123")
+        self.client.delete(_api(f"/authors/{self.author_b.id}/entries/{entry.id}/"))
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "API Delete Me")
+
+    def test_stream_after_web_delete(self):
+        """US 3.1(iv): Deleting via web UI removes entry from stream."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Web Delete Me",
+            content="bye", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Web Delete Me")
+        self.client.login(username="bob", password="pass123")
+        self.client.post(f"/authors/{self.author_b.id}/entries/{entry.id}/delete/")
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Web Delete Me")
+
+    def test_stream_never_shows_deleted_visibility(self):
+        """US 3.1(iv): Entries created with DELETED visibility never appear."""
+        Entry.objects.create(
+            author=self.author_b, title="Born Deleted",
+            content="nope", visibility=Entry.VISIBILITY_DELETED,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Born Deleted")
+
+    # ---- Sorting: most recent first (US 3.2) ----
+
+    def test_stream_sorted_most_recent_first(self):
+        """US 3.2: Stream entries are sorted with the most recent first."""
+        import time
+        Entry.objects.create(
+            author=self.author_b, title="Older Post",
+            content="older", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        time.sleep(0.05)
+        Entry.objects.create(
+            author=self.author_c, title="Newer Post",
+            content="newer", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        content = resp.content.decode()
+        older_pos = content.find("Older Post")
+        newer_pos = content.find("Newer Post")
+        self.assertGreater(older_pos, -1)
+        self.assertGreater(newer_pos, -1)
+        self.assertLess(newer_pos, older_pos, "Newer post should appear before older post")
+
+    # ---- Stream requires authentication ----
+
+    def test_stream_requires_login(self):
+        """Stream page redirects to login when not authenticated."""
+        resp = self.client.get("/stream/")
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/login/", resp.url)
+
+    # ---- Pagination ----
+
+    def test_stream_is_paginated(self):
+        """Stream supports pagination with page and size params."""
+        for i in range(15):
+            Entry.objects.create(
+                author=self.author_b, title=f"Post {i}",
+                content=f"content {i}", visibility=Entry.VISIBILITY_PUBLIC,
+            )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/?page=1&size=5")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Page 1 of 3")
+
+
+class UserStory3_1StreamAPITests(TestCase):
+    """
+    US 3.1: Stream API endpoint — GET /api/stream/
+
+    Tests the stream at the API level (for future Android client compatibility).
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+    def _make_friends(self, a, b):
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    def test_api_stream_requires_auth(self):
+        """GET /api/stream/ returns 403 when not authenticated."""
+        resp = self.client.get(_api("/stream/"))
+        self.assertEqual(resp.status_code, 403)
+
+    def test_api_stream_returns_entries_type(self):
+        """GET /api/stream/ returns type 'entries' with pagination."""
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api("/stream/"))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["type"], "entries")
+        self.assertIn("src", data)
+        self.assertIn("page_number", data)
+        self.assertIn("size", data)
+        self.assertIn("count", data)
+
+    def test_api_stream_includes_public_entries(self):
+        """US 3.1(i) API: Public entries from any author appear in stream."""
+        Entry.objects.create(
+            author=self.author_b, title="Bob Public API",
+            content="hello", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        Entry.objects.create(
+            author=self.author_c, title="Carol Public API",
+            content="hi", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api("/stream/"))
+        data = resp.json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Bob Public API", titles)
+        self.assertIn("Carol Public API", titles)
+
+    def test_api_stream_includes_unlisted_from_followed(self):
+        """US 3.1(ii) API: Unlisted entries from followed authors appear."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Unlisted API",
+            content="ul", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Bob Unlisted API", titles)
+
+    def test_api_stream_excludes_unlisted_from_non_followed(self):
+        """US 3.1(ii) API: Unlisted from non-followed authors are hidden."""
+        Entry.objects.create(
+            author=self.author_c, title="Carol Unlisted API",
+            content="ul", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertNotIn("Carol Unlisted API", titles)
+
+    def test_api_stream_includes_friends_only_from_friends(self):
+        """US 3.1(ii) API: Friends-only from friends appear in stream."""
+        self._make_friends(self.author_a, self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Friends API",
+            content="fr", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Bob Friends API", titles)
+
+    def test_api_stream_excludes_friends_only_from_non_friend(self):
+        """US 3.1(ii) API: Friends-only from non-friends are hidden."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Friends API",
+            content="fr", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertNotIn("Bob Friends API", titles)
+
+    def test_api_stream_shows_latest_after_edit(self):
+        """US 3.1(iii) API: Edited entry shows updated content in stream."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Before Edit API",
+            content="old", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Before Edit API", titles)
+        entry.title = "After Edit API"
+        entry.save()
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("After Edit API", titles)
+        self.assertNotIn("Before Edit API", titles)
+
+    def test_api_stream_excludes_deleted(self):
+        """US 3.1(iv) API: Deleted entries do NOT appear in stream."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Delete Me API",
+            content="bye", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Delete Me API", titles)
+        entry.visibility = Entry.VISIBILITY_DELETED
+        entry.save()
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertNotIn("Delete Me API", titles)
+
+    def test_api_stream_sorted_most_recent_first(self):
+        """US 3.2 API: Stream is sorted most recent first."""
+        import time
+        Entry.objects.create(
+            author=self.author_b, title="Older API",
+            content="older", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        time.sleep(0.05)
+        Entry.objects.create(
+            author=self.author_c, title="Newer API",
+            content="newer", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Older API", titles)
+        self.assertIn("Newer API", titles)
+        self.assertLess(titles.index("Newer API"), titles.index("Older API"))
+
+    def test_api_stream_pagination(self):
+        """API stream supports pagination with page and size params."""
+        for i in range(15):
+            Entry.objects.create(
+                author=self.author_b, title=f"API Post {i}",
+                content=f"content {i}", visibility=Entry.VISIBILITY_PUBLIC,
+            )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api("/stream/?page=1&size=5"))
+        data = resp.json()
+        self.assertEqual(len(data["src"]), 5)
+        self.assertEqual(data["count"], 15)
+        self.assertEqual(data["page_number"], 1)
+        self.assertEqual(data["size"], 5)
+
+    def test_api_stream_entry_objects_have_correct_format(self):
+        """API stream entry objects include all required fields."""
+        Entry.objects.create(
+            author=self.author_b, title="Format Check",
+            content="content", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        entry = data["src"][0]
+        self.assertEqual(entry["type"], "entry")
+        self.assertIn("id", entry)
+        self.assertIn("title", entry)
+        self.assertIn("content", entry)
+        self.assertIn("contentType", entry)
+        self.assertIn("author", entry)
+        self.assertIn("published", entry)
+        self.assertIn("visibility", entry)
+        self.assertEqual(entry["author"]["type"], "author")
+
+
 class GitHubImportTests(AuthorAndEntryTestBase):
     """US 1.4 – importing GitHub activity as entries."""
 

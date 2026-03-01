@@ -394,10 +394,15 @@ def follow_requests_view(request):
 def my_stream(request):
     """
     US 6.1 + 6.6 + US 4.2 + US 4.4 + US 4.6: Personal feed.
+    US 3.1: Personal stream — all the entries I should know about.
 
     - Everyone sees PUBLIC entries in their stream (US 4.6).
     - Followers additionally see UNLISTED entries from authors they follow (US 4.2).
     - Friends additionally see FRIENDS entries from mutual followers (US 4.4).
+    - (i)   All PUBLIC entries my node knows about.
+    - (ii)  UNLISTED + FRIENDS-only entries from authors I follow / friends.
+    - (iii) Shows the most recent version (queryset reads from DB directly).
+    - (iv)  DELETED entries are explicitly excluded.
     """
     me = _get_author_for_user(request.user)
     if me is None:
@@ -407,7 +412,9 @@ def my_stream(request):
         follower_id__in=following_ids,
         following=me,
     ).values_list("follower_id", flat=True)
-    qs = Entry.objects.filter(
+    qs = Entry.objects.exclude(
+        visibility=Entry.VISIBILITY_DELETED,
+    ).filter(
         Q(visibility=Entry.VISIBILITY_PUBLIC)
         | Q(visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
         | Q(visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
