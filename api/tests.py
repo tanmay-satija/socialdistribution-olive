@@ -674,7 +674,7 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
     - Followers API: list, check, remove
     - Web UI: follow/unfollow button, follower/following counts
     - Web UI: following/followers list pages
-    - Stream/feed page: shows entries from followed authors only
+    - Stream/feed page: shows global public entries + followed authors' unlisted entries
     - Navigation: "My Feed" link in nav bar
     """
 
@@ -1013,37 +1013,54 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Bob Public Post")
 
-    def test_stream_excludes_unfollowed_authors(self):
-        """Stream does NOT show entries from unfollowed authors."""
+    def test_stream_includes_global_public_from_unfollowed_authors(self):
+        """Stream includes public entries from authors even when not followed (US 4.6)."""
         Follow.objects.create(follower=self.author_a, following=self.author_b)
         self.client.login(username="alice", password="pass123")
-        response = self.client.get("/stream/")
-        self.assertNotContains(response, "Carol Public Post")
-
-    def test_stream_empty_when_not_following_anyone(self):
-        """Stream shows empty message when not following anyone."""
-        self.client.login(username="alice", password="pass123")
-        response = self.client.get("/stream/")
-        self.assertContains(response, "No entries yet")
-
-    def test_stream_updates_after_follow(self):
-        """Stream updates after following a new author."""
-        self.client.login(username="alice", password="pass123")
-        response = self.client.get("/stream/")
-        self.assertNotContains(response, "Carol Public Post")
-        Follow.objects.create(follower=self.author_a, following=self.author_c)
         response = self.client.get("/stream/")
         self.assertContains(response, "Carol Public Post")
 
-    def test_stream_updates_after_unfollow(self):
-        """Stream removes entries after unfollowing an author."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+    def test_stream_shows_public_when_not_following_anyone(self):
+        """Without follows, stream still shows global public entries (US 4.6)."""
         self.client.login(username="alice", password="pass123")
         response = self.client.get("/stream/")
         self.assertContains(response, "Bob Public Post")
+        self.assertContains(response, "Carol Public Post")
+
+    def test_stream_updates_after_follow(self):
+        """Following an author adds their unlisted entries to stream."""
+        Entry.objects.create(
+            author=self.author_c,
+            title="Carol Unlisted Post",
+            content="unlisted",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Carol Unlisted Post")
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Carol Unlisted Post")
+
+    def test_stream_updates_after_unfollow(self):
+        """Unfollow removes followed-only visibility (unlisted), not global public."""
+        Entry.objects.create(
+            author=self.author_b,
+            title="Bob Unlisted Post",
+            content="unlisted",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Bob Unlisted Post")
+        self.assertContains(response, "Bob Public Post")
         Follow.objects.filter(follower=self.author_a, following=self.author_b).delete()
         response = self.client.get("/stream/")
-        self.assertNotContains(response, "Bob Public Post")
+        self.assertNotContains(response, "Bob Unlisted Post")
+        self.assertContains(response, "Bob Public Post")
 
     # --- Navigation ---
 
@@ -1091,7 +1108,7 @@ class UserStory6_3FollowApprovalTests(TestCase):
             title="Bob Post",
             content="Hello from Bob",
             contentType=Entry.CONTENT_PLAIN,
-            visibility=Entry.VISIBILITY_PUBLIC,
+            visibility=Entry.VISIBILITY_UNLISTED,
         )
 
     def _fqid(self, author):
@@ -1595,11 +1612,11 @@ class UserStory6_5UnfollowTests(TestCase):
         self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
         self.bob_post = Entry.objects.create(
             author=self.author_b, title="Bob Post", content="Hello from Bob",
-            contentType=Entry.CONTENT_PLAIN, visibility=Entry.VISIBILITY_PUBLIC,
+            contentType=Entry.CONTENT_PLAIN, visibility=Entry.VISIBILITY_UNLISTED,
         )
         self.carol_post = Entry.objects.create(
             author=self.author_c, title="Carol Post", content="Hello from Carol",
-            contentType=Entry.CONTENT_PLAIN, visibility=Entry.VISIBILITY_PUBLIC,
+            contentType=Entry.CONTENT_PLAIN, visibility=Entry.VISIBILITY_UNLISTED,
         )
         Follow.objects.create(follower=self.author_a, following=self.author_b)
         Follow.objects.create(follower=self.author_a, following=self.author_c)
@@ -1770,7 +1787,7 @@ class UserStory6_5UnfollowTests(TestCase):
             {"action": "unfollow"},
         )
         response = self.client.get("/stream/")
-        self.assertContains(response, "No entries yet")
+        self.assertContains(response, "No stream entries available yet")
         self.assertNotContains(response, "Bob Post")
         self.assertNotContains(response, "Carol Post")
 
@@ -3011,12 +3028,12 @@ class UserStory4_2UnlistedEntriesTests(TestCase):
         self.assertContains(resp, "Bob Unlisted")
 
     def test_stream_excludes_unlisted_from_non_followed(self):
-        """Stream does not show unlisted from authors the user does not follow."""
+        """Stream hides non-followed unlisted, but still shows public (US 4.6)."""
         self._make_one_way(self.author_a, self.author_c)
         self.client.login(username="alice", password="pass123")
         resp = self.client.get("/stream/")
         self.assertNotContains(resp, "Bob Unlisted")
-        self.assertNotContains(resp, "Bob Public")
+        self.assertContains(resp, "Bob Public")
 
     def test_profile_shows_unlisted_to_follower(self):
         """Followers see unlisted entries on author's profile."""
@@ -3281,7 +3298,8 @@ class UserStory4_4FriendsStreamTests(TestCase):
         self._make_friends(self.author_a, self.author_b)
         self.client.login(username="alice", password="pass123")
         resp = self.client.get("/stream/")
-        self.assertContains(resp, "Public and unlisted")
+        self.assertContains(resp, "Public entries from everyone")
+        self.assertContains(resp, "unlisted entries")
         self.assertContains(resp, "friends-only")
 
 
@@ -3589,4 +3607,3 @@ class GitHubImportTests(AuthorAndEntryTestBase):
         r = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
         self.assertEqual(r.status_code, 200)
         self.assertGreaterEqual(r.json()["count"], 1)
-
