@@ -5,6 +5,7 @@ Author object format: type, id, host, displayName, github, profileImage, web
 Entry object format: type, id, title, description, contentType, content, author, published, visibility
 """
 
+
 def _base_url(request):
     """Build base URL for the node from request (scheme + host)."""
     scheme = request.scheme

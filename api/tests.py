@@ -556,7 +556,7 @@ class UserStory5_3PublicTimelineTests(TestCase):
 
     def test_public_timeline_accessible_with_auth(self):
         """GET /public/ returns 200 for authenticated users."""
-        user = User.objects.create_user(username="viewer", password="pass")
+        User.objects.create_user(username="viewer", password="pass")
         self.client.login(username="viewer", password="pass")
         response = self.client.get("/public/")
         self.assertEqual(response.status_code, 200)
@@ -1685,9 +1685,12 @@ class UserStory6_5UnfollowTests(TestCase):
     def test_unfollow_from_following_list_removes_author(self):
         """Unfollowing from the following list removes that author from the list."""
         self.client.login(username="alice", password="pass123")
+        next_url = reverse(
+            "web_following_list", kwargs={"author_serial": str(self.author_a.id)}
+        )
         response = self.client.post(
             reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
-            {"action": "unfollow", "next": reverse("web_following_list", kwargs={"author_serial": str(self.author_a.id)})},
+            {"action": "unfollow", "next": next_url},
         )
         self.assertEqual(response.status_code, 302)
         self.assertIn("/following/", response.url)
@@ -2219,7 +2222,7 @@ class VisibilityPublicTestCase(TestCase):
 
     def test_api_create_entry_forbidden_for_wrong_user(self):
         """POST is forbidden for a user who is not the author or staff."""
-        other_user = User.objects.create_user(username="other", password="pass")
+        User.objects.create_user(username="other", password="pass")
         self.client.login(username="other", password="pass")
         url = f"/api/authors/{self.author.id}/entries/"
         response = self.client.post(
@@ -2528,7 +2531,7 @@ class UserStory2_9DeleteEntryTests(TestCase):
         """Node admin (staff) can inspect deleted entries via API detail."""
         self.entry.visibility = Entry.VISIBILITY_DELETED
         self.entry.save()
-        admin_user = User.objects.create_user(
+        User.objects.create_user(
             username="admin",
             password="testpass123",
             is_staff=True,
@@ -2617,7 +2620,7 @@ class UserStory2_9DeleteEntryTests(TestCase):
         """Node admin (staff) can view deleted entry details in web UI."""
         self.entry.visibility = Entry.VISIBILITY_DELETED
         self.entry.save()
-        admin_user = User.objects.create_user(
+        User.objects.create_user(
             username="webadmin",
             password="testpass123",
             is_staff=True,
@@ -3867,7 +3870,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
         "id": "900001", "type": "PushEvent",
         "repo": {"name": "vansh/blog-app"},
         "payload": {"ref": "refs/heads/main",
-                     "commits": [{"message": "update README"}]},
+                    "commits": [{"message": "update README"}]},
         "created_at": "2025-06-15T10:30:00Z",
     }
     FAKE_CREATE = {
@@ -3880,14 +3883,14 @@ class GitHubImportTests(AuthorAndEntryTestBase):
         "id": "900003", "type": "IssuesEvent",
         "repo": {"name": "vansh/blog-app"},
         "payload": {"action": "opened",
-                     "issue": {"title": "Navbar is broken"}},
+                    "issue": {"title": "Navbar is broken"}},
         "created_at": "2025-06-13T08:00:00Z",
     }
     FAKE_PR = {
         "id": "900004", "type": "PullRequestEvent",
         "repo": {"name": "vansh/blog-app"},
         "payload": {"action": "opened",
-                     "pull_request": {"title": "Add dark theme"}},
+                    "pull_request": {"title": "Add dark theme"}},
         "created_at": "2025-06-12T07:00:00Z",
     }
     FAKE_FORK = {
@@ -3916,7 +3919,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
 
     def _import_url(self):
         return reverse("web_import_github",
-                        kwargs={"author_serial": self.author.id})
+                       kwargs={"author_serial": self.author.id})
 
     def test_anon_user_gets_redirected(self):
         r = self.client.post(self._import_url())
@@ -3939,7 +3942,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     def test_button_shows_when_github_filled(self):
         self.client.login(username="testuser", password="testpass123")
         r = self.client.get(reverse("web_profile",
-                                     kwargs={"author_serial": self.author.id}))
+                                    kwargs={"author_serial": self.author.id}))
         self.assertContains(r, "Import from GitHub")
 
     def test_button_hidden_when_no_github(self):
@@ -3947,7 +3950,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
         self.author.save()
         self.client.login(username="testuser", password="testpass123")
         r = self.client.get(reverse("web_profile",
-                                     kwargs={"author_serial": self.author.id}))
+                                    kwargs={"author_serial": self.author.id}))
         self.assertNotContains(r, "Import from GitHub")
 
     def test_button_not_visible_to_visitors(self):
@@ -3955,13 +3958,15 @@ class GitHubImportTests(AuthorAndEntryTestBase):
         Author.objects.create(user=visitor, displayName="Vis")
         self.client.login(username="vis", password="pw")
         r = self.client.get(reverse("web_profile",
-                                     kwargs={"author_serial": self.author.id}))
+                                    kwargs={"author_serial": self.author.id}))
         self.assertNotContains(r, "Import from GitHub")
 
     def test_username_from_https_url(self):
         from .github_import import get_github_username
-        self.assertEqual(get_github_username("https://github.com/vanshtaneja23"),
-                         "vanshtaneja23")
+        self.assertEqual(
+            get_github_username("https://github.com/vanshtaneja23"),
+            "vanshtaneja23"
+        )
 
     def test_username_trailing_slash(self):
         from .github_import import get_github_username
