@@ -7,6 +7,7 @@ edit entries, plain text, CommonMark, image entries.
 
 import base64
 import json
+import unittest.mock
 from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.urls import reverse
@@ -3246,4 +3247,310 @@ class UserStory4_4FriendsStreamTests(TestCase):
         resp = self.client.get("/stream/")
         self.assertContains(resp, "Public and unlisted")
         self.assertContains(resp, "friends-only")
+
+
+class GitHubImportTests(AuthorAndEntryTestBase):
+    """US 1.4 – importing GitHub activity as entries."""
+
+    FAKE_PUSH = {
+        "id": "900001", "type": "PushEvent",
+        "repo": {"name": "vansh/blog-app"},
+        "payload": {"ref": "refs/heads/main",
+                     "commits": [{"message": "update README"}]},
+        "created_at": "2025-06-15T10:30:00Z",
+    }
+    FAKE_CREATE = {
+        "id": "900002", "type": "CreateEvent",
+        "repo": {"name": "vansh/blog-app"},
+        "payload": {"ref_type": "branch", "ref": "develop"},
+        "created_at": "2025-06-14T09:00:00Z",
+    }
+    FAKE_ISSUE = {
+        "id": "900003", "type": "IssuesEvent",
+        "repo": {"name": "vansh/blog-app"},
+        "payload": {"action": "opened",
+                     "issue": {"title": "Navbar is broken"}},
+        "created_at": "2025-06-13T08:00:00Z",
+    }
+    FAKE_PR = {
+        "id": "900004", "type": "PullRequestEvent",
+        "repo": {"name": "vansh/blog-app"},
+        "payload": {"action": "opened",
+                     "pull_request": {"title": "Add dark theme"}},
+        "created_at": "2025-06-12T07:00:00Z",
+    }
+    FAKE_FORK = {
+        "id": "900005", "type": "ForkEvent",
+        "repo": {"name": "django/django"},
+        "payload": {"forkee": {"full_name": "vansh/django"}},
+        "created_at": "2025-06-11T06:00:00Z",
+    }
+    FAKE_STAR = {
+        "id": "900006", "type": "WatchEvent",
+        "repo": {"name": "django/django"},
+        "payload": {},
+        "created_at": "2025-06-10T05:00:00Z",
+    }
+    FAKE_RELEASE = {
+        "id": "900007", "type": "ReleaseEvent",
+        "repo": {"name": "vansh/blog-app"},
+        "payload": {"release": {"tag_name": "v2.0.0"}},
+        "created_at": "2025-06-09T04:00:00Z",
+    }
+
+    def _all_events(self):
+        return [self.FAKE_PUSH, self.FAKE_CREATE, self.FAKE_ISSUE,
+                self.FAKE_PR, self.FAKE_FORK, self.FAKE_STAR,
+                self.FAKE_RELEASE]
+
+    def _import_url(self):
+        return reverse("web_import_github",
+                        kwargs={"author_serial": self.author.id})
+
+    def test_anon_user_gets_redirected(self):
+        r = self.client.post(self._import_url())
+        self.assertEqual(r.status_code, 302)
+        self.assertIn("/login/", r["Location"])
+
+    def test_get_method_not_allowed(self):
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.get(self._import_url())
+        self.assertEqual(r.status_code, 405)
+
+    def test_other_user_cannot_import(self):
+        stranger = User.objects.create_user(username="stranger", password="pw")
+        Author.objects.create(user=stranger, displayName="Stranger")
+        self.client.login(username="stranger", password="pw")
+        r = self.client.post(self._import_url())
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(Entry.objects.filter(author=self.author).exists())
+
+    def test_button_shows_when_github_filled(self):
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.get(reverse("web_profile",
+                                     kwargs={"author_serial": self.author.id}))
+        self.assertContains(r, "Import from GitHub")
+
+    def test_button_hidden_when_no_github(self):
+        self.author.github = ""
+        self.author.save()
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.get(reverse("web_profile",
+                                     kwargs={"author_serial": self.author.id}))
+        self.assertNotContains(r, "Import from GitHub")
+
+    def test_button_not_visible_to_visitors(self):
+        visitor = User.objects.create_user(username="vis", password="pw")
+        Author.objects.create(user=visitor, displayName="Vis")
+        self.client.login(username="vis", password="pw")
+        r = self.client.get(reverse("web_profile",
+                                     kwargs={"author_serial": self.author.id}))
+        self.assertNotContains(r, "Import from GitHub")
+
+    def test_username_from_https_url(self):
+        from .github_import import get_github_username
+        self.assertEqual(get_github_username("https://github.com/vanshtaneja23"),
+                         "vanshtaneja23")
+
+    def test_username_trailing_slash(self):
+        from .github_import import get_github_username
+        self.assertEqual(get_github_username("https://github.com/vanshtaneja23/"),
+                         "vanshtaneja23")
+
+    def test_username_http_url(self):
+        from .github_import import get_github_username
+        self.assertEqual(get_github_username("http://github.com/octocat"),
+                         "octocat")
+
+    def test_username_bad_input(self):
+        from .github_import import get_github_username
+        self.assertIsNone(get_github_username(None))
+        self.assertIsNone(get_github_username(""))
+        self.assertIsNone(get_github_username("https://gitlab.com/nope"))
+
+    def test_parse_push_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_PUSH)
+        self.assertIsNotNone(result)
+        self.assertIn("Pushed", result[0])
+        self.assertIn("blog-app", result[0])
+
+    def test_parse_create_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_CREATE)
+        self.assertIsNotNone(result)
+        self.assertIn("Created", result[0])
+
+    def test_parse_issue_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_ISSUE)
+        self.assertIn("Issue", result[0])
+
+    def test_parse_pr_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_PR)
+        self.assertIn("Pull request", result[0])
+
+    def test_parse_fork_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_FORK)
+        self.assertIn("Forked", result[0])
+
+    def test_parse_star_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_STAR)
+        self.assertIn("Starred", result[0])
+
+    def test_parse_release_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_RELEASE)
+        self.assertIn("Release", result[0])
+
+    def test_unknown_event_ignored(self):
+        from .github_import import parse_event
+        self.assertIsNone(parse_event({
+            "type": "SomethingWeird", "repo": {"name": "x"}, "payload": {},
+        }))
+
+    def test_push_with_zero_commits(self):
+        from .github_import import parse_event
+        self.assertIsNone(parse_event({
+            "type": "PushEvent", "repo": {"name": "x"},
+            "payload": {"ref": "refs/heads/main", "commits": []},
+            "created_at": "2025-01-01T00:00:00Z",
+        }))
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_all_events_become_public_entries(self, mock_fetch):
+        mock_fetch.return_value = self._all_events()
+        from .github_import import import_github_activity
+
+        n, err = import_github_activity(self.author)
+        self.assertIsNone(err)
+        self.assertEqual(n, 7)
+
+        qs = Entry.objects.filter(author=self.author)
+        self.assertEqual(qs.count(), 7)
+        for e in qs:
+            self.assertEqual(e.visibility, Entry.VISIBILITY_PUBLIC)
+            self.assertEqual(e.contentType, Entry.CONTENT_PLAIN)
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_entry_fields_populated(self, mock_fetch):
+        mock_fetch.return_value = [self.FAKE_PUSH]
+        from .github_import import import_github_activity
+        import_github_activity(self.author)
+
+        e = Entry.objects.get(author=self.author, github_event_id=900001)
+        self.assertIn("Pushed", e.title)
+        self.assertTrue(e.description)
+        self.assertTrue(e.content)
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_no_duplicates_on_reimport(self, mock_fetch):
+        mock_fetch.return_value = self._all_events()
+        from .github_import import import_github_activity
+
+        first, _ = import_github_activity(self.author)
+        second, _ = import_github_activity(self.author)
+        self.assertEqual(first, 7)
+        self.assertEqual(second, 0)
+        self.assertEqual(Entry.objects.filter(author=self.author).count(), 7)
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_missing_github_url(self, mock_fetch):
+        self.author.github = ""
+        self.author.save()
+        from .github_import import import_github_activity
+
+        n, err = import_github_activity(self.author)
+        self.assertEqual(n, 0)
+        self.assertIn("No GitHub username", err)
+        mock_fetch.assert_not_called()
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_api_down(self, mock_fetch):
+        mock_fetch.return_value = None
+        from .github_import import import_github_activity
+
+        n, err = import_github_activity(self.author)
+        self.assertEqual(n, 0)
+        self.assertIn("Could not fetch", err)
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_unknown_events_silently_skipped(self, mock_fetch):
+        mock_fetch.return_value = [
+            self.FAKE_PUSH,
+            {"id": "888888", "type": "MysteryEvent",
+             "repo": {"name": "r"}, "payload": {},
+             "created_at": "2025-01-01T00:00:00Z"},
+        ]
+        from .github_import import import_github_activity
+        n, err = import_github_activity(self.author)
+        self.assertIsNone(err)
+        self.assertEqual(n, 1)
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_post_creates_and_redirects(self, mock_fetch):
+        mock_fetch.return_value = [self.FAKE_PUSH]
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.post(self._import_url())
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(Entry.objects.filter(author=self.author).exists())
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_success_message(self, mock_fetch):
+        mock_fetch.return_value = [self.FAKE_PUSH]
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.post(self._import_url(), follow=True)
+        self.assertContains(r, "Imported 1 GitHub activity")
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_error_message_on_failure(self, mock_fetch):
+        mock_fetch.return_value = None
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.post(self._import_url(), follow=True)
+        self.assertContains(r, "Could not fetch")
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_nothing_new_message(self, mock_fetch):
+        mock_fetch.return_value = []
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.post(self._import_url(), follow=True)
+        self.assertContains(r, "No new GitHub activity")
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_entries_api_returns_imports(self, mock_fetch):
+        mock_fetch.return_value = self._all_events()
+        from .github_import import import_github_activity
+        import_github_activity(self.author)
+
+        r = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
+        self.assertEqual(r.status_code, 200)
+        self.assertGreaterEqual(r.json()["count"], 7)
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_single_entry_api(self, mock_fetch):
+        mock_fetch.return_value = [self.FAKE_PUSH]
+        from .github_import import import_github_activity
+        import_github_activity(self.author)
+
+        entry = Entry.objects.get(github_event_id=900001)
+        r = self.client.get(
+            _api(f"/authors/{self.author.id}/entries/{entry.id}/"))
+        data = r.json()
+        self.assertEqual(data["type"], "entry")
+        self.assertIn("Pushed", data["title"])
+        self.assertEqual(data["visibility"], "PUBLIC")
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_public_entries_visible_without_login(self, mock_fetch):
+        mock_fetch.return_value = [self.FAKE_PUSH]
+        from .github_import import import_github_activity
+        import_github_activity(self.author)
+
+        self.client.logout()
+        r = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
+        self.assertEqual(r.status_code, 200)
+        self.assertGreaterEqual(r.json()["count"], 1)
 
