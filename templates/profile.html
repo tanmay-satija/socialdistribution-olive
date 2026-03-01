@@ -39,6 +39,12 @@
     <p>
         <a href="{% url 'web_profile_edit' author_serial=profile_author.id %}" class="btn">Edit profile</a>
         <a href="{% url 'web_entry_create' author_serial=profile_author.id %}" class="btn">New entry</a>
+        {% if profile_author.github %}
+        <form method="post" action="{% url 'web_import_github' author_serial=profile_author.id %}" class="inline-form">
+            {% csrf_token %}
+            <button type="submit" class="btn">Import from GitHub</button>
+        </form>
+        {% endif %}
         {% if pending_requests_count > 0 %}
         <a href="{% url 'web_follow_requests' %}" class="btn btn-requests-badge">Follow requests ({{ pending_requests_count }})</a>
         {% endif %}
