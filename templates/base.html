@@ -8,28 +8,45 @@
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
 </head>
 <body>
-    <header>
-        <nav class="nav-links">
-            <a href="{% url 'home' %}">Home</a>
-            <a href="{% url 'public_timeline' %}">Explore</a>
-            {% if user.is_authenticated %}
-                <a href="{% url 'my_stream' %}">My Feed</a>
-                <a href="{% url 'web_follow_requests' %}" class="nav-requests{% if pending_follow_requests_count %} nav-requests-active{% endif %}">Requests{% if pending_follow_requests_count %} <span class="nav-badge">{{ pending_follow_requests_count }}</span>{% endif %}</a>
-                <a href="{% url 'my_profile' %}">My profile</a>
-                <a href="{% url 'logout' %}">Logout</a>
-            {% else %}
-                <a href="{% url 'login' %}">Login</a>
-            {% endif %}
-            <a href="/api/authors/" class="nav-api" title="For developers and alternate clients—manage entries in the browser above">API</a>
-        </nav>
-        <h1>SocialDistribution</h1>
-        <p>CMPUT 404 - Distributed Social Networking</p>
+    <div class="page-backdrop" aria-hidden="true"></div>
+    <header class="site-header">
+        <div class="site-header-inner">
+            <nav class="nav-links">
+                <a href="{% url 'home' %}">Home</a>
+                <a href="{% url 'public_timeline' %}">Explore</a>
+                {% if user.is_authenticated %}
+                    <a href="{% url 'my_stream' %}">My Feed</a>
+                    <a href="{% url 'web_follow_requests' %}" class="nav-requests{% if pending_follow_requests_count %} nav-requests-active{% endif %}">Requests{% if pending_follow_requests_count %} <span class="nav-badge">{{ pending_follow_requests_count }}</span>{% endif %}</a>
+                    <a href="{% url 'my_profile' %}">My profile</a>
+                    <a href="{% url 'logout' %}">Logout</a>
+                {% else %}
+                    <a href="{% url 'login' %}">Login</a>
+                {% endif %}
+                <a href="/api/authors/" class="nav-api" title="For developers and alternate clients—manage entries in the browser above">API</a>
+            </nav>
+            <h1>SocialDistribution</h1>
+            <p>CMPUT 404 - Distributed Social Networking</p>
+        </div>
     </header>
-    <main>
+    <main class="site-main">
         {% if messages %}
         <ul class="messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>
         {% endif %}
-        {% block content %}{% endblock %}
+        {% block content %}
+        <section class="home-panel">
+            <h2>Build your local social space.</h2>
+            <p>Write entries, follow authors, and keep track of your feed from one clean dashboard.</p>
+            <div class="home-actions">
+                <a href="{% url 'public_timeline' %}" class="btn">Explore public entries</a>
+                {% if user.is_authenticated %}
+                <a href="{% url 'my_stream' %}" class="btn">Open My Feed</a>
+                <a href="{% url 'my_profile' %}" class="btn">Go to My profile</a>
+                {% else %}
+                <a href="{% url 'login' %}" class="btn">Login to continue</a>
+                {% endif %}
+            </div>
+        </section>
+        {% endblock %}
     </main>
 </body>
 </html>
