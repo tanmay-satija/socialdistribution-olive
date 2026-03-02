@@ -2,5 +2,10 @@
 {% block title %}No profile{% endblock %}
 {% block content %}
 <p>You are logged in but do not have an author profile on this node. Ask a node admin to create one for you.</p>
-<p><a href="{% url 'logout' %}">Logout</a></p>
+<div>
+    <form method="post" action="{% url 'logout' %}" class="inline-logout-form">
+        {% csrf_token %}
+        <button type="submit">Logout</button>
+    </form>
+</div>
 {% endblock %}
