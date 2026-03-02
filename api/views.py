@@ -1,58 +1,507 @@
 """
 API views for SocialDistribution.
 
-Placeholder views - implement user stories here.
+User stories: #7 profile management, #8 make entries, #10 edit entries,
+#12 CommonMark, #13 plain text, #14 image entries.
 """
 
-from django.http import JsonResponse
+import base64
+import json
+from django.contrib.auth import get_user_model
+from django.core.paginator import Paginator
+from django.http import JsonResponse, HttpResponse
+from django.views.decorators.http import require_http_methods
+from django.shortcuts import get_object_or_404
+
+from .models import Author, Entry, Follow, FollowRequest, are_friends
+from .utils import build_author_obj, build_entry_obj
+
+User = get_user_model()
 
 
 def _not_implemented(request, *args, **kwargs):
-    """Placeholder for unimplemented endpoints."""
     return JsonResponse(
         {"detail": "Not implemented - add user story logic here"},
         status=501,
     )
 
 
-# Authors
-authors_list = _not_implemented
-author_detail = _not_implemented
+def _get_request_author(request):
+    """Return Author for request.user if linked, else None."""
+    if not getattr(request, "user", None) or not request.user.is_authenticated:
+        return None
+    return getattr(request.user, "author_profile", None)
 
-# Following
-following_list = _not_implemented
-following_detail = _not_implemented
 
-# Followers
-followers_list = _not_implemented
-follower_detail = _not_implemented
+def _is_node_admin(request):
+    """Return True when request.user is an authenticated node admin (staff)."""
+    return bool(getattr(request, "user", None) and request.user.is_authenticated and request.user.is_staff)
 
-# Follow requests
-follow_requests_list = _not_implemented
 
-# Inbox
+def _author_can_edit(request, author):
+    """
+    US 2.12: True iff the request is from the author (authenticated as that author).
+    Enforces: other authors cannot modify my entries—prevents impersonation.
+    """
+    req_author = _get_request_author(request)
+    return req_author is not None and req_author.pk == author.pk
+
+
+def _reject_non_author_modification(request, author, action="edit"):
+    """
+    US 2.12: Return 403 JsonResponse when a non-author tries to modify an author's content.
+    action: 'create' | 'edit' | 'delete' — used for error message.
+    """
+    if _author_can_edit(request, author):
+        return None
+    if action == "create":
+        msg = "Only the author can create entries for their profile. Other authors cannot modify your entries."
+    else:
+        msg = f"Only the entry's author can {action} it. Other authors cannot modify your entries."
+    return JsonResponse({"detail": msg}, status=403)
+
+
+# ----- Authors -----
+
+
+@require_http_methods(["GET"])
+def authors_list(request):
+    """GET [local, remote]: retrieve all profiles (paginated). User stories: identity, multiple authors."""
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    qs = Author.objects.all().order_by("displayName")
+    paginator = Paginator(qs, size)
+    page = paginator.get_page(page_num)
+    authors = [build_author_obj(a, request) for a in page.object_list]
+    return JsonResponse({
+        "type": "authors",
+        "authors": authors,
+        "page_number": page_num,
+        "size": size,
+        "count": paginator.count,
+    })
+
+
+@require_http_methods(["GET", "PUT"])
+def author_detail(request, author_serial):
+    """GET [local]: profile. PUT [local]: update profile (auth as that author). User story #7."""
+    author = get_object_or_404(Author, id=author_serial)
+    if request.method == "GET":
+        return JsonResponse(build_author_obj(author, request))
+    if request.method == "PUT":
+        if not _author_can_edit(request, author):
+            return JsonResponse({"detail": "Authentication required to update this author."}, status=403)
+        try:
+            body = json.loads(request.body) if request.body else {}
+        except json.JSONDecodeError:
+            return JsonResponse({"detail": "Invalid JSON"}, status=400)
+        if "displayName" in body:
+            author.displayName = str(body["displayName"])[:255]
+        if "description" in body:
+            author.description = str(body["description"])[:2000]
+        if "github" in body:
+            author.github = str(body["github"])[:255]
+        if "profileImage" in body:
+            author.profileImage = str(body["profileImage"])[:512]
+        author.save()
+        return JsonResponse(build_author_obj(author, request))
+
+
+# ----- Entries (#8 make, #10 edit, #12 CommonMark, #13 plain, #14 image) -----
+
+
+@require_http_methods(["GET", "POST"])
+def author_entries_list(request, author_serial):
+    """
+    GET: entries (public only if not auth as author; + friends-only for friends).
+    POST: create entry (auth as author).
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    if request.method == "GET":
+        qs = Entry.objects.filter(author=author).exclude(
+            visibility=Entry.VISIBILITY_DELETED,
+        ).order_by("-published")
+        req_author = _get_request_author(request)
+        if req_author is None or req_author.pk != author.pk:
+            is_follower = req_author and Follow.objects.filter(
+                follower=req_author, following=author
+            ).exists()
+            if req_author and are_friends(req_author, author):
+                qs = qs.filter(visibility__in=[
+                    Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS,
+                ])
+            elif is_follower:
+                qs = qs.filter(visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED])
+            else:
+                qs = qs.filter(visibility=Entry.VISIBILITY_PUBLIC)
+        page_num = max(1, int(request.GET.get("page", 1)))
+        size = max(1, min(100, int(request.GET.get("size", 10))))
+        paginator = Paginator(qs, size)
+        page = paginator.get_page(page_num)
+        entries = [build_entry_obj(e, request, include_comments_likes=True) for e in page.object_list]
+        return JsonResponse({
+            "type": "entries",
+            "page_number": page_num,
+            "size": size,
+            "count": paginator.count,
+            "src": entries,
+        })
+    if request.method == "POST":
+        rejection = _reject_non_author_modification(request, author, "create")
+        if rejection:
+            return rejection
+        try:
+            body = json.loads(request.body) if request.body else {}
+        except json.JSONDecodeError:
+            return JsonResponse({"detail": "Invalid JSON"}, status=400)
+        title = body.get("title", "")
+        description = body.get("description", "")
+        content = body.get("content", "")
+        content_type = body.get("contentType", Entry.CONTENT_PLAIN)
+        visibility = body.get("visibility", Entry.VISIBILITY_PUBLIC)
+        if visibility not in dict(Entry.VISIBILITY_CHOICES):
+            visibility = Entry.VISIBILITY_PUBLIC
+        entry = Entry.objects.create(
+            author=author,
+            title=title[:255],
+            description=description[:255],
+            content=content,
+            contentType=content_type[:50],
+            visibility=visibility,
+        )
+        return JsonResponse(build_entry_obj(entry, request), status=201)
+
+
+@require_http_methods(["GET", "PUT", "DELETE"])
+def author_entry_detail(request, author_serial, entry_serial):
+    """
+    GET: single entry. PUT: update entry (auth as author).
+    DELETE: soft-delete entry (US 2.9, auth as author).
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, author=author, id=entry_serial)
+    if request.method == "GET":
+        req_author = _get_request_author(request)
+        is_author = req_author is not None and req_author.pk == author.pk
+        is_admin = _is_node_admin(request)
+        if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+        if (
+            entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED)
+            and not is_author
+            and not is_admin
+        ):
+            if entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author):
+                pass
+            else:
+                return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+        return JsonResponse(build_entry_obj(entry, request, include_comments_likes=True))
+    if request.method == "PUT":
+        rejection = _reject_non_author_modification(request, author, "edit")
+        if rejection:
+            return rejection
+        try:
+            body = json.loads(request.body) if request.body else {}
+        except json.JSONDecodeError:
+            return JsonResponse({"detail": "Invalid JSON"}, status=400)
+        if "title" in body:
+            entry.title = str(body["title"])[:255]
+        if "description" in body:
+            entry.description = str(body["description"])[:255]
+        if "content" in body:
+            entry.content = body["content"]
+        if "contentType" in body:
+            entry.contentType = str(body["contentType"])[:50]
+        if "visibility" in body and body["visibility"] in dict(Entry.VISIBILITY_CHOICES):
+            entry.visibility = body["visibility"]
+        entry.save()
+        return JsonResponse(build_entry_obj(entry, request, include_comments_likes=True))
+    if request.method == "DELETE":
+        rejection = _reject_non_author_modification(request, author, "delete")
+        if rejection:
+            return rejection
+        if entry.visibility == Entry.VISIBILITY_DELETED:
+            return JsonResponse({"detail": "Entry already deleted."}, status=404)
+        entry.visibility = Entry.VISIBILITY_DELETED
+        entry.save()
+        return JsonResponse({"detail": "Entry deleted."}, status=200)
+
+
+@require_http_methods(["GET"])
+def entry_image(request, author_serial, entry_serial):
+    """GET: image entry as binary. Return 404 if not an image or deleted. User story #14, US 2.9."""
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, author=author, id=entry_serial)
+    is_admin = _is_node_admin(request)
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+        return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+    if not _author_can_edit(request, author) and not is_admin and entry.visibility not in (
+        Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED,
+    ):
+        req_author = _get_request_author(request)
+        if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author)):
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+    if not entry.is_image:
+        return JsonResponse({"detail": "Entry is not an image."}, status=404)
+    try:
+        raw = base64.b64decode(entry.content, validate=True)
+    except Exception:
+        return JsonResponse({"detail": "Invalid base64 content."}, status=400)
+    if "png" in entry.contentType:
+        ct = "image/png"
+    elif "jpeg" in entry.contentType or "jpg" in entry.contentType:
+        ct = "image/jpeg"
+    else:
+        ct = "application/octet-stream"
+    return HttpResponse(raw, content_type=ct)
+
+
+# ----- Stream (US 3.1) -----
+
+
+@require_http_methods(["GET"])
+def stream(request):
+    """
+    GET [local]: personal stream for the authenticated author.
+
+    US 3.1(i):   All PUBLIC entries the node knows about.
+    US 3.1(ii):  UNLISTED entries from followed authors + FRIENDS entries from friends.
+    US 3.1(iii): Always returns the most recent version (reads from DB).
+    US 3.1(iv):  DELETED entries are explicitly excluded.
+    US 3.2:      Sorted most recent first.
+    """
+    req_author = _get_request_author(request)
+    if req_author is None:
+        return JsonResponse({"detail": "Authentication required."}, status=403)
+
+    following_ids = Follow.objects.filter(
+        follower=req_author
+    ).values_list("following_id", flat=True)
+    friend_ids = Follow.objects.filter(
+        follower_id__in=following_ids,
+        following=req_author,
+    ).values_list("follower_id", flat=True)
+
+    from django.db.models import Q
+    qs = Entry.objects.exclude(
+        visibility=Entry.VISIBILITY_DELETED,
+    ).filter(
+        Q(visibility=Entry.VISIBILITY_PUBLIC)
+        | Q(visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
+        | Q(visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
+    ).select_related("author").order_by("-published")
+
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    paginator = Paginator(qs, size)
+    page = paginator.get_page(page_num)
+    entries = [build_entry_obj(e, request, include_comments_likes=True) for e in page.object_list]
+    return JsonResponse({
+        "type": "entries",
+        "page_number": page_num,
+        "size": size,
+        "count": paginator.count,
+        "src": entries,
+    })
+
+
+# ----- Helpers for FQID-based lookups -----
+
+
+def _extract_author_serial_from_fqid(fqid):
+    """
+    Extract the author UUID from a fully-qualified ID like
+    http://host/api/authors/<uuid>/ — returns the last path segment.
+    """
+    stripped = fqid.rstrip("/")
+    return stripped.rsplit("/", 1)[-1]
+
+
+def _resolve_local_author_from_fqid(fqid):
+    """Return local Author for the given FQID, or None."""
+    serial = _extract_author_serial_from_fqid(fqid)
+    try:
+        return Author.objects.get(id=serial)
+    except (Author.DoesNotExist, ValueError):
+        return None
+
+
+# ----- Following (US 6.1) -----
+
+
+@require_http_methods(["GET"])
+def following_list(request, author_serial):
+    """GET: list of authors that author_serial is following (paginated)."""
+    author = get_object_or_404(Author, id=author_serial)
+    follows = Follow.objects.filter(follower=author).select_related("following")
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    paginator = Paginator(follows, size)
+    page = paginator.get_page(page_num)
+    authors = [build_author_obj(f.following, request) for f in page.object_list]
+    return JsonResponse({
+        "type": "authors",
+        "authors": authors,
+        "page_number": page_num,
+        "size": size,
+        "count": paginator.count,
+    })
+
+
+@require_http_methods(["GET", "PUT", "DELETE"])
+def following_detail(request, author_serial, foreign_author_id):
+    """
+    GET: check if author_serial follows foreign_author_id (200/404).
+    PUT: author_serial wants to follow foreign_author_id (creates follow).
+    DELETE: unfollow.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    target = _resolve_local_author_from_fqid(foreign_author_id)
+    if target is None:
+        return JsonResponse({"detail": "Author not found."}, status=404)
+
+    if request.method == "GET":
+        exists = Follow.objects.filter(follower=author, following=target).exists()
+        if not exists:
+            return JsonResponse({"detail": "Not following."}, status=404)
+        return JsonResponse(build_author_obj(target, request))
+
+    if request.method == "PUT":
+        if not _author_can_edit(request, author):
+            return JsonResponse({"detail": "Authentication required."}, status=403)
+        if author.pk == target.pk:
+            return JsonResponse({"detail": "Cannot follow yourself."}, status=400)
+        if Follow.objects.filter(follower=author, following=target).exists():
+            return JsonResponse({
+                "type": "follow",
+                "summary": f"{author.displayName} already follows {target.displayName}",
+                "actor": build_author_obj(author, request),
+                "object": build_author_obj(target, request),
+            }, status=200)
+        fr, created = FollowRequest.objects.get_or_create(
+            actor=author, object=target,
+            defaults={"status": FollowRequest.STATUS_PENDING},
+        )
+        if not created and fr.status == FollowRequest.STATUS_DENIED:
+            fr.status = FollowRequest.STATUS_PENDING
+            fr.save()
+        return JsonResponse({
+            "type": "follow",
+            "summary": f"{author.displayName} wants to follow {target.displayName}",
+            "actor": build_author_obj(author, request),
+            "object": build_author_obj(target, request),
+        }, status=200)
+
+    if request.method == "DELETE":
+        if not _author_can_edit(request, author):
+            return JsonResponse({"detail": "Authentication required."}, status=403)
+        Follow.objects.filter(follower=author, following=target).delete()
+        FollowRequest.objects.filter(actor=author, object=target).delete()
+        return JsonResponse({"detail": "Unfollowed."}, status=200)
+
+
+# ----- Followers (US 6.1) -----
+
+
+@require_http_methods(["GET"])
+def followers_list(request, author_serial):
+    """GET: list of authors who follow author_serial (paginated)."""
+    author = get_object_or_404(Author, id=author_serial)
+    follows = Follow.objects.filter(following=author).select_related("follower")
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    paginator = Paginator(follows, size)
+    page = paginator.get_page(page_num)
+    authors = [build_author_obj(f.follower, request) for f in page.object_list]
+    return JsonResponse({
+        "type": "authors",
+        "authors": authors,
+        "page_number": page_num,
+        "size": size,
+        "count": paginator.count,
+    })
+
+
+@require_http_methods(["GET", "PUT", "DELETE"])
+def follower_detail(request, author_serial, foreign_author_id):
+    """
+    GET: check if foreign_author_id is a follower of author_serial (200/404).
+    PUT: accept a pending follow request from foreign_author_id (US 6.3).
+    DELETE: deny request / remove follower (auth required as author_serial).
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    other = _resolve_local_author_from_fqid(foreign_author_id)
+    if other is None:
+        return JsonResponse({"detail": "Author not found."}, status=404)
+
+    if request.method == "GET":
+        exists = Follow.objects.filter(follower=other, following=author).exists()
+        if not exists:
+            return JsonResponse({"detail": "Not a follower."}, status=404)
+        return JsonResponse(build_author_obj(other, request))
+
+    if request.method == "PUT":
+        if not _author_can_edit(request, author):
+            return JsonResponse({"detail": "Authentication required."}, status=403)
+        try:
+            fr = FollowRequest.objects.get(
+                actor=other, object=author, status=FollowRequest.STATUS_PENDING,
+            )
+        except FollowRequest.DoesNotExist:
+            return JsonResponse({"detail": "No pending follow request."}, status=404)
+        fr.status = FollowRequest.STATUS_ACCEPTED
+        fr.save()
+        Follow.objects.get_or_create(follower=other, following=author)
+        return JsonResponse(build_author_obj(other, request))
+
+    if request.method == "DELETE":
+        if not _author_can_edit(request, author):
+            return JsonResponse({"detail": "Authentication required."}, status=403)
+        fr = FollowRequest.objects.filter(actor=other, object=author).first()
+        if fr and fr.status == FollowRequest.STATUS_PENDING:
+            fr.status = FollowRequest.STATUS_DENIED
+            fr.save()
+        Follow.objects.filter(follower=other, following=author).delete()
+        return JsonResponse({"detail": "Follower removed / request denied."}, status=200)
+
+
+# ----- Unchanged placeholders -----
+
+@require_http_methods(["GET"])
+def follow_requests_list(request, author_serial):
+    """
+    GET: list of pending follow requests for author_serial (US 6.3).
+    Only the target author (authenticated) can see their pending requests.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    if not _author_can_edit(request, author):
+        return JsonResponse({"detail": "Authentication required."}, status=403)
+    pending = FollowRequest.objects.filter(
+        object=author, status=FollowRequest.STATUS_PENDING,
+    ).select_related("actor")
+    items = []
+    for fr in pending:
+        items.append({
+            "type": "follow",
+            "summary": f"{fr.actor.displayName} wants to follow {author.displayName}",
+            "actor": build_author_obj(fr.actor, request),
+            "object": build_author_obj(author, request),
+        })
+    return JsonResponse({
+        "type": "follow_requests",
+        "items": items,
+    })
+
+
 inbox_post = _not_implemented
-
-# Entries
-author_entries_list = _not_implemented
-author_entry_detail = _not_implemented
-entry_image = _not_implemented
-
-# Comments
 entry_comments_list = _not_implemented
 entry_comment_detail = _not_implemented
 comment_likes_list = _not_implemented
-
-# Likes
 entry_likes_list = _not_implemented
-
-# Commented / Liked
 commented_list = _not_implemented
 commented_detail = _not_implemented
 liked_list = _not_implemented
 liked_detail = _not_implemented
-
-# By FQID
 entry_by_fqid = _not_implemented
 entry_image_by_fqid = _not_implemented
 entry_comments_by_fqid = _not_implemented

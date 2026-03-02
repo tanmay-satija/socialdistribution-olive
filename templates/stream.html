@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}My Feed{% endblock %}
+{% block content %}
+<div class="timeline">
+    <div class="timeline-header">
+        <h2>My Feed</h2>
+        {% if my_author %}
+        <a href="{% url 'web_entry_create' author_serial=my_author.id %}" class="btn">New entry</a>
+        {% endif %}
+    </div>
+    <p class="timeline-subtitle">Public entries from everyone on this node, plus unlisted entries from authors you follow and friends-only entries from your friends</p>
+    {% for entry in entries %}
+    <article class="timeline-entry">
+        <div class="timeline-entry-header">
+            <h3><a href="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a></h3>
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=entry.author.id %}" class="stream-unfollow-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="unfollow">
+                <input type="hidden" name="next" value="/stream/">
+                <button type="submit" class="btn btn-small btn-unfollow">Unfollow</button>
+            </form>
+        </div>
+        <p class="meta">
+            by <a href="{% url 'web_profile' author_serial=entry.author.id %}">{{ entry.author.displayName|default:entry.author.id }}</a>
+            · {{ entry.published|date:"Y-m-d H:i" }}
+            {% if entry.visibility == "FRIENDS" %}· <span class="badge badge-friends">Friends</span>{% endif %}
+        </p>
+        {% if entry.description %}
+        <p class="timeline-description">{{ entry.description }}</p>
+        {% endif %}
+        {% if entry.is_image %}
+        <figure>
+            <img src="/api/authors/{{ entry.author.id }}/entries/{{ entry.id }}/image/" alt="{{ entry.description|default:entry.title }}">
+        </figure>
+        {% else %}
+        <div class="entry-content">{{ entry.content|truncatewords:50|linebreaks }}</div>
+        {% endif %}
+    </article>
+    {% empty %}
+    <p class="timeline-empty">
+        No stream entries available yet.
+        {% if my_author %}
+        You can <a href="{% url 'web_entry_create' author_serial=my_author.id %}">create your own entry</a>.
+        {% endif %}
+    </p>
+    {% endfor %}
+
+    {% if paginator.num_pages > 1 %}
+    <div class="pagination">
+        {% if page_obj.has_previous %}
+        <a href="?page={{ page_obj.previous_page_number }}" class="btn btn-small">&laquo; Prev</a>
+        {% endif %}
+        <span class="pagination-info">Page {{ page_obj.number }} of {{ paginator.num_pages }}</span>
+        {% if page_obj.has_next %}
+        <a href="?page={{ page_obj.next_page_number }}" class="btn btn-small">Next &raquo;</a>
+        {% endif %}
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

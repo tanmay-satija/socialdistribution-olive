@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}{{ profile_author.displayName|default:profile_author.id }}{% endblock %}
+{% block content %}
+<div class="profile">
+    {% if profile_author.profileImage %}
+    <img src="{{ profile_author.profileImage }}" alt="" class="profile-image" width="80" height="80">
+    {% endif %}
+    <h2>{{ profile_author.displayName|default:profile_author.id }}</h2>
+    {% if profile_author.github %}
+    <p>GitHub: <a href="{{ profile_author.github }}" rel="noopener">{{ profile_author.github }}</a></p>
+    {% endif %}
+    <p class="meta">Author ID: <code>{{ profile_author.id }}</code></p>
+    <p class="follow-stats">
+        <a href="{% url 'web_followers_list' author_serial=profile_author.id %}">{{ followers_count }} follower{{ followers_count|pluralize }}</a>
+        &middot;
+        <a href="{% url 'web_following_list' author_serial=profile_author.id %}">{{ following_count }} following</a>
+        &middot;
+        <span class="friends-count">{{ friends_count }} friend{{ friends_count|pluralize }}</span>
+    </p>
+    {% if is_friend %}
+    <p class="friends-badge">Friends</p>
+    {% endif %}
+    {% if show_follow_btn %}
+    <form method="post" action="{% url 'web_follow_toggle' author_serial=profile_author.id %}" class="follow-form">
+        {% csrf_token %}
+        {% if is_following %}
+        <input type="hidden" name="action" value="unfollow">
+        <button type="submit" class="btn btn-unfollow">Unfollow</button>
+        {% elif has_pending_request %}
+        <input type="hidden" name="action" value="cancel_request">
+        <button type="submit" class="btn btn-requested">Requested</button>
+        {% else %}
+        <input type="hidden" name="action" value="follow">
+        <button type="submit" class="btn btn-follow">Follow</button>
+        {% endif %}
+    </form>
+    {% endif %}
+    {% if can_edit %}
+    <p>
+        <a href="{% url 'web_profile_edit' author_serial=profile_author.id %}" class="btn">Edit profile</a>
+        <a href="{% url 'web_entry_create' author_serial=profile_author.id %}" class="btn">New entry</a>
+        {% if profile_author.github %}
+        <form method="post" action="{% url 'web_import_github' author_serial=profile_author.id %}" class="inline-form">
+            {% csrf_token %}
+            <button type="submit" class="btn">Import from GitHub</button>
+        </form>
+        {% endif %}
+        {% if pending_requests_count > 0 %}
+        <a href="{% url 'web_follow_requests' %}" class="btn btn-requests-badge">Follow requests ({{ pending_requests_count }})</a>
+        {% endif %}
+    </p>
+    {% endif %}
+</div>
+<section class="entries">
+    <h3>{% if can_edit %}Your entries{% elif is_friend %}Entries{% else %}Public entries{% endif %}</h3>
+    {% for entry in entries %}
+    <article class="entry">
+        <div class="entry-header">
+            <h4><a href="{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a></h4>
+            <button type="button" class="btn btn-small btn-copy-link"
+                    data-link="{{ request.scheme }}://{{ request.get_host }}{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}"
+                    title="Copy link to this entry">Copy link</button>
+        </div>
+        <p class="meta">{{ entry.contentType }} · {{ entry.published|date:"Y-m-d H:i" }} · {{ entry.visibility }}</p>
+        {% if entry.is_image %}
+        <figure>
+            <img src="/api/authors/{{ profile_author.id }}/entries/{{ entry.id }}/image/" alt="{{ entry.description|default:entry.title }}">
+        </figure>
+        {% else %}
+        <div class="entry-content">{{ entry.content|linebreaks }}</div>
+        {% endif %}
+        {% if can_edit %}
+        <p class="entry-actions">
+            <a href="{% url 'web_entry_edit' author_serial=profile_author.id entry_serial=entry.id %}">Edit</a>
+            <form method="post" action="{% url 'web_entry_delete' author_serial=profile_author.id entry_serial=entry.id %}" class="inline-form">
+                {% csrf_token %}
+                <button type="submit" class="btn-delete-link" onclick="return confirm('Are you sure you want to delete this entry?')">Delete</button>
+            </form>
+        </p>
+        {% endif %}
+    </article>
+    {% empty %}
+    <p class="entries-empty">
+        {% if can_edit %}
+        No entries yet. <a href="{% url 'web_entry_create' author_serial=profile_author.id %}" class="btn">Create your first entry</a>
+        {% else %}
+        No entries yet.
+        {% endif %}
+    </p>
+    {% endfor %}
+</section>
+<script>
+(function () {
+  document.querySelectorAll(".btn-copy-link").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var link = btn.getAttribute("data-link");
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(function () {
+          btn.textContent = "Copied!";
+          setTimeout(function () { btn.textContent = "Copy link"; }, 2000);
+        });
+      } else {
+        var tmp = document.createElement("input");
+        tmp.value = link;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand("copy");
+        document.body.removeChild(tmp);
+        btn.textContent = "Copied!";
+        setTimeout(function () { btn.textContent = "Copy link"; }, 2000);
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

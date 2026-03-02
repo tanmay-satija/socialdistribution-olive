@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}{% if is_edit %}Edit entry{% else %}New entry{% endif %}{% endblock %}
+{% block content %}
+<h2>{% if is_edit %}Edit entry{% else %}New entry{% endif %}</h2>
+<form method="post" id="entry-form">
+    {% csrf_token %}
+    <p>
+        <label for="title">Title</label>
+        <input type="text" name="title" id="title" value="{{ entry.title|default:'' }}" maxlength="255" required>
+    </p>
+    <p>
+        <label for="description">Description (brief)</label>
+        <input type="text" name="description" id="description" value="{{ entry.description|default:'' }}" maxlength="255">
+    </p>
+    <p>
+        <label for="content_type">Content type</label>
+        <select name="content_type" id="content_type">
+            <option value="text/plain" {% if entry and entry.contentType == "text/plain" or not entry %}selected{% endif %}>Plain text</option>
+            <option value="text/markdown" {% if entry and entry.contentType == "text/markdown" %}selected{% endif %}>CommonMark</option>
+            <option value="image/png;base64" {% if entry and entry.contentType == "image/png;base64" %}selected{% endif %}>Image (PNG, base64)</option>
+            <option value="image/jpeg;base64" {% if entry and entry.contentType == "image/jpeg;base64" %}selected{% endif %}>Image (JPEG, base64)</option>
+        </select>
+    </p>
+    <p id="content-wrap">
+        <label for="content">Content</label>
+        <textarea name="content" id="content" rows="8" cols="60">{{ entry.content|default:'' }}</textarea>
+        <span class="hint">For images: paste base64 data (e.g. from a data URL) or use the file input below.</span>
+    </p>
+    <p id="file-wrap" style="display: none;">
+        <label for="image_file">Image file</label>
+        <input type="file" id="image_file" accept="image/png,image/jpeg">
+    </p>
+    <p>
+        <label for="visibility">Visibility</label>
+        <select name="visibility" id="visibility">
+            <option value="PUBLIC" {% if entry.visibility == "PUBLIC" or not entry %}selected{% endif %}>Public</option>
+            <option value="UNLISTED" {% if entry.visibility == "UNLISTED" %}selected{% endif %}>Unlisted – followers see in stream, anyone with link can view</option>
+            <option value="FRIENDS" {% if entry.visibility == "FRIENDS" %}selected{% endif %}>Friends only</option>
+        </select>
+    </p>
+    <button type="submit">{% if is_edit %}Save{% else %}Create{% endif %}</button>
+</form>
+    <p><a href="{% url 'web_profile' author_serial=profile_author.id %}">Cancel</a></p>
+<script>
+(function() {
+    var sel = document.getElementById('content_type');
+    var fileWrap = document.getElementById('file-wrap');
+    var contentWrap = document.getElementById('content-wrap');
+    var content = document.getElementById('content');
+    var fileInput = document.getElementById('image_file');
+    function toggle() {
+        var v = sel.value;
+        var isImage = v.indexOf('image/') === 0 || v === 'application/base64';
+        fileWrap.style.display = isImage ? 'block' : 'none';
+    }
+    sel.addEventListener('change', toggle);
+    toggle();
+    fileInput.addEventListener('change', function() {
+        var f = fileInput.files[0];
+        if (!f) return;
+        var r = new FileReader();
+        r.onload = function() {
+            var dataUrl = r.result;
+            var base64 = dataUrl.split(',')[1] || '';
+            content.value = base64;
+            if (f.type === 'image/png') sel.value = 'image/png;base64';
+            else if (f.type === 'image/jpeg') sel.value = 'image/jpeg;base64';
+        };
+        r.readAsDataURL(f);
+    });
+})();
+</script>
+{% endblock %}

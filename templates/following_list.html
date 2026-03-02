@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Following – {{ profile_author.displayName|default:profile_author.id }}{% endblock %}
+{% block content %}
+<div class="follow-page">
+    <h2>
+        <a href="{% url 'web_profile' author_serial=profile_author.id %}">{{ profile_author.displayName|default:profile_author.id }}</a>
+        is following
+    </h2>
+    {% if following_authors %}
+    <ul class="follow-list">
+        {% for author in following_authors %}
+        <li class="follow-list-item">
+            <a href="{% url 'web_profile' author_serial=author.id %}" class="follow-list-author">
+                {% if author.profileImage %}
+                <img src="{{ author.profileImage }}" alt="" class="follow-list-avatar">
+                {% else %}
+                <div class="follow-list-avatar-placeholder"></div>
+                {% endif %}
+                <span class="follow-list-name">{{ author.displayName|default:author.id }}</span>
+            </a>
+            {% if is_own %}
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-list-action">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="unfollow">
+                <input type="hidden" name="next" value="{% url 'web_following_list' author_serial=profile_author.id %}">
+                <button type="submit" class="btn btn-small btn-unfollow">Unfollow</button>
+            </form>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="follow-empty">Not following anyone yet.</p>
+    {% endif %}
+</div>
+{% endblock %}

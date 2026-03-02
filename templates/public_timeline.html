@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Explore - Public entries{% endblock %}
+{% block content %}
+<section class="timeline">
+    <h2>Explore public entries</h2>
+    <p class="timeline-subtitle">All public entries from every author on this node, most recent first.</p>
+
+    {% for entry in entries %}
+    <article class="timeline-entry">
+        <div class="timeline-entry-header">
+            <h3><a href="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a></h3>
+        </div>
+        <p class="meta">
+            <a href="{% url 'web_profile' author_serial=entry.author.id %}">{{ entry.author.displayName|default:entry.author.id }}</a>
+            · {{ entry.published|date:"Y-m-d H:i" }}
+        </p>
+        {% if entry.description %}
+        <p class="timeline-description">{{ entry.description }}</p>
+        {% endif %}
+        {% if entry.is_image %}
+        <figure>
+            <img src="/api/authors/{{ entry.author.id }}/entries/{{ entry.id }}/image/"
+                 alt="{{ entry.description|default:entry.title }}" loading="lazy">
+        </figure>
+        {% else %}
+        <div class="entry-content">{{ entry.content|truncatewords:60|linebreaks }}</div>
+        {% endif %}
+    </article>
+    {% empty %}
+    <p class="timeline-empty">No public entries yet. Be the first to post!</p>
+    {% endfor %}
+
+    {% if paginator.num_pages > 1 %}
+    <nav class="pagination" aria-label="Timeline pages">
+        {% if page_obj.has_previous %}
+        <a href="?page={{ page_obj.previous_page_number }}&size={{ paginator.per_page }}" class="btn btn-small">← Newer</a>
+        {% endif %}
+        <span class="pagination-info">Page {{ page_obj.number }} of {{ paginator.num_pages }}</span>
+        {% if page_obj.has_next %}
+        <a href="?page={{ page_obj.next_page_number }}&size={{ paginator.per_page }}" class="btn btn-small">Older →</a>
+        {% endif %}
+    </nav>
+    {% endif %}
+</section>
+{% endblock %}

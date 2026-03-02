@@ -8,16 +8,42 @@ See [the web page](https://uofa-cmput404.github.io/general/project.html) for a d
 
 Make a distributed social network!
 
+## Part 1 Status
+
+**All 34 closed Part 1 issues** have been verified as implemented :
+
+- **Identity (#1–#7):** Consistent identity, multiple authors, public profile, GitHub import, profile entries, edit profile, web manage profile
+- **Posting (#8, #10, #12–#14, #16, #18, #19):** Make/edit/delete entries, plain text, CommonMark, images, web browser management, other authors cannot modify
+- **Reading (#20, #25):** Stream, stream sorted most recent first
+- **Visibility (#26–#35):** Public, unlisted, friends-only, deleted; correct visibility rules for stream, link access, admin
+- **Sharing (#36, #38):** Shareable link, public timeline
+- **Following/Friends (#39, #41–#44):** Follow, approve/deny, follow requests, unfollow, friends
+
+See [docs/API.md](docs/API.md) → **Validation: All Closed Part 1 Issues vs Code** for the full mapping of each GitHub issue to code.
+
+## API Documentation
+
+- **[API Documentation (Part 1)](docs/API.md)** – REST API reference with when/how/why, request/response examples, and JSON field descriptions for all implemented endpoints.
+
+### Service Information (for HTTP clients)
+
+| Property | Value |
+|----------|-------|
+| **Service address** | `http://localhost:8000` (local) or your deployment URL (e.g. `https://your-app.herokuapp.com` when deployed) |
+| **API prefix** | `/api/` |
+| **Authentication** | Session-based (cookies). Log in via `POST /login/` or the web UI at `/login/`. Log out via `POST /logout/` (web UI provides a form). For programmatic access, use Django session cookies. |
+
 ## License
 
-* The MIT License
+- The MIT License
 
 ## Copyright
-The authors of the repository:-
-* Divit Singhal 
-* Prisha Sarna 
-* Rohan Jethwani 
-* Syed Ayman Quadri
-* Tanmay Satija 
-* Vansh Taneja
 
+The authors of the repository:-
+
+- Divit Singhal
+- Prisha Sarna
+- Rohan Jethwani
+- Syed Ayman Quadri
+- Tanmay Satija
+- Vansh Taneja

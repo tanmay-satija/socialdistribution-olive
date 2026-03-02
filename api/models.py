@@ -1,3 +1,227 @@
+"""
+Models for SocialDistribution API.
+
+CMPUT 404 - Project spec: https://uofa-cmput404.github.io/general/project.html
+
+This file is based on the models from the `vansh-dev` branch, with
+additional helpers/choices added to support image entries for user
+stories #12, #13, and #14.
+"""
+
+import uuid
+
+from django.conf import settings
 from django.db import models
 
-# Create your models here.
+
+class Author(models.Model):
+    """
+    Author model per API spec.
+
+    User story: As an author, I want a consistent identity per node,
+    so that URLs to me/my entries are predictable and don't stop working.
+    User story: As an author, I want to be able to edit my profile.
+    """
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+        help_text="Stable serial for URLs - never changes.",
+    )
+    displayName = models.CharField(max_length=255, default="")
+    description = models.TextField(blank=True, default="")
+    github = models.URLField(blank=True, default="")
+    profileImage = models.URLField(blank=True, default="")
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="author_profile",
+        help_text="Linked user can edit this profile via web.",
+    )
+
+    class Meta:
+        ordering = ["displayName"]
+
+    def __str__(self):
+        return self.displayName or str(self.id)
+
+
+class Entry(models.Model):
+    """
+    Entry (post) model per API spec.
+
+    User story: As an author, I want my profile page to show my public entries
+    (most recent first), so they can decide if they want to follow me.
+    User stories #12, #13, #14 extend this with CommonMark, plain text, and
+    image entries.
+    """
+
+    VISIBILITY_PUBLIC = "PUBLIC"
+    VISIBILITY_UNLISTED = "UNLISTED"
+    VISIBILITY_FRIENDS = "FRIENDS"
+    VISIBILITY_DELETED = "DELETED"
+    VISIBILITY_CHOICES = [
+        (VISIBILITY_PUBLIC, "Public"),
+        (VISIBILITY_UNLISTED, "Unlisted"),
+        (VISIBILITY_FRIENDS, "Friends only"),
+        (VISIBILITY_DELETED, "Deleted"),
+    ]
+
+    CONTENT_PLAIN = "text/plain"
+    CONTENT_MARKDOWN = "text/markdown"
+    # Extra content types for user story #14 (image entries)
+    CONTENT_IMAGE_PNG = "image/png;base64"
+    CONTENT_IMAGE_JPEG = "image/jpeg;base64"
+    CONTENT_APPLICATION_BASE64 = "application/base64"
+    CONTENT_CHOICES = [
+        (CONTENT_PLAIN, "text/plain"),
+        (CONTENT_MARKDOWN, "text/markdown"),
+        (CONTENT_IMAGE_PNG, "image/png;base64"),
+        (CONTENT_IMAGE_JPEG, "image/jpeg;base64"),
+        (CONTENT_APPLICATION_BASE64, "application/base64"),
+    ]
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+    author = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="entries",
+    )
+    title = models.CharField(max_length=255, default="")
+    description = models.CharField(max_length=500, blank=True, default="")
+    contentType = models.CharField(
+        max_length=50,
+        choices=CONTENT_CHOICES,
+        default=CONTENT_PLAIN,
+    )
+    content = models.TextField(default="")
+    published = models.DateTimeField(auto_now_add=True)
+    visibility = models.CharField(
+        max_length=20,
+        choices=VISIBILITY_CHOICES,
+        default=VISIBILITY_PUBLIC,
+    )
+    github_event_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        unique=True,
+        help_text="GitHub event ID for deduplication when importing from GitHub (US 1.4).",
+    )
+
+    class Meta:
+        ordering = ["-published"]
+        verbose_name_plural = "entries"
+
+    def __str__(self):
+        return self.title or str(self.id)
+
+    @property
+    def is_image(self) -> bool:
+        """
+        Helper used by image endpoint and templates.
+
+        Image entries are those whose contentType is an image/* or generic
+        base64 blob (application/base64).
+        """
+        return self.contentType.startswith("image/") or self.contentType == self.CONTENT_APPLICATION_BASE64
+
+
+class Follow(models.Model):
+    """
+    Follow relationship: follower follows following.
+
+    US 6.1: As an author, I want to follow local authors, so that I can
+    see their entries.
+
+    For local follows this is created directly. For remote follows (Part 3+)
+    the follower field will store the remote author's FQID.
+    """
+
+    follower = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="following_set",
+        help_text="The author who is following.",
+    )
+    following = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="follower_set",
+        help_text="The author being followed.",
+    )
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("follower", "following")
+        ordering = ["-created"]
+
+    def __str__(self):
+        return f"{self.follower} → {self.following}"
+
+
+class FollowRequest(models.Model):
+    """
+    Pending follow request: actor wants to follow object.
+
+    US 6.3: As an author, I want to be able to approve or deny other authors
+    following me, so that I don't get followed by people I don't like.
+
+    The target author (object) must approve before a Follow is created.
+    """
+
+    STATUS_PENDING = "PENDING"
+    STATUS_ACCEPTED = "ACCEPTED"
+    STATUS_DENIED = "DENIED"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pending"),
+        (STATUS_ACCEPTED, "Accepted"),
+        (STATUS_DENIED, "Denied"),
+    ]
+
+    actor = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="sent_follow_requests",
+        help_text="The author who wants to follow.",
+    )
+    object = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="received_follow_requests",
+        help_text="The author being requested to follow.",
+    )
+    status = models.CharField(
+        max_length=10,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+    )
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("actor", "object")
+        ordering = ["-created"]
+
+    def __str__(self):
+        return f"{self.actor} → {self.object} ({self.status})"
+
+
+def are_friends(author_a, author_b):
+    """
+    US 6.6: Two authors are friends iff they mutually follow each other
+    (both follow requests were approved, so both Follow records exist).
+    """
+    if author_a is None or author_b is None:
+        return False
+    if author_a.pk == author_b.pk:
+        return False
+    return (
+        Follow.objects.filter(follower=author_a, following=author_b).exists()
+        and Follow.objects.filter(follower=author_b, following=author_a).exists()
+    )

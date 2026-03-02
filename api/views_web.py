@@ -1,0 +1,431 @@
+"""
+Web UI views for SocialDistribution.
+
+User story #7: manage profile in browser.
+User stories #8, #10, #12, #13, #14: create/edit entries (plain, markdown, image) in browser.
+US 1.4: GitHub activity turned into public entries.
+US 2.11: manage/author entries in web browser—no API/Swagger/DRF required.
+US 2.12: other authors cannot modify entries (no impersonation).
+US 5.3: browse public entries of everyone.
+"""
+
+from django.contrib import messages
+from django.contrib.auth import get_user_model
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.views import LoginView
+from django.core.paginator import Paginator
+from django.shortcuts import render, redirect, get_object_or_404
+from django.views.decorators.http import require_http_methods
+
+from django.db.models import Q
+
+from .models import Author, Entry, Follow, FollowRequest, are_friends
+
+User = get_user_model()
+
+
+def _get_author_for_user(user):
+    return getattr(user, "author_profile", None)
+
+
+def _is_entry_author(request, author):
+    """
+    US 2.12: True iff the authenticated user is the given author.
+    Used to enforce: other authors cannot modify my entries (no impersonation).
+    """
+    me = _get_author_for_user(request.user)
+    return me is not None and me.pk == author.pk
+
+
+class SocialLoginView(LoginView):
+    template_name = "registration/login.html"
+
+
+def home(request):
+    """Landing: link to API and login or profile."""
+    return render(request, "base.html")
+
+
+def public_timeline(request):
+    """
+    US 5.3: Browse all public entries from every author, most recent first.
+
+    Includes all local public entries (and, once inbox is implemented,
+    all public entries received in any inbox).
+    """
+    qs = Entry.objects.filter(
+        visibility=Entry.VISIBILITY_PUBLIC,
+    ).select_related("author").order_by("-published")
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(50, int(request.GET.get("size", 10))))
+    paginator = Paginator(qs, size)
+    page = paginator.get_page(page_num)
+    return render(request, "public_timeline.html", {
+        "entries": page.object_list,
+        "page_obj": page,
+        "paginator": paginator,
+    })
+
+
+@login_required
+def profile_redirect(request):
+    """Redirect logged-in user to their profile page."""
+    author = _get_author_for_user(request.user)
+    if not author:
+        return render(request, "no_profile.html")
+    return redirect("web_profile", author_serial=str(author.id))
+
+
+def profile_view(request, author_serial):
+    """Public profile page; show edit form only if viewer is the author (#7)."""
+    author = get_object_or_404(Author, id=author_serial)
+    me = _get_author_for_user(request.user) if request.user.is_authenticated else None
+    can_edit = me is not None and me.pk == author.pk
+    is_following = False
+    has_pending_request = False
+    is_friend = False
+    if me and me.pk != author.pk:
+        is_following = Follow.objects.filter(follower=me, following=author).exists()
+        if not is_following:
+            has_pending_request = FollowRequest.objects.filter(
+                actor=me, object=author, status=FollowRequest.STATUS_PENDING,
+            ).exists()
+        if is_following:
+            is_friend = are_friends(me, author)
+    if can_edit:
+        entries = Entry.objects.filter(author=author).exclude(
+            visibility=Entry.VISIBILITY_DELETED,
+        ).order_by("-published")[:20]
+    elif is_friend:
+        entries = Entry.objects.filter(
+            author=author,
+            visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS],
+        ).order_by("-published")[:20]
+    elif is_following:
+        entries = Entry.objects.filter(
+            author=author,
+            visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED],
+        ).order_by("-published")[:20]
+    else:
+        entries = Entry.objects.filter(
+            author=author, visibility=Entry.VISIBILITY_PUBLIC,
+        ).order_by("-published")[:20]
+    followers_count = Follow.objects.filter(following=author).count()
+    following_count = Follow.objects.filter(follower=author).count()
+    following_ids = Follow.objects.filter(follower=author).values_list("following_id", flat=True)
+    friends_count = Follow.objects.filter(following=author, follower_id__in=following_ids).count()
+    pending_requests_count = 0
+    if can_edit:
+        pending_requests_count = FollowRequest.objects.filter(
+            object=author, status=FollowRequest.STATUS_PENDING,
+        ).count()
+    return render(request, "profile.html", {
+        "profile_author": author,
+        "entries": entries,
+        "can_edit": can_edit,
+        "is_following": is_following,
+        "has_pending_request": has_pending_request,
+        "is_friend": is_friend,
+        "show_follow_btn": me is not None and me.pk != author.pk,
+        "followers_count": followers_count,
+        "following_count": following_count,
+        "friends_count": friends_count,
+        "pending_requests_count": pending_requests_count,
+    })
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def profile_edit(request, author_serial):
+    """Edit profile in browser (#7)."""
+    author = get_object_or_404(Author, id=author_serial)
+    if _get_author_for_user(request.user) is None or _get_author_for_user(request.user).pk != author.pk:
+        return redirect("web_profile", author_serial=author_serial)
+    if request.method == "POST":
+        author.displayName = request.POST.get("display_name", author.displayName)[:255]
+        author.github = request.POST.get("github", author.github)[:255]
+        author.profileImage = request.POST.get("profile_image", author.profileImage)[:512]
+        author.save()
+        return redirect("web_profile", author_serial=author_serial)
+    return render(request, "profile_edit.html", {"profile_author": author})
+
+
+@login_required
+@require_http_methods(["POST"])
+def import_github(request, author_serial):
+    author = get_object_or_404(Author, id=author_serial)
+
+    if not _is_entry_author(request, author) and not request.user.is_staff:
+        return redirect("web_profile", author_serial=author_serial)
+
+    from .github_import import import_github_activity
+    count, err = import_github_activity(author)
+
+    if err:
+        messages.error(request, f"GitHub import: {err}")
+    elif count == 0:
+        messages.info(request, "No new GitHub activity to import.")
+    else:
+        word = "activity" if count == 1 else "activities"
+        messages.success(request, f"Imported {count} GitHub {word}.")
+
+    return redirect("web_profile", author_serial=author_serial)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def entry_create(request, author_serial):
+    """Create entry in browser (#8, #12, #13, #14). US 2.12: only for own profile—redirects others."""
+    author = get_object_or_404(Author, id=author_serial)
+    if not _is_entry_author(request, author):
+        return redirect("web_profile", author_serial=author_serial)
+    if request.method == "POST":
+        title = request.POST.get("title", "")[:255]
+        description = request.POST.get("description", "")[:255]
+        content = request.POST.get("content", "")
+        content_type = request.POST.get("content_type", Entry.CONTENT_PLAIN)
+        visibility = request.POST.get("visibility", Entry.VISIBILITY_PUBLIC)
+        if visibility not in dict(Entry.VISIBILITY_CHOICES):
+            visibility = Entry.VISIBILITY_PUBLIC
+        Entry.objects.create(
+            author=author,
+            title=title,
+            description=description,
+            content=content,
+            contentType=content_type[:50],
+            visibility=visibility,
+        )
+        return redirect("web_profile", author_serial=str(author.id))
+    return render(request, "entry_form.html", {
+        "profile_author": author,
+        "entry": None,
+        "is_edit": False,
+    })
+
+
+def entry_detail(request, author_serial, entry_serial):
+    """
+    Entry detail page: accessible by anyone for PUBLIC and UNLISTED entries,
+    and by friends for FRIENDS entries. Deleted entries are hidden from
+    everyone except node admins (US 2.9).
+
+    US 5.1 + US 6.6 + US 2.9.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, author=author, id=entry_serial)
+    me = _get_author_for_user(request.user) if request.user.is_authenticated else None
+    is_author = me is not None and me.pk == author.pk
+    is_admin = request.user.is_authenticated and request.user.is_staff
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+        return render(request, "entry_not_available.html", {"profile_author": author}, status=404)
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
+        if entry.visibility == Entry.VISIBILITY_FRIENDS and me and are_friends(me, author):
+            pass
+        else:
+            return render(request, "entry_not_available.html", {"profile_author": author}, status=403)
+    can_edit = is_author
+    return render(request, "entry_detail_page.html", {
+        "profile_author": author,
+        "entry": entry,
+        "can_edit": can_edit,
+    })
+
+
+@login_required
+@require_http_methods(["POST"])
+def entry_delete(request, author_serial, entry_serial):
+    """
+    US 2.9: Soft-delete an entry (set visibility to DELETED).
+    US 2.12: Only the entry's author can delete—redirects others (no impersonation).
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    if not _is_entry_author(request, author):
+        return redirect("web_profile", author_serial=author_serial)
+    entry = get_object_or_404(Entry, author=author, id=entry_serial)
+    if entry.visibility != Entry.VISIBILITY_DELETED:
+        entry.visibility = Entry.VISIBILITY_DELETED
+        entry.save()
+    return redirect("web_profile", author_serial=str(author.id))
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def entry_edit(request, author_serial, entry_serial):
+    """Edit entry in browser (#10). US 2.12: only author can edit—redirects others."""
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, author=author, id=entry_serial)
+    if not _is_entry_author(request, author):
+        return redirect("web_profile", author_serial=author_serial)
+    if request.method == "POST":
+        entry.title = request.POST.get("title", entry.title)[:255]
+        entry.description = request.POST.get("description", entry.description)[:255]
+        entry.content = request.POST.get("content", entry.content)
+        ct = request.POST.get("content_type", entry.contentType)
+        if ct in (
+            Entry.CONTENT_PLAIN,
+            Entry.CONTENT_MARKDOWN,
+            Entry.CONTENT_IMAGE_PNG,
+            Entry.CONTENT_IMAGE_JPEG,
+            Entry.CONTENT_APPLICATION_BASE64,
+        ):
+            entry.contentType = ct[:50]
+        vis = request.POST.get("visibility", entry.visibility)
+        if vis in dict(Entry.VISIBILITY_CHOICES):
+            entry.visibility = vis
+        entry.save()
+        return redirect("web_profile", author_serial=str(author.id))
+    return render(request, "entry_form.html", {
+        "profile_author": author,
+        "entry": entry,
+        "is_edit": True,
+    })
+
+
+# ----- Following (US 6.1) -----
+
+
+@login_required
+@require_http_methods(["POST"])
+def follow_toggle(request, author_serial):
+    """
+    US 6.1 + 6.3 + 6.5: Toggle follow request / unfollow via POST.
+
+    POST param 'action' = 'follow' | 'unfollow' | 'cancel_request'.
+    POST param 'next' = optional URL to redirect to after the action.
+    """
+    target = get_object_or_404(Author, id=author_serial)
+    me = _get_author_for_user(request.user)
+    if me is None or me.pk == target.pk:
+        return redirect("web_profile", author_serial=author_serial)
+    action = request.POST.get("action", "")
+    if action == "follow":
+        if not Follow.objects.filter(follower=me, following=target).exists():
+            fr, created = FollowRequest.objects.get_or_create(
+                actor=me, object=target,
+                defaults={"status": FollowRequest.STATUS_PENDING},
+            )
+            if not created and fr.status == FollowRequest.STATUS_DENIED:
+                fr.status = FollowRequest.STATUS_PENDING
+                fr.save()
+    elif action == "unfollow":
+        Follow.objects.filter(follower=me, following=target).delete()
+        FollowRequest.objects.filter(actor=me, object=target).delete()
+    elif action == "cancel_request":
+        FollowRequest.objects.filter(
+            actor=me, object=target, status=FollowRequest.STATUS_PENDING,
+        ).delete()
+    next_url = request.POST.get("next", "")
+    if next_url and next_url.startswith("/"):
+        return redirect(next_url)
+    return redirect("web_profile", author_serial=author_serial)
+
+
+def following_list_view(request, author_serial):
+    """US 6.1: Show the list of authors that author_serial is following."""
+    author = get_object_or_404(Author, id=author_serial)
+    follows = Follow.objects.filter(follower=author).select_related("following")
+    following_authors = [f.following for f in follows]
+    is_own = (
+        request.user.is_authenticated
+        and _get_author_for_user(request.user)
+        and _get_author_for_user(request.user).pk == author.pk
+    )
+    return render(request, "following_list.html", {
+        "profile_author": author,
+        "following_authors": following_authors,
+        "is_own": is_own,
+    })
+
+
+def followers_list_view(request, author_serial):
+    """US 6.1: Show the list of authors who follow author_serial."""
+    author = get_object_or_404(Author, id=author_serial)
+    follows = Follow.objects.filter(following=author).select_related("follower")
+    follower_authors = [f.follower for f in follows]
+    is_own = (
+        request.user.is_authenticated
+        and _get_author_for_user(request.user)
+        and _get_author_for_user(request.user).pk == author.pk
+    )
+    return render(request, "followers_list.html", {
+        "profile_author": author,
+        "follower_authors": follower_authors,
+        "is_own": is_own,
+    })
+
+
+@login_required
+def follow_requests_view(request):
+    """
+    US 6.3: Show pending follow requests for the logged-in author.
+    Approve or deny via POST.
+    """
+    me = _get_author_for_user(request.user)
+    if me is None:
+        return render(request, "no_profile.html")
+    if request.method == "POST":
+        request_actor_id = request.POST.get("actor_id", "")
+        decision = request.POST.get("decision", "")
+        try:
+            actor = Author.objects.get(id=request_actor_id)
+        except (Author.DoesNotExist, ValueError):
+            return redirect("web_follow_requests")
+        fr = FollowRequest.objects.filter(
+            actor=actor, object=me, status=FollowRequest.STATUS_PENDING,
+        ).first()
+        if fr:
+            if decision == "approve":
+                fr.status = FollowRequest.STATUS_ACCEPTED
+                fr.save()
+                Follow.objects.get_or_create(follower=actor, following=me)
+            elif decision == "deny":
+                fr.status = FollowRequest.STATUS_DENIED
+                fr.save()
+        return redirect("web_follow_requests")
+    pending = FollowRequest.objects.filter(
+        object=me, status=FollowRequest.STATUS_PENDING,
+    ).select_related("actor")
+    return render(request, "follow_requests.html", {
+        "pending_requests": pending,
+    })
+
+
+@login_required
+def my_stream(request):
+    """
+    US 6.1 + 6.6 + US 4.2 + US 4.4 + US 4.6: Personal feed.
+    US 3.1: Personal stream — all the entries I should know about.
+
+    - Everyone sees PUBLIC entries in their stream (US 4.6).
+    - Followers additionally see UNLISTED entries from authors they follow (US 4.2).
+    - Friends additionally see FRIENDS entries from mutual followers (US 4.4).
+    - (i)   All PUBLIC entries my node knows about.
+    - (ii)  UNLISTED + FRIENDS-only entries from authors I follow / friends.
+    - (iii) Shows the most recent version (queryset reads from DB directly).
+    - (iv)  DELETED entries are explicitly excluded.
+    """
+    me = _get_author_for_user(request.user)
+    if me is None:
+        return render(request, "no_profile.html")
+    following_ids = Follow.objects.filter(follower=me).values_list("following_id", flat=True)
+    friend_ids = Follow.objects.filter(
+        follower_id__in=following_ids,
+        following=me,
+    ).values_list("follower_id", flat=True)
+    qs = Entry.objects.exclude(
+        visibility=Entry.VISIBILITY_DELETED,
+    ).filter(
+        Q(visibility=Entry.VISIBILITY_PUBLIC)
+        | Q(visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
+        | Q(visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
+    ).select_related("author").order_by("-published")
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(50, int(request.GET.get("size", 10))))
+    paginator = Paginator(qs, size)
+    page = paginator.get_page(page_num)
+    return render(request, "stream.html", {
+        "entries": page.object_list,
+        "page_obj": page,
+        "paginator": paginator,
+        "my_author": me,
+    })

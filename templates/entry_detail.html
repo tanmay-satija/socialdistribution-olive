@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block title %}{{ entry.title }} - {{ author.displayName }}{% endblock %}
+
+{% block content %}
+<article class="entry-detail">
+  <header>
+    <h1>{{ entry.title|default:"(no title)" }}</h1>
+    <p class="entry-meta">
+      <a href="{% url 'author_profile' author.id %}">{{ author.displayName }}</a>
+      · {{ entry.published|date:"M j, Y" }}
+    </p>
+  </header>
+  {% if entry.description %}
+  <p class="entry-description">{{ entry.description }}</p>
+  {% endif %}
+  <div class="entry-content">
+    {% if entry.contentType == "text/markdown" %}
+    <pre>{{ entry.content }}</pre>
+    {% else %}
+    <pre>{{ entry.content }}</pre>
+    {% endif %}
+  </div>
+  <nav class="profile-nav">
+    <a href="{% url 'author_profile' author.id %}">← Back to profile</a>
+  </nav>
+</article>
+{% endblock %}

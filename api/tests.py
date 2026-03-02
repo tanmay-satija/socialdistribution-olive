@@ -1,19 +1,4171 @@
 """
 API tests for SocialDistribution.
 
-Add tests for each user story as you implement them.
+User stories #7, #8, #10, #12, #13, #14: profile management, make entries,
+edit entries, plain text, CommonMark, image entries.
 """
 
+import base64
+import json
+import unittest.mock
 from django.test import TestCase, Client
+from django.contrib.auth import get_user_model
+from django.urls import reverse
+
+from .models import Author, Entry, Follow, FollowRequest, are_friends
+
+User = get_user_model()
 
 
-class APIRootTestCase(TestCase):
-    """Minimal test to verify API structure is reachable."""
+def _api(path):
+    return f"/api{path}"
+
+
+class AuthorAndEntryTestBase(TestCase):
+    """Create a user with an author profile for authenticated API tests."""
 
     def setUp(self):
         self.client = Client()
+        self.user = User.objects.create_user(username="testuser", password="testpass123")
+        self.author = Author.objects.create(
+            user=self.user,
+            displayName="Test Author",
+            github="https://github.com/test",
+            profileImage="https://example.com/avatar.png",
+        )
 
-    def test_authors_list_returns_501(self):
-        """API /api/authors/ is reachable (placeholder returns 501)."""
-        response = self.client.get("/api/authors/")
-        self.assertEqual(response.status_code, 501)
+
+class UserStory7ProfileManagementTests(AuthorAndEntryTestBase):
+    """#7: As an author, I want to use my web browser to manage my profile."""
+
+    def test_get_author_list_returns_authors(self):
+        """API GET /api/authors/ returns paginated authors."""
+        response = self.client.get(_api("/authors/"))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "authors")
+        self.assertIn("authors", data)
+        self.assertGreaterEqual(len(data["authors"]), 1)
+        author_obj = next(a for a in data["authors"] if a["id"].endswith(f"/authors/{self.author.id}/"))
+        self.assertEqual(author_obj["displayName"], "Test Author")
+        self.assertEqual(author_obj["github"], "https://github.com/test")
+        self.assertEqual(author_obj["profileImage"], "https://example.com/avatar.png")
+
+    def test_get_author_detail_returns_author(self):
+        """API GET /api/authors/{serial}/ returns author profile."""
+        response = self.client.get(_api(f"/authors/{self.author.id}/"))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "author")
+        self.assertEqual(data["displayName"], "Test Author")
+
+    def test_put_author_detail_updates_profile_when_authenticated(self):
+        """API PUT /api/authors/{serial}/ updates profile (user story #7 - manage profile)."""
+        self.client.login(username="testuser", password="testpass123")
+        payload = {
+            "displayName": "Updated Name",
+            "github": "https://github.com/updated",
+            "profileImage": "https://example.com/new.png",
+        }
+        response = self.client.put(
+            _api(f"/authors/{self.author.id}/"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.author.refresh_from_db()
+        self.assertEqual(self.author.displayName, "Updated Name")
+        self.assertEqual(self.author.github, "https://github.com/updated")
+
+    def test_put_author_detail_requires_auth(self):
+        """PUT author without auth returns 403."""
+        response = self.client.put(
+            _api(f"/authors/{self.author.id}/"),
+            data=json.dumps({"displayName": "Hacked"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+
+
+class UserStory8MakeEntriesTests(AuthorAndEntryTestBase):
+    """#8: As an author, I want to make entries."""
+
+    def test_post_entry_creates_entry(self):
+        """API POST /api/authors/{id}/entries/ creates entry (user story #8)."""
+        self.client.login(username="testuser", password="testpass123")
+        payload = {
+            "title": "My first post",
+            "description": "A test",
+            "content": "Hello world",
+            "contentType": "text/plain",
+            "visibility": "PUBLIC",
+        }
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        data = response.json()
+        self.assertEqual(data["type"], "entry")
+        self.assertEqual(data["title"], "My first post")
+        self.assertEqual(data["content"], "Hello world")
+        self.assertEqual(data["contentType"], "text/plain")
+        self.assertTrue(Entry.objects.filter(author=self.author, title="My first post").exists())
+
+    def test_post_entry_requires_auth(self):
+        """POST entry without auth returns 403."""
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/"),
+            data=json.dumps({"title": "X", "content": "Y", "contentType": "text/plain"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_get_entries_list_returns_public_entries(self):
+        """GET /api/authors/{id}/entries/ returns entries (public when unauthenticated)."""
+        Entry.objects.create(
+            author=self.author,
+            title="Public post",
+            content="Hi",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        response = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "entries")
+        self.assertGreaterEqual(data["count"], 1)
+        self.assertEqual(data["src"][0]["title"], "Public post")
+
+
+class UserStory10EditEntriesTests(AuthorAndEntryTestBase):
+    """#10: As an author, I want to edit my entries locally."""
+
+    def test_put_entry_updates_entry(self):
+        """API PUT /api/authors/{id}/entries/{serial}/ updates entry (user story #10)."""
+        self.client.login(username="testuser", password="testpass123")
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Original",
+            content="Original content",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        payload = {
+            "title": "Edited title",
+            "content": "Edited content",
+            "contentType": "text/plain",
+            "visibility": "PUBLIC",
+        }
+        response = self.client.put(
+            _api(f"/authors/{self.author.id}/entries/{entry.id}/"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        entry.refresh_from_db()
+        self.assertEqual(entry.title, "Edited title")
+        self.assertEqual(entry.content, "Edited content")
+
+    def test_put_entry_requires_auth(self):
+        """PUT entry without auth returns 403."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="X",
+            content="Y",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        response = self.client.put(
+            _api(f"/authors/{self.author.id}/entries/{entry.id}/"),
+            data=json.dumps({"title": "Hacked"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+
+
+class UserStory12And13ContentTypeTests(AuthorAndEntryTestBase):
+    """#12: CommonMark entries. #13: Plain text entries."""
+
+    def test_create_plain_text_entry(self):
+        """API supports contentType text/plain (user story #13)."""
+        self.client.login(username="testuser", password="testpass123")
+        payload = {
+            "title": "Plain",
+            "content": "Just plain text.",
+            "contentType": "text/plain",
+            "visibility": "PUBLIC",
+        }
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["contentType"], "text/plain")
+        entry = Entry.objects.get(author=self.author, title="Plain")
+        self.assertEqual(entry.contentType, "text/plain")
+
+    def test_create_markdown_entry(self):
+        """API supports contentType text/markdown (user story #12)."""
+        self.client.login(username="testuser", password="testpass123")
+        payload = {
+            "title": "Markdown post",
+            "content": "**bold** and *italic*",
+            "contentType": "text/markdown",
+            "visibility": "PUBLIC",
+        }
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["contentType"], "text/markdown")
+        entry = Entry.objects.get(author=self.author, title="Markdown post")
+        self.assertEqual(entry.contentType, "text/markdown")
+
+
+class UserStory14ImageEntriesTests(AuthorAndEntryTestBase):
+    """#14: As an author, entries I create can be images."""
+
+    def test_create_image_entry_and_get_image(self):
+        """API POST image entry (base64) and GET .../image/ returns binary (user story #14)."""
+        self.client.login(username="testuser", password="testpass123")
+        # Minimal 1x1 PNG base64
+        png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        payload = {
+            "title": "Tiny PNG",
+            "description": "1x1 pixel",
+            "content": png_b64,
+            "contentType": "image/png;base64",
+            "visibility": "PUBLIC",
+        }
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        data = response.json()
+        self.assertEqual(data["contentType"], "image/png;base64")
+        # id is full URL: .../authors/{author_serial}/entries/{entry_serial}/
+        entry_serial = data["id"].rstrip("/").split("/entries/")[-1]
+
+        # GET image as binary
+        img_response = self.client.get(
+            _api(f"/authors/{self.author.id}/entries/{entry_serial}/image/")
+        )
+        self.assertEqual(img_response.status_code, 200)
+        self.assertEqual(img_response["Content-Type"], "image/png")
+        self.assertEqual(img_response.content, base64.b64decode(png_b64))
+
+    def test_get_image_on_non_image_entry_returns_404(self):
+        """GET .../image/ on text entry returns 404."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Text",
+            content="Not an image",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        response = self.client.get(
+            _api(f"/authors/{self.author.id}/entries/{entry.id}/image/")
+        )
+        self.assertEqual(response.status_code, 404)
+
+
+class UserStory7WebProfileTests(AuthorAndEntryTestBase):
+    """#7: Web UI for profile - profile page loads, edit requires login."""
+
+    def test_profile_page_loads(self):
+        """Profile page at /authors/{serial}/ returns 200."""
+        response = self.client.get(reverse("web_profile", kwargs={"author_serial": self.author.id}))
+        self.assertEqual(response.status_code, 200)
+
+    def test_profile_edit_requires_login(self):
+        """Edit profile page requires login (user story #7 - manage in browser)."""
+        response = self.client.get(
+            reverse("web_profile_edit", kwargs={"author_serial": self.author.id})
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.url.startswith("/login/"))
+
+
+class UserStory5_1ShareableLinkTests(TestCase):
+    """
+    US 5.1: As a reader, I can get a link to a public or unlisted entry,
+    so I can send it to my friends over email, discord, slack, etc.
+
+    Tests verify:
+    - Public entries are accessible by direct link (web UI and API).
+    - Unlisted entries are accessible by direct link (web UI and API).
+    - Friends-only entries are NOT accessible by direct link.
+    - Deleted entries are NOT accessible by direct link.
+    - Entry detail page contains a shareable link input and copy button.
+    - Profile page entry cards link to detail page and have copy-link buttons.
+    - The API returns a 'web' field with the shareable HTML URL.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.author = Author.objects.create(
+            displayName="Share Author",
+            github="https://github.com/shareauthor",
+        )
+        self.public_entry = Entry.objects.create(
+            author=self.author,
+            title="Public Post",
+            content="Visible to everyone",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.unlisted_entry = Entry.objects.create(
+            author=self.author,
+            title="Unlisted Post",
+            content="Only via direct link",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.friends_entry = Entry.objects.create(
+            author=self.author,
+            title="Friends Only Post",
+            content="Secret stuff",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.deleted_entry = Entry.objects.create(
+            author=self.author,
+            title="Deleted Post",
+            content="Gone",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_DELETED,
+        )
+
+    def _web_entry_url(self, entry):
+        return reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author.id),
+            "entry_serial": str(entry.id),
+        })
+
+    def _api_entry_url(self, entry):
+        return _api(f"/authors/{self.author.id}/entries/{entry.id}/")
+
+    # --- Public entry: accessible by direct link ---
+
+    def test_public_entry_accessible_by_web_link(self):
+        """Unauthenticated reader can view a public entry at its web URL."""
+        response = self.client.get(self._web_entry_url(self.public_entry))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Public Post")
+        self.assertContains(response, "Visible to everyone")
+
+    def test_public_entry_accessible_by_api_link(self):
+        """Unauthenticated reader can get a public entry via the API."""
+        response = self.client.get(self._api_entry_url(self.public_entry))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "entry")
+        self.assertEqual(data["title"], "Public Post")
+
+    def test_public_entry_api_has_web_field(self):
+        """API response for public entry includes 'web' with the shareable HTML URL."""
+        response = self.client.get(self._api_entry_url(self.public_entry))
+        data = response.json()
+        self.assertIn("web", data)
+        self.assertIn(str(self.public_entry.id), data["web"])
+        self.assertTrue(data["web"].startswith("http"))
+
+    # --- Unlisted entry: accessible by direct link ---
+
+    def test_unlisted_entry_accessible_by_web_link(self):
+        """Unauthenticated reader can view an unlisted entry at its web URL."""
+        response = self.client.get(self._web_entry_url(self.unlisted_entry))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Unlisted Post")
+        self.assertContains(response, "Only via direct link")
+
+    def test_unlisted_entry_accessible_by_api_link(self):
+        """Unauthenticated reader can get an unlisted entry via the API."""
+        response = self.client.get(self._api_entry_url(self.unlisted_entry))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["title"], "Unlisted Post")
+
+    def test_unlisted_entry_api_has_web_field(self):
+        """API response for unlisted entry includes 'web' with shareable URL."""
+        response = self.client.get(self._api_entry_url(self.unlisted_entry))
+        data = response.json()
+        self.assertIn("web", data)
+        self.assertIn(str(self.unlisted_entry.id), data["web"])
+
+    def test_unlisted_not_in_public_entries_list(self):
+        """Unlisted entries do NOT appear in the public entries list API."""
+        response = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
+        data = response.json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Public Post", titles)
+        self.assertNotIn("Unlisted Post", titles)
+
+    # --- Friends-only entry: NOT accessible by link ---
+
+    def test_friends_entry_not_accessible_by_web_link(self):
+        """Unauthenticated reader cannot view a friends-only entry by web URL."""
+        response = self.client.get(self._web_entry_url(self.friends_entry))
+        self.assertNotEqual(response.status_code, 200)
+
+    def test_friends_entry_not_accessible_by_api_link(self):
+        """Friends-only entry returns 404 via the API for unauthenticated reader."""
+        response = self.client.get(self._api_entry_url(self.friends_entry))
+        self.assertEqual(response.status_code, 404)
+
+    # --- Deleted entry: NOT accessible by link ---
+
+    def test_deleted_entry_not_accessible_by_web_link(self):
+        """Unauthenticated reader cannot view a deleted entry by web URL."""
+        response = self.client.get(self._web_entry_url(self.deleted_entry))
+        self.assertNotEqual(response.status_code, 200)
+
+    def test_deleted_entry_not_accessible_by_api_link(self):
+        """Deleted entry returns 404 via the API."""
+        response = self.client.get(self._api_entry_url(self.deleted_entry))
+        self.assertEqual(response.status_code, 404)
+
+    # --- UI: share affordances on entry detail page ---
+
+    def test_entry_detail_has_share_input(self):
+        """Entry detail page contains a read-only input with the shareable URL."""
+        response = self.client.get(self._web_entry_url(self.public_entry))
+        self.assertContains(response, 'id="share-link"')
+        self.assertContains(response, str(self.public_entry.id))
+
+    def test_entry_detail_has_copy_button(self):
+        """Entry detail page has a 'Copy link' button."""
+        response = self.client.get(self._web_entry_url(self.public_entry))
+        self.assertContains(response, "Copy link")
+        self.assertContains(response, 'id="copy-link-btn"')
+
+    def test_unlisted_detail_also_has_share_bar(self):
+        """Unlisted entry detail page also has the share bar."""
+        response = self.client.get(self._web_entry_url(self.unlisted_entry))
+        self.assertContains(response, 'id="share-link"')
+        self.assertContains(response, "Copy link")
+
+    def test_share_link_is_full_url(self):
+        """The share link input contains a full http URL to the entry."""
+        response = self.client.get(self._web_entry_url(self.public_entry))
+        content = response.content.decode()
+        self.assertIn(f"/authors/{self.author.id}/entries/{self.public_entry.id}/", content)
+        self.assertIn("http", content)
+
+    # --- UI: profile page has copy-link buttons ---
+
+    def test_profile_page_has_copy_link_buttons(self):
+        """Profile page shows copy-link buttons for public entries."""
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertContains(response, "btn-copy-link")
+
+    def test_profile_page_entry_titles_link_to_detail(self):
+        """Profile page entry titles link to the entry detail page."""
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        )
+        expected_url = self._web_entry_url(self.public_entry)
+        self.assertContains(response, expected_url)
+
+    # --- Entry detail has back link to profile ---
+
+    def test_entry_detail_links_back_to_profile(self):
+        """Entry detail page has a link back to the author's profile."""
+        response = self.client.get(self._web_entry_url(self.public_entry))
+        profile_url = reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        self.assertContains(response, profile_url)
+
+    def test_entry_detail_shows_visibility_badge(self):
+        """Entry detail page shows a visibility badge (PUBLIC or UNLISTED)."""
+        response = self.client.get(self._web_entry_url(self.public_entry))
+        self.assertContains(response, "PUBLIC")
+        response2 = self.client.get(self._web_entry_url(self.unlisted_entry))
+        self.assertContains(response2, "UNLISTED")
+
+
+class UserStory5_3PublicTimelineTests(TestCase):
+    """
+    US 5.3: As an author, I should be able to browse the public entries of
+    everyone, so that I can see what's going on beyond authors I follow.
+
+    Note: this should include all local public entries and all public entries
+    received in any inbox.
+
+    Tests verify:
+    - The /public/ page is accessible (no auth required).
+    - It shows public entries from all authors, most recent first.
+    - It does NOT show unlisted, friends-only, or deleted entries.
+    - It is paginated.
+    - Each entry links to its detail page and author profile.
+    - The nav bar has a link to the explore page.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.alice = Author.objects.create(displayName="Alice")
+        self.bob = Author.objects.create(displayName="Bob")
+        self.alice_public = Entry.objects.create(
+            author=self.alice,
+            title="Alice Public Post",
+            content="Hello from Alice",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.bob_public = Entry.objects.create(
+            author=self.bob,
+            title="Bob Public Post",
+            content="Hello from Bob",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.alice_unlisted = Entry.objects.create(
+            author=self.alice,
+            title="Alice Unlisted",
+            content="Secret link only",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.alice_friends = Entry.objects.create(
+            author=self.alice,
+            title="Alice Friends Only",
+            content="Friends eyes only",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.bob_deleted = Entry.objects.create(
+            author=self.bob,
+            title="Bob Deleted",
+            content="Gone",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_DELETED,
+        )
+
+    def test_public_timeline_accessible_without_auth(self):
+        """GET /public/ returns 200 for anonymous users."""
+        response = self.client.get("/public/")
+        self.assertEqual(response.status_code, 200)
+
+    def test_public_timeline_accessible_with_auth(self):
+        """GET /public/ returns 200 for authenticated users."""
+        User.objects.create_user(username="viewer", password="pass")
+        self.client.login(username="viewer", password="pass")
+        response = self.client.get("/public/")
+        self.assertEqual(response.status_code, 200)
+
+    def test_shows_public_entries_from_all_authors(self):
+        """Timeline shows public entries from Alice and Bob."""
+        response = self.client.get("/public/")
+        self.assertContains(response, "Alice Public Post")
+        self.assertContains(response, "Bob Public Post")
+
+    def test_shows_author_names(self):
+        """Timeline entries show the author's display name."""
+        response = self.client.get("/public/")
+        self.assertContains(response, "Alice")
+        self.assertContains(response, "Bob")
+
+    def test_excludes_unlisted_entries(self):
+        """Timeline does NOT show unlisted entries."""
+        response = self.client.get("/public/")
+        self.assertNotContains(response, "Alice Unlisted")
+
+    def test_excludes_friends_only_entries(self):
+        """Timeline does NOT show friends-only entries."""
+        response = self.client.get("/public/")
+        self.assertNotContains(response, "Alice Friends Only")
+
+    def test_excludes_deleted_entries(self):
+        """Timeline does NOT show deleted entries."""
+        response = self.client.get("/public/")
+        self.assertNotContains(response, "Bob Deleted")
+
+    def test_entries_ordered_most_recent_first(self):
+        """Entries appear most recent first."""
+        response = self.client.get("/public/")
+        content = response.content.decode()
+        alice_pos = content.index("Alice Public Post")
+        bob_pos = content.index("Bob Public Post")
+        self.assertLess(bob_pos, alice_pos, "Bob's newer post should appear before Alice's older post")
+
+    def test_pagination_works(self):
+        """Timeline supports page and size query params."""
+        for i in range(15):
+            Entry.objects.create(
+                author=self.alice,
+                title=f"Bulk Post {i}",
+                content=f"Content {i}",
+                contentType=Entry.CONTENT_PLAIN,
+                visibility=Entry.VISIBILITY_PUBLIC,
+            )
+        response = self.client.get("/public/?page=1&size=5")
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn("Page 1", content)
+
+    def test_pagination_page_2(self):
+        """Page 2 returns different entries than page 1."""
+        for i in range(12):
+            Entry.objects.create(
+                author=self.alice,
+                title=f"Page Post {i}",
+                content=f"Content {i}",
+                contentType=Entry.CONTENT_PLAIN,
+                visibility=Entry.VISIBILITY_PUBLIC,
+            )
+        r1 = self.client.get("/public/?page=1&size=5")
+        r2 = self.client.get("/public/?page=2&size=5")
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r2.status_code, 200)
+        self.assertContains(r2, "Page 2")
+
+    def test_entries_link_to_detail_page(self):
+        """Each entry title links to the entry detail page."""
+        response = self.client.get("/public/")
+        detail_url = reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.alice.id),
+            "entry_serial": str(self.alice_public.id),
+        })
+        self.assertContains(response, detail_url)
+
+    def test_entries_link_to_author_profile(self):
+        """Each entry links to the author's profile page."""
+        response = self.client.get("/public/")
+        profile_url = reverse("web_profile", kwargs={
+            "author_serial": str(self.alice.id),
+        })
+        self.assertContains(response, profile_url)
+
+    def test_nav_has_explore_link(self):
+        """The nav bar includes a link to the explore page."""
+        response = self.client.get("/")
+        self.assertContains(response, "/public/")
+        self.assertContains(response, "Explore")
+
+    def test_empty_timeline_shows_message(self):
+        """When no public entries exist, a helpful message is shown."""
+        Entry.objects.all().delete()
+        response = self.client.get("/public/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "No public entries yet")
+
+    def test_url_resolves_by_name(self):
+        """The 'public_timeline' URL name resolves correctly."""
+        url = reverse("public_timeline")
+        self.assertEqual(url, "/public/")
+
+
+class UserStory6_1FollowLocalAuthorsTests(TestCase):
+    """
+    US 6.1: As an author, I want to follow local authors, so that I can
+    see their entries.
+
+    Tests cover:
+    - Follow model: unique constraint, self-follow prevention
+    - Following API: list, check, create (PUT), delete
+    - Followers API: list, check, remove
+    - Web UI: follow/unfollow button, follower/following counts
+    - Web UI: following/followers list pages
+    - Stream/feed page: shows global public entries + followed authors' unlisted entries
+    - Navigation: "My Feed" link in nav bar
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(
+            user=self.user_a,
+            displayName="Alice",
+        )
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(
+            user=self.user_b,
+            displayName="Bob",
+        )
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(
+            user=self.user_c,
+            displayName="Carol",
+        )
+        self.bob_public = Entry.objects.create(
+            author=self.author_b,
+            title="Bob Public Post",
+            content="Hello from Bob",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.carol_public = Entry.objects.create(
+            author=self.author_c,
+            title="Carol Public Post",
+            content="Hello from Carol",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    def _fqid(self, author):
+        return f"http://testserver/api/authors/{author.id}/"
+
+    # --- Follow Model ---
+
+    def test_follow_model_creates_relationship(self):
+        """Follow.objects.create creates a follow relationship."""
+        follow = Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.assertEqual(follow.follower, self.author_a)
+        self.assertEqual(follow.following, self.author_b)
+
+    def test_follow_model_unique_constraint(self):
+        """Cannot create duplicate follow relationship."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        from django.db import IntegrityError
+        with self.assertRaises(IntegrityError):
+            Follow.objects.create(follower=self.author_a, following=self.author_b)
+
+    # --- Following API (GET list) ---
+
+    def test_following_list_empty(self):
+        """GET following list returns empty when not following anyone."""
+        response = self.client.get(_api(f"/authors/{self.author_a.id}/following/"))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "authors")
+        self.assertEqual(data["count"], 0)
+        self.assertEqual(len(data["authors"]), 0)
+
+    def test_following_list_with_follows(self):
+        """GET following list returns followed authors."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
+        response = self.client.get(_api(f"/authors/{self.author_a.id}/following/"))
+        data = response.json()
+        self.assertEqual(data["count"], 2)
+        names = [a["displayName"] for a in data["authors"]]
+        self.assertIn("Bob", names)
+        self.assertIn("Carol", names)
+
+    # --- Following API (GET detail) ---
+
+    def test_following_detail_returns_200_when_following(self):
+        """GET following detail returns 200 with author object when following."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.get(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["displayName"], "Bob")
+
+    def test_following_detail_returns_404_when_not_following(self):
+        """GET following detail returns 404 when not following."""
+        response = self.client.get(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        self.assertEqual(response.status_code, 404)
+
+    # --- Following API (PUT: create follow) ---
+
+    def test_put_following_creates_follow_request(self):
+        """PUT following creates a pending FollowRequest (US 6.3 approval flow)."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.put(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "follow")
+        self.assertTrue(FollowRequest.objects.filter(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_PENDING,
+        ).exists())
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    def test_put_following_idempotent(self):
+        """PUT following twice does not create duplicate FollowRequest."""
+        self.client.login(username="alice", password="pass123")
+        self.client.put(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
+        self.client.put(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
+        self.assertEqual(FollowRequest.objects.filter(actor=self.author_a, object=self.author_b).count(), 1)
+
+    def test_put_following_requires_auth(self):
+        """PUT following without auth returns 403."""
+        response = self.client.put(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_put_following_self_returns_400(self):
+        """Cannot follow yourself."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.put(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 400)
+
+    # --- Following API (DELETE: unfollow) ---
+
+    def test_delete_following_removes_follow(self):
+        """DELETE following removes the follow relationship."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.delete(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    def test_delete_following_requires_auth(self):
+        """DELETE following without auth returns 403."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.delete(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        self.assertEqual(response.status_code, 403)
+
+    # --- Followers API (GET list) ---
+
+    def test_followers_list_empty(self):
+        """GET followers list returns empty when no followers."""
+        response = self.client.get(_api(f"/authors/{self.author_b.id}/followers/"))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["count"], 0)
+
+    def test_followers_list_with_followers(self):
+        """GET followers list returns followers."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.get(_api(f"/authors/{self.author_b.id}/followers/"))
+        data = response.json()
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["authors"][0]["displayName"], "Alice")
+
+    # --- Followers API (GET detail) ---
+
+    def test_follower_detail_returns_200_when_follower(self):
+        """GET follower detail returns 200 when is a follower."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.get(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_follower_detail_returns_404_when_not_follower(self):
+        """GET follower detail returns 404 when not a follower."""
+        response = self.client.get(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 404)
+
+    # --- Followers API (DELETE: remove follower) ---
+
+    def test_delete_follower_removes_follower(self):
+        """DELETE follower removes the follower relationship."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.delete(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    # --- Web UI: Follow button on profile ---
+
+    def test_profile_shows_follow_button(self):
+        """Profile page shows Follow button when viewing another author."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Follow")
+        self.assertContains(response, 'name="action"')
+
+    def test_profile_shows_unfollow_button_when_following(self):
+        """Profile page shows Unfollow button when already following."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(response, "Unfollow")
+
+    def test_profile_no_follow_button_on_own_profile(self):
+        """Profile page does NOT show follow button on your own profile."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertNotContains(response, "btn-follow")
+        self.assertNotContains(response, "btn-unfollow")
+
+    def test_follow_toggle_follow_action(self):
+        """POST follow action creates a pending FollowRequest (US 6.3 approval flow)."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "follow"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(FollowRequest.objects.filter(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_PENDING,
+        ).exists())
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    def test_follow_toggle_unfollow_action(self):
+        """POST unfollow action removes follow relationship and request."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_ACCEPTED)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        self.assertFalse(FollowRequest.objects.filter(actor=self.author_a, object=self.author_b).exists())
+
+    def test_follow_toggle_requires_login(self):
+        """Follow toggle redirects to login when not authenticated."""
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "follow"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login/", response.url)
+
+    # --- Web UI: Follower/Following counts on profile ---
+
+    def test_profile_shows_follower_count(self):
+        """Profile page shows follower count."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(response, "1 follower")
+
+    def test_profile_shows_following_count(self):
+        """Profile page shows following count."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "2 following")
+
+    # --- Web UI: Following list page ---
+
+    def test_following_list_page_loads(self):
+        """Following list page at /authors/{id}/following/ returns 200."""
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_following_list_page_shows_followed_authors(self):
+        """Following list page shows authors being followed."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "Bob")
+
+    def test_following_list_page_empty_message(self):
+        """Following list page shows message when not following anyone."""
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "Not following anyone yet")
+
+    # --- Web UI: Followers list page ---
+
+    def test_followers_list_page_loads(self):
+        """Followers list page at /authors/{id}/followers/ returns 200."""
+        response = self.client.get(
+            reverse("web_followers_list", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_followers_list_page_shows_followers(self):
+        """Followers list page shows follower authors."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        response = self.client.get(
+            reverse("web_followers_list", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(response, "Alice")
+
+    # --- Stream / My Feed ---
+
+    def test_stream_requires_login(self):
+        """Stream page redirects to login when not authenticated."""
+        response = self.client.get("/stream/")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login/", response.url)
+
+    def test_stream_shows_followed_authors_entries(self):
+        """Stream shows entries from followed authors."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Bob Public Post")
+
+    def test_stream_includes_global_public_from_unfollowed_authors(self):
+        """Stream includes public entries from authors even when not followed (US 4.6)."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Carol Public Post")
+
+    def test_stream_shows_public_when_not_following_anyone(self):
+        """Without follows, stream still shows global public entries (US 4.6)."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Bob Public Post")
+        self.assertContains(response, "Carol Public Post")
+
+    def test_stream_updates_after_follow(self):
+        """Following an author adds their unlisted entries to stream."""
+        Entry.objects.create(
+            author=self.author_c,
+            title="Carol Unlisted Post",
+            content="unlisted",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Carol Unlisted Post")
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Carol Unlisted Post")
+
+    def test_stream_updates_after_unfollow(self):
+        """Unfollow removes followed-only visibility (unlisted), not global public."""
+        Entry.objects.create(
+            author=self.author_b,
+            title="Bob Unlisted Post",
+            content="unlisted",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Bob Unlisted Post")
+        self.assertContains(response, "Bob Public Post")
+        Follow.objects.filter(follower=self.author_a, following=self.author_b).delete()
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Bob Unlisted Post")
+        self.assertContains(response, "Bob Public Post")
+
+    # --- Navigation ---
+
+    def test_nav_has_my_feed_link_when_authenticated(self):
+        """Nav bar shows 'My Feed' link when logged in."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, "/stream/")
+        self.assertContains(response, "My Feed")
+
+    def test_nav_no_my_feed_link_when_anonymous(self):
+        """Nav bar does NOT show 'My Feed' link when not logged in."""
+        response = self.client.get("/")
+        self.assertNotContains(response, "My Feed")
+
+
+class UserStory6_3FollowApprovalTests(TestCase):
+    """
+    US 6.3: As an author, I want to be able to approve or deny other authors
+    following me, so that I don't get followed by people I don't like.
+
+    Tests cover:
+    - FollowRequest model: creation, unique constraint, status transitions
+    - API: PUT following now creates FollowRequest (not direct Follow)
+    - API: PUT followers/{fqid} accepts a pending request
+    - API: DELETE followers/{fqid} denies a pending request
+    - API: GET follow_requests returns pending requests (auth required)
+    - Web UI: profile shows Follow/Requested/Unfollow button states
+    - Web UI: cancel pending request
+    - Web UI: follow requests page with approve/deny
+    - Full flow: request → approve → follow exists → stream shows entries
+    - Full flow: request → deny → follow does NOT exist
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+        self.bob_post = Entry.objects.create(
+            author=self.author_b,
+            title="Bob Post",
+            content="Hello from Bob",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+
+    def _fqid(self, author):
+        return f"http://testserver/api/authors/{author.id}/"
+
+    # --- FollowRequest Model ---
+
+    def test_follow_request_model_creates(self):
+        """FollowRequest can be created with PENDING status."""
+        fr = FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.assertEqual(fr.status, FollowRequest.STATUS_PENDING)
+        self.assertEqual(fr.actor, self.author_a)
+        self.assertEqual(fr.object, self.author_b)
+
+    def test_follow_request_unique_constraint(self):
+        """Cannot create duplicate FollowRequest for same actor/object pair."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        from django.db import IntegrityError
+        with self.assertRaises(IntegrityError):
+            FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+
+    # --- API: PUT following creates FollowRequest, not Follow ---
+
+    def test_api_put_following_creates_request_not_follow(self):
+        """PUT /api/authors/{id}/following/{fqid} creates FollowRequest, not Follow."""
+        self.client.login(username="alice", password="pass123")
+        self.client.put(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
+        self.assertTrue(FollowRequest.objects.filter(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_PENDING,
+        ).exists())
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    def test_api_put_following_returns_already_following(self):
+        """PUT following returns 200 with summary if already following."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.put(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("already", response.json()["summary"])
+
+    def test_api_put_following_resets_denied_to_pending(self):
+        """PUT following after denial resets status to PENDING."""
+        FollowRequest.objects.create(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_DENIED,
+        )
+        self.client.login(username="alice", password="pass123")
+        self.client.put(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
+        fr = FollowRequest.objects.get(actor=self.author_a, object=self.author_b)
+        self.assertEqual(fr.status, FollowRequest.STATUS_PENDING)
+
+    # --- API: DELETE following removes Follow AND FollowRequest ---
+
+    def test_api_delete_following_cleans_up_request(self):
+        """DELETE following removes both Follow and FollowRequest."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        FollowRequest.objects.create(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_ACCEPTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        self.client.delete(_api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}"))
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        self.assertFalse(FollowRequest.objects.filter(actor=self.author_a, object=self.author_b).exists())
+
+    # --- API: PUT followers/{fqid} accepts a pending request ---
+
+    def test_api_accept_follow_request(self):
+        """PUT /api/authors/{id}/followers/{fqid} accepts pending request and creates Follow."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.put(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        fr = FollowRequest.objects.get(actor=self.author_a, object=self.author_b)
+        self.assertEqual(fr.status, FollowRequest.STATUS_ACCEPTED)
+
+    def test_api_accept_requires_auth(self):
+        """PUT followers/{fqid} without auth returns 403."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        response = self.client.put(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_api_accept_no_pending_request_returns_404(self):
+        """PUT followers/{fqid} when no pending request returns 404."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.put(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 404)
+
+    # --- API: DELETE followers/{fqid} denies a pending request ---
+
+    def test_api_deny_follow_request(self):
+        """DELETE /api/authors/{id}/followers/{fqid} denies pending request."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.delete(
+            _api(f"/authors/{self.author_b.id}/followers/{self._fqid(self.author_a)}")
+        )
+        self.assertEqual(response.status_code, 200)
+        fr = FollowRequest.objects.get(actor=self.author_a, object=self.author_b)
+        self.assertEqual(fr.status, FollowRequest.STATUS_DENIED)
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+    # --- API: GET follow_requests ---
+
+    def test_api_follow_requests_list(self):
+        """GET /api/authors/{id}/follow_requests/ returns pending requests."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        FollowRequest.objects.create(actor=self.author_c, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(_api(f"/authors/{self.author_b.id}/follow_requests/"))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "follow_requests")
+        self.assertEqual(len(data["items"]), 2)
+
+    def test_api_follow_requests_excludes_non_pending(self):
+        """GET follow_requests does NOT return accepted or denied requests."""
+        FollowRequest.objects.create(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_ACCEPTED,
+        )
+        FollowRequest.objects.create(
+            actor=self.author_c, object=self.author_b, status=FollowRequest.STATUS_DENIED,
+        )
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(_api(f"/authors/{self.author_b.id}/follow_requests/"))
+        data = response.json()
+        self.assertEqual(len(data["items"]), 0)
+
+    def test_api_follow_requests_requires_auth(self):
+        """GET follow_requests without auth returns 403."""
+        response = self.client.get(_api(f"/authors/{self.author_b.id}/follow_requests/"))
+        self.assertEqual(response.status_code, 403)
+
+    # --- Web UI: Profile button states ---
+
+    def test_profile_shows_follow_button_default(self):
+        """Profile shows Follow button when no request or follow exists."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(reverse("web_profile", kwargs={"author_serial": self.author_b.id}))
+        self.assertContains(response, "btn-follow")
+        self.assertNotContains(response, "btn-requested")
+        self.assertNotContains(response, "btn-unfollow")
+
+    def test_profile_shows_requested_button(self):
+        """Profile shows Requested button when pending request exists."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(reverse("web_profile", kwargs={"author_serial": self.author_b.id}))
+        self.assertContains(response, "btn-requested")
+        self.assertContains(response, "Requested")
+
+    def test_profile_shows_unfollow_when_following(self):
+        """Profile shows Unfollow button when Follow exists."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(reverse("web_profile", kwargs={"author_serial": self.author_b.id}))
+        self.assertContains(response, "btn-unfollow")
+
+    # --- Web UI: Cancel pending request ---
+
+    def test_cancel_pending_request(self):
+        """POST cancel_request removes the pending FollowRequest."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "cancel_request"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(FollowRequest.objects.filter(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_PENDING,
+        ).exists())
+
+    # --- Web UI: Follow requests page ---
+
+    def test_follow_requests_page_loads(self):
+        """Follow requests page returns 200 for authenticated user."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(reverse("web_follow_requests"))
+        self.assertEqual(response.status_code, 200)
+
+    def test_follow_requests_page_requires_login(self):
+        """Follow requests page redirects to login for anonymous."""
+        response = self.client.get(reverse("web_follow_requests"))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login/", response.url)
+
+    def test_follow_requests_page_shows_pending(self):
+        """Follow requests page shows pending requests."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(reverse("web_follow_requests"))
+        self.assertContains(response, "Alice")
+        self.assertContains(response, "Approve")
+        self.assertContains(response, "Deny")
+
+    def test_follow_requests_page_empty(self):
+        """Follow requests page shows message when no pending requests."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(reverse("web_follow_requests"))
+        self.assertContains(response, "No pending follow requests")
+
+    # --- Web UI: Approve via follow requests page ---
+
+    def test_web_approve_follow_request(self):
+        """POST approve on follow requests page creates Follow."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "approve",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        fr = FollowRequest.objects.get(actor=self.author_a, object=self.author_b)
+        self.assertEqual(fr.status, FollowRequest.STATUS_ACCEPTED)
+
+    # --- Web UI: Deny via follow requests page ---
+
+    def test_web_deny_follow_request(self):
+        """POST deny on follow requests page sets status to DENIED."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "deny",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        fr = FollowRequest.objects.get(actor=self.author_a, object=self.author_b)
+        self.assertEqual(fr.status, FollowRequest.STATUS_DENIED)
+
+    # --- Web UI: Follow requests badge on profile ---
+
+    def test_profile_shows_requests_badge_for_owner(self):
+        """Own profile shows follow requests badge when there are pending requests."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(reverse("web_profile", kwargs={"author_serial": self.author_b.id}))
+        self.assertContains(response, "Follow requests")
+        self.assertContains(response, "1")
+
+    def test_profile_no_requests_badge_when_zero(self):
+        """Own profile does NOT show follow requests badge when zero pending."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(reverse("web_profile", kwargs={"author_serial": self.author_b.id}))
+        self.assertNotContains(response, "btn-requests-badge")
+
+    # --- Full flow: request → approve → follow works → stream ---
+
+    def test_full_flow_approve(self):
+        """Complete flow: Alice requests → Bob approves → Follow created → Alice sees Bob in stream."""
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "follow"},
+        )
+        self.assertTrue(FollowRequest.objects.filter(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_PENDING,
+        ).exists())
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Bob Post")
+
+        self.client.login(username="bob", password="pass123")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "approve",
+        })
+        self.assertTrue(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Bob Post")
+
+    # --- Full flow: request → deny → no follow ---
+
+    def test_full_flow_deny(self):
+        """Complete flow: Alice requests → Bob denies → No Follow created."""
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "follow"},
+        )
+        self.client.login(username="bob", password="pass123")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "deny",
+        })
+        self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Bob Post")
+
+
+class UserStory6_4FollowRequestNotificationTests(TestCase):
+    """
+    US 6.4: As an author, I want to know if I have "follow requests,"
+    so I can approve them.
+
+    Tests verify:
+    - Nav bar shows "Requests" link with badge count on EVERY page when pending requests exist.
+    - Nav bar shows "Requests" link without badge when no pending requests.
+    - Badge count updates after approving/denying requests.
+    - Badge is NOT visible to anonymous users.
+    - Badge is visible on home, explore, stream, profile, and entry detail pages.
+    - Context processor provides the count correctly.
+    - "Requests" link goes to the follow requests page.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+    # --- Nav badge appears on every page when pending requests exist ---
+
+    def test_nav_badge_on_home_page(self):
+        """Nav badge with count appears on home page when pending requests exist."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, "nav-badge")
+        self.assertContains(response, "nav-requests-active")
+        self.assertContains(response, ">1</span>")
+
+    def test_nav_badge_on_explore_page(self):
+        """Nav badge appears on the explore page."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/public/")
+        self.assertContains(response, "nav-badge")
+
+    def test_nav_badge_on_stream_page(self):
+        """Nav badge appears on the stream page."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "nav-badge")
+
+    def test_nav_badge_on_other_profile(self):
+        """Nav badge appears when viewing another author's profile."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "nav-badge")
+
+    def test_nav_badge_on_own_profile(self):
+        """Nav badge appears on own profile page."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(response, "nav-badge")
+
+    def test_nav_badge_on_follow_requests_page(self):
+        """Nav badge appears on the follow requests page itself."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(reverse("web_follow_requests"))
+        self.assertContains(response, "nav-badge")
+
+    # --- Badge count is accurate ---
+
+    def test_badge_shows_correct_count(self):
+        """Badge shows correct count when multiple pending requests exist."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        FollowRequest.objects.create(actor=self.author_c, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, ">2</span>")
+
+    def test_badge_excludes_non_pending(self):
+        """Badge only counts PENDING requests, not accepted or denied."""
+        FollowRequest.objects.create(
+            actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_ACCEPTED,
+        )
+        FollowRequest.objects.create(
+            actor=self.author_c, object=self.author_b, status=FollowRequest.STATUS_DENIED,
+        )
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertNotContains(response, "nav-badge")
+
+    # --- No badge when no pending requests ---
+
+    def test_no_badge_when_zero_pending(self):
+        """Nav shows Requests link but no badge when no pending requests."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, "Requests")
+        self.assertNotContains(response, "nav-badge")
+        self.assertNotContains(response, "nav-requests-active")
+
+    # --- Badge disappears after approval ---
+
+    def test_badge_disappears_after_approve(self):
+        """Badge disappears after the only pending request is approved."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, "nav-badge")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "approve",
+        })
+        response = self.client.get("/")
+        self.assertNotContains(response, "nav-badge")
+
+    def test_badge_disappears_after_deny(self):
+        """Badge disappears after the only pending request is denied."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "deny",
+        })
+        response = self.client.get("/")
+        self.assertNotContains(response, "nav-badge")
+
+    def test_badge_count_decrements(self):
+        """Badge count decreases from 2 to 1 after approving one request."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        FollowRequest.objects.create(actor=self.author_c, object=self.author_b)
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, ">2</span>")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id),
+            "decision": "approve",
+        })
+        response = self.client.get("/")
+        self.assertContains(response, ">1</span>")
+
+    # --- Anonymous users ---
+
+    def test_no_requests_link_for_anonymous(self):
+        """Anonymous users do NOT see the Requests nav link."""
+        response = self.client.get("/")
+        self.assertNotContains(response, "nav-requests")
+
+    def test_no_badge_for_anonymous(self):
+        """Anonymous users do NOT see any badge even if requests exist."""
+        FollowRequest.objects.create(actor=self.author_a, object=self.author_b)
+        response = self.client.get("/")
+        self.assertNotContains(response, "nav-badge")
+
+    # --- Requests link points to follow requests page ---
+
+    def test_requests_link_goes_to_follow_requests_page(self):
+        """Requests nav link points to /follow-requests/."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, reverse("web_follow_requests"))
+
+    # --- User with no author profile ---
+
+    def test_no_badge_when_user_has_no_author(self):
+        """User without an author profile sees Requests link but no badge."""
+        User.objects.create_user(username="noauthor", password="pass123")
+        self.client.login(username="noauthor", password="pass123")
+        response = self.client.get("/")
+        self.assertContains(response, "Requests")
+        self.assertNotContains(response, "nav-badge")
+
+
+class UserStory6_5UnfollowTests(TestCase):
+    """
+    US 6.5: As an author, I want to unfollow authors I am following,
+    so that I don't have to see their entries anymore.
+
+    Tests cover:
+    - Unfollow from profile page removes Follow and entries vanish from stream
+    - Unfollow from following list page (own list shows Unfollow buttons)
+    - Unfollow from stream page (inline Unfollow button per entry)
+    - follow_toggle 'next' redirect parameter works correctly
+    - Following list page does NOT show Unfollow buttons for other users' lists
+    - After unfollow, following count decreases
+    - API DELETE following still works end-to-end
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+        self.bob_post = Entry.objects.create(
+            author=self.author_b, title="Bob Post", content="Hello from Bob",
+            contentType=Entry.CONTENT_PLAIN, visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.carol_post = Entry.objects.create(
+            author=self.author_c, title="Carol Post", content="Hello from Carol",
+            contentType=Entry.CONTENT_PLAIN, visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
+
+    def _fqid(self, author):
+        return f"http://testserver/api/authors/{author.id}/"
+
+    # --- Profile page unfollow (existing, but verify stream impact) ---
+
+    def test_unfollow_from_profile_removes_entries_from_stream(self):
+        """Unfollowing via profile page removes that author's entries from stream."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Bob Post")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Bob Post")
+        self.assertContains(response, "Carol Post")
+
+    def test_unfollow_from_profile_decreases_following_count(self):
+        """After unfollow, the following count on profile decreases."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "2 following")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "1 following")
+
+    # --- Following list page: Unfollow buttons ---
+
+    def test_following_list_shows_unfollow_buttons_for_own_list(self):
+        """Own following list shows Unfollow buttons next to each author."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(response, "btn-unfollow")
+        self.assertContains(response, "Bob")
+        self.assertContains(response, "Carol")
+
+    def test_following_list_no_unfollow_buttons_for_others(self):
+        """Viewing another user's following list does NOT show Unfollow buttons."""
+        self.client.login(username="bob", password="pass123")
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertNotContains(response, "btn-unfollow")
+
+    def test_following_list_no_unfollow_buttons_for_anonymous(self):
+        """Anonymous user viewing a following list does NOT see Unfollow buttons."""
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertNotContains(response, "btn-unfollow")
+
+    def test_unfollow_from_following_list_removes_author(self):
+        """Unfollowing from the following list removes that author from the list."""
+        self.client.login(username="alice", password="pass123")
+        next_url = reverse(
+            "web_following_list", kwargs={"author_serial": str(self.author_a.id)}
+        )
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow", "next": next_url},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/following/", response.url)
+        response = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertNotContains(response, "Bob")
+        self.assertContains(response, "Carol")
+
+    def test_unfollow_from_following_list_redirects_back(self):
+        """Unfollow from following list redirects back to the following list."""
+        self.client.login(username="alice", password="pass123")
+        next_url = reverse("web_following_list", kwargs={"author_serial": str(self.author_a.id)})
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow", "next": next_url},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, next_url)
+
+    # --- Stream page: Unfollow buttons ---
+
+    def test_stream_shows_unfollow_buttons(self):
+        """Stream page shows Unfollow button next to each entry."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "btn-unfollow")
+        self.assertContains(response, "stream-unfollow-form")
+
+    def test_unfollow_from_stream_redirects_back_to_stream(self):
+        """Unfollow from stream redirects back to /stream/."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow", "next": "/stream/"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, "/stream/")
+
+    def test_unfollow_from_stream_removes_entries(self):
+        """After unfollowing from stream, that author's entries disappear."""
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow", "next": "/stream/"},
+        )
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Bob Post")
+        self.assertContains(response, "Carol Post")
+
+    # --- 'next' parameter safety ---
+
+    def test_next_param_ignores_external_urls(self):
+        """'next' parameter only accepts relative paths, ignores external URLs."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow", "next": "http://evil.com/steal"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn("evil.com", response.url)
+
+    def test_next_param_defaults_to_profile_when_missing(self):
+        """Without 'next', unfollow redirects to the target's profile."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(str(self.author_b.id), response.url)
+
+    # --- API unfollow still works ---
+
+    def test_api_delete_following_removes_from_stream(self):
+        """API DELETE following removes entries from stream."""
+        self.client.login(username="alice", password="pass123")
+        response = self.client.get("/stream/")
+        self.assertContains(response, "Bob Post")
+        self.client.delete(
+            _api(f"/authors/{self.author_a.id}/following/{self._fqid(self.author_b)}")
+        )
+        response = self.client.get("/stream/")
+        self.assertNotContains(response, "Bob Post")
+
+    # --- Unfollow all: stream becomes empty ---
+
+    def test_unfollow_all_empties_stream(self):
+        """Unfollowing everyone results in an empty stream."""
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_c.id}),
+            {"action": "unfollow"},
+        )
+        response = self.client.get("/stream/")
+        self.assertContains(response, "No stream entries available yet")
+        self.assertNotContains(response, "Bob Post")
+        self.assertNotContains(response, "Carol Post")
+
+
+# ---------------------------------------------------------------------------
+# US 6.6 – Friends = mutual follow → friends-only entries visible
+# ---------------------------------------------------------------------------
+
+
+class UserStory6_6FriendsTests(TestCase):
+    """
+    US 6.6: If I follow another author and they follow me back
+    (both requests approved), we are friends and can see each other's
+    friends-only entries.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+        self.public_entry = Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="public content", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.friends_entry = Entry.objects.create(
+            author=self.author_b, title="Bob Friends Only",
+            content="secret content", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.friends_image = Entry.objects.create(
+            author=self.author_b, title="Bob Friends Image",
+            content="iVBORw0KGgoAAAANSUhEUg==",
+            contentType=Entry.CONTENT_IMAGE_PNG,
+            visibility=Entry.VISIBILITY_FRIENDS,
+        )
+
+    def _fqid(self, author):
+        return f"http://testserver/api/authors/{author.id}"
+
+    def _make_friends(self, a, b):
+        """Create mutual follows (a↔b)."""
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    def _make_one_way(self, follower, following):
+        Follow.objects.get_or_create(follower=follower, following=following)
+
+    # ---- are_friends helper ----
+
+    def test_are_friends_mutual_follow(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.assertTrue(are_friends(self.author_a, self.author_b))
+        self.assertTrue(are_friends(self.author_b, self.author_a))
+
+    def test_are_friends_one_way_not_friends(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.assertFalse(are_friends(self.author_a, self.author_b))
+
+    def test_are_friends_no_follows(self):
+        self.assertFalse(are_friends(self.author_a, self.author_b))
+
+    def test_are_friends_self(self):
+        self.assertFalse(are_friends(self.author_a, self.author_a))
+
+    def test_are_friends_none(self):
+        self.assertFalse(are_friends(None, self.author_a))
+        self.assertFalse(are_friends(self.author_a, None))
+
+    # ---- API: author_entries_list ----
+
+    def test_api_entries_list_friend_sees_friends_entries(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        data = resp.json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertIn("Bob Friends Only", titles)
+
+    def test_api_entries_list_non_friend_no_friends_entries(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertNotIn("Bob Friends Only", titles)
+
+    def test_api_entries_list_anon_no_friends_entries(self):
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertNotIn("Bob Friends Only", titles)
+
+    def test_api_entries_list_author_sees_own_friends_entries(self):
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Friends Only", titles)
+
+    # ---- API: author_entry_detail ----
+
+    def test_api_entry_detail_friend_sees_friends_entry(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.friends_entry.id}/")
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["title"], "Bob Friends Only")
+
+    def test_api_entry_detail_non_friend_blocked(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.friends_entry.id}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_api_entry_detail_anon_blocked(self):
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.friends_entry.id}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    # ---- API: entry_image ----
+
+    def test_api_entry_image_friend_allowed(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.friends_image.id}/image/")
+        )
+        self.assertEqual(resp.status_code, 200)
+
+    def test_api_entry_image_non_friend_blocked(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.friends_image.id}/image/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    # ---- Web: profile_view ----
+
+    def test_profile_friend_sees_friends_entries(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+
+    def test_profile_non_friend_no_friends_entries(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertNotContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+
+    def test_profile_anon_no_friends_entries(self):
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertNotContains(resp, "Bob Friends Only")
+
+    def test_profile_shows_friends_badge(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "friends-badge")
+
+    def test_profile_no_friends_badge_one_way(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertNotContains(resp, "friends-badge")
+
+    def test_profile_friends_count(self):
+        self._make_friends(self.author_a, self.author_b)
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "1 friend")
+
+    def test_profile_friends_count_zero(self):
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "0 friends")
+
+    def test_profile_heading_entries_for_friend(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "<h3>Entries</h3>", html=True)
+
+    def test_profile_heading_public_entries_for_non_friend(self):
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "<h3>Public entries</h3>", html=True)
+
+    def test_profile_heading_your_entries_for_self(self):
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "<h3>Your entries</h3>", html=True)
+
+    # ---- Web: entry_detail ----
+
+    def test_web_entry_detail_friend_sees_friends_entry(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": self.author_b.id,
+                "entry_serial": self.friends_entry.id,
+            })
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Bob Friends Only")
+
+    def test_web_entry_detail_non_friend_blocked(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": self.author_b.id,
+                "entry_serial": self.friends_entry.id,
+            })
+        )
+        self.assertEqual(resp.status_code, 403)
+
+    def test_web_entry_detail_anon_blocked(self):
+        resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": self.author_b.id,
+                "entry_serial": self.friends_entry.id,
+            })
+        )
+        self.assertEqual(resp.status_code, 403)
+
+    def test_web_entry_detail_author_sees_own_friends_entry(self):
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": self.author_b.id,
+                "entry_serial": self.friends_entry.id,
+            })
+        )
+        self.assertEqual(resp.status_code, 200)
+
+    # ---- Web: my_stream ----
+
+    def test_stream_shows_friends_entries_from_friends(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+
+    def test_stream_no_friends_entries_from_non_mutual(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+
+    def test_stream_friends_entry_badge(self):
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "badge-friends")
+
+    def test_stream_no_badge_public_only(self):
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "badge-friends")
+
+    # ---- Friendship formation via approval flow ----
+
+    def test_full_approval_flow_creates_friendship(self):
+        """Both follow requests approved → friends → see friends-only."""
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "follow"},
+        )
+        self.client.login(username="bob", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_a.id}),
+            {"action": "follow"},
+        )
+        self.client.login(username="bob", password="pass123")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_a.id), "decision": "approve",
+        })
+        self.client.login(username="alice", password="pass123")
+        self.client.post(reverse("web_follow_requests"), {
+            "actor_id": str(self.author_b.id), "decision": "approve",
+        })
+        self.assertTrue(are_friends(self.author_a, self.author_b))
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Friends Only")
+
+    def test_unfollow_breaks_friendship(self):
+        """After unfollowing, friend-only entries disappear from stream."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Friends Only")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        self.assertFalse(are_friends(self.author_a, self.author_b))
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Bob Friends Only")
+
+    def test_third_party_not_friend_cannot_see(self):
+        """Carol is not friends with Bob → cannot see Bob's friend-only entries."""
+        self._make_friends(self.author_a, self.author_b)
+        self._make_one_way(self.author_c, self.author_b)
+        self.client.login(username="carol", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertNotContains(resp, "Bob Friends Only")
+
+    def test_friends_count_multiple_friends(self):
+        """Author with two friends shows correct count."""
+        self._make_friends(self.author_b, self.author_a)
+        self._make_friends(self.author_b, self.author_c)
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "2 friends")
+
+
+class VisibilityPublicTestCase(TestCase):
+    """
+    User story: As an author, I want to be able to make my entries "public",
+    so that everyone can see them.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(
+            username="author_user",
+            password="testpass123",
+        )
+        self.author = Author.objects.create(
+            displayName="Visibility Author",
+            user=self.user,
+        )
+
+    # --- API POST: create entry with visibility ---
+
+    def test_api_create_public_entry(self):
+        """POST /api/authors/{id}/entries/ creates a public entry."""
+        self.client.login(username="author_user", password="testpass123")
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.post(
+            url,
+            data='{"title":"My Public Post","content":"Hello world","visibility":"PUBLIC"}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        data = response.json()
+        self.assertEqual(data["type"], "entry")
+        self.assertEqual(data["title"], "My Public Post")
+        self.assertEqual(data["visibility"], "PUBLIC")
+        # Entry exists in DB
+        self.assertEqual(Entry.objects.filter(author=self.author).count(), 1)
+
+    def test_api_create_entry_defaults_to_public(self):
+        """POST without visibility field defaults to PUBLIC."""
+        self.client.login(username="author_user", password="testpass123")
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.post(
+            url,
+            data='{"title":"Default Vis","content":"test"}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        entry = Entry.objects.get(author=self.author)
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_api_create_entry_invalid_visibility_defaults_public(self):
+        """POST with invalid visibility defaults to PUBLIC."""
+        self.client.login(username="author_user", password="testpass123")
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.post(
+            url,
+            data='{"title":"Bad Vis","content":"test","visibility":"INVALID"}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        entry = Entry.objects.get(author=self.author)
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_api_create_entry_requires_auth(self):
+        """POST /api/authors/{id}/entries/ requires authentication."""
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.post(
+            url,
+            data='{"title":"Anon Post","content":"Should fail"}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Entry.objects.count(), 0)
+
+    def test_api_create_entry_forbidden_for_wrong_user(self):
+        """POST is forbidden for a user who is not the author or staff."""
+        User.objects.create_user(username="other", password="pass")
+        self.client.login(username="other", password="pass")
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.post(
+            url,
+            data='{"title":"Hijack","content":"Not allowed"}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Entry.objects.count(), 0)
+
+    # --- Public entries are visible to everyone ---
+
+    def test_public_entry_visible_to_unauthenticated(self):
+        """Public entries appear in API listing without authentication."""
+        Entry.objects.create(
+            author=self.author,
+            title="Public Post",
+            content="Everyone sees this",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        # Not logged in
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(len(data["src"]), 1)
+        self.assertEqual(data["src"][0]["title"], "Public Post")
+
+    def test_non_public_entries_excluded_from_unauthenticated_listing(self):
+        """Friends-only and unlisted entries do NOT appear in unauthenticated API listing."""
+        Entry.objects.create(
+            author=self.author,
+            title="Public",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        Entry.objects.create(
+            author=self.author,
+            title="Friends Only",
+            visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        Entry.objects.create(
+            author=self.author,
+            title="Unlisted",
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.get(url)
+        data = response.json()
+        self.assertEqual(len(data["src"]), 1)
+        self.assertEqual(data["src"][0]["title"], "Public")
+
+    def test_public_entry_visible_on_profile_page(self):
+        """Public entry appears on the author's profile page for anyone."""
+        Entry.objects.create(
+            author=self.author,
+            title="Profile Public",
+            content="Visible on profile",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        response = self.client.get(f"/authors/{self.author.id}/")
+        self.assertContains(response, "Profile Public")
+
+    def test_public_entry_detail_accessible_to_anyone(self):
+        """Public entry detail page accessible without authentication."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Detail Public",
+            content="Anyone can see",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        response = self.client.get(f"/authors/{self.author.id}/entries/{entry.id}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Detail Public")
+
+    def test_api_entry_detail_accessible_to_anyone(self):
+        """GET /api/authors/{id}/entries/{id}/ returns public entry without auth."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="API Detail Public",
+            content="API access",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        response = self.client.get(
+            f"/api/authors/{self.author.id}/entries/{entry.id}/"
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["title"], "API Detail Public")
+        self.assertEqual(data["visibility"], "PUBLIC")
+
+    # --- Visibility field in API response ---
+
+    def test_visibility_field_in_entry_response(self):
+        """Entry API response includes the visibility field."""
+        Entry.objects.create(
+            author=self.author,
+            title="Has Visibility",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        url = f"/api/authors/{self.author.id}/entries/"
+        response = self.client.get(url)
+        data = response.json()
+        entry_data = data["src"][0]
+        self.assertIn("visibility", entry_data)
+        self.assertEqual(entry_data["visibility"], "PUBLIC")
+
+    # --- Web form visibility selector ---
+
+    def test_web_form_creates_public_entry(self):
+        """Web form creates entry with PUBLIC visibility when selected."""
+        self.client.login(username="author_user", password="testpass123")
+        url = f"/authors/{self.author.id}/entries/new/"
+        response = self.client.post(url, {
+            "title": "Form Public",
+            "description": "",
+            "content": "Created via form",
+            "contentType": "text/plain",
+            "visibility": "PUBLIC",
+        })
+        self.assertEqual(response.status_code, 302)
+        entry = Entry.objects.get(author=self.author)
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_PUBLIC)
+        self.assertEqual(entry.title, "Form Public")
+
+    def test_web_form_creates_unlisted_entry(self):
+        """Web form creates entry with UNLISTED visibility when selected."""
+        self.client.login(username="author_user", password="testpass123")
+        url = f"/authors/{self.author.id}/entries/new/"
+        response = self.client.post(url, {
+            "title": "Form Unlisted",
+            "description": "",
+            "content": "Unlisted content",
+            "contentType": "text/plain",
+            "visibility": "UNLISTED",
+        })
+        self.assertEqual(response.status_code, 302)
+        entry = Entry.objects.get(author=self.author)
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_UNLISTED)
+
+    def test_web_form_creates_friends_entry(self):
+        """Web form creates entry with FRIENDS visibility when selected."""
+        self.client.login(username="author_user", password="testpass123")
+        url = f"/authors/{self.author.id}/entries/new/"
+        response = self.client.post(url, {
+            "title": "Form Friends",
+            "description": "",
+            "content": "Friends only",
+            "contentType": "text/plain",
+            "visibility": "FRIENDS",
+        })
+        self.assertEqual(response.status_code, 302)
+        entry = Entry.objects.get(author=self.author)
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_FRIENDS)
+
+
+class UserStory2_9DeleteEntryTests(TestCase):
+    """
+    US 2.9: As an author, I want to delete my own entries locally, so I can
+    remove entries that are out of date or made by mistake.
+
+    Tests verify:
+    - API DELETE soft-deletes entry (sets visibility to DELETED).
+    - Only the entry's author can delete via API.
+    - Unauthenticated DELETE returns 403.
+    - Another author cannot delete someone else's entry.
+    - Deleted entries do NOT appear in the entries list API.
+    - Deleted entries return 404 via GET API.
+    - Deleted entries return 404 via web detail page.
+    - Deleting an already-deleted entry returns 404.
+    - Deleted entry still exists in the database (soft delete).
+    - Web UI delete redirects to profile.
+    - Web UI delete requires login.
+    - Web UI delete requires ownership.
+    - Deleted image entries return 404 on /image/ endpoint.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(username="deleter", password="testpass123")
+        self.author = Author.objects.create(
+            user=self.user,
+            displayName="Deleter Author",
+        )
+        self.other_user = User.objects.create_user(username="other", password="testpass123")
+        self.other_author = Author.objects.create(
+            user=self.other_user,
+            displayName="Other Author",
+        )
+        self.entry = Entry.objects.create(
+            author=self.author,
+            title="To Be Deleted",
+            content="This will be deleted.",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    def _api_entry_url(self, entry=None):
+        entry = entry or self.entry
+        return _api(f"/authors/{self.author.id}/entries/{entry.id}/")
+
+    def _web_entry_url(self, entry=None):
+        entry = entry or self.entry
+        return reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author.id),
+            "entry_serial": str(entry.id),
+        })
+
+    def _web_delete_url(self, entry=None):
+        entry = entry or self.entry
+        return reverse("web_entry_delete", kwargs={
+            "author_serial": str(self.author.id),
+            "entry_serial": str(entry.id),
+        })
+
+    # --- API: DELETE endpoint ---
+
+    def test_api_delete_sets_visibility_to_deleted(self):
+        """API DELETE /api/authors/{id}/entries/{serial}/ soft-deletes the entry."""
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 200)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_DELETED)
+
+    def test_api_delete_returns_confirmation(self):
+        """API DELETE returns a JSON confirmation message."""
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.delete(self._api_entry_url())
+        data = response.json()
+        self.assertIn("detail", data)
+        self.assertIn("deleted", data["detail"].lower())
+
+    def test_api_delete_requires_auth(self):
+        """API DELETE without authentication returns 403."""
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 403)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_api_delete_requires_ownership(self):
+        """API DELETE by a different author returns 403."""
+        self.client.login(username="other", password="testpass123")
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 403)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_api_delete_already_deleted_returns_404(self):
+        """API DELETE on an already-deleted entry returns 404."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 404)
+
+    def test_api_delete_preserves_entry_in_database(self):
+        """Soft delete: entry still exists in the database after deletion."""
+        self.client.login(username="deleter", password="testpass123")
+        self.client.delete(self._api_entry_url())
+        self.assertTrue(Entry.objects.filter(id=self.entry.id).exists())
+
+    # --- API: Deleted entries hidden from listings ---
+
+    def test_deleted_entry_hidden_from_entries_list(self):
+        """Deleted entry does NOT appear in GET /api/authors/{id}/entries/."""
+        self.client.login(username="deleter", password="testpass123")
+        self.client.delete(self._api_entry_url())
+        response = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
+        data = response.json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertNotIn("To Be Deleted", titles)
+
+    def test_deleted_entry_hidden_from_unauthenticated_list(self):
+        """Deleted entry not in entries list for unauthenticated users."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        response = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
+        data = response.json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertNotIn("To Be Deleted", titles)
+
+    def test_deleted_entry_get_returns_404(self):
+        """GET on a deleted entry returns 404 for non-authors."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        response = self.client.get(self._api_entry_url())
+        self.assertEqual(response.status_code, 404)
+
+    def test_deleted_entry_get_returns_404_for_other_author(self):
+        """Another authenticated author cannot GET a deleted entry."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        self.client.login(username="other", password="testpass123")
+        response = self.client.get(self._api_entry_url())
+        self.assertEqual(response.status_code, 404)
+
+    def test_deleted_entry_get_returns_404_for_owner(self):
+        """Entry author cannot GET a deleted entry through the API."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.get(self._api_entry_url())
+        self.assertEqual(response.status_code, 404)
+
+    def test_deleted_entry_get_allowed_for_node_admin(self):
+        """Node admin (staff) can inspect deleted entries via API detail."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        User.objects.create_user(
+            username="admin",
+            password="testpass123",
+            is_staff=True,
+        )
+        self.client.login(username="admin", password="testpass123")
+        response = self.client.get(self._api_entry_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["title"], "To Be Deleted")
+
+    # --- API: Can delete entries of any visibility ---
+
+    def test_api_delete_unlisted_entry(self):
+        """API DELETE works on unlisted entries."""
+        self.entry.visibility = Entry.VISIBILITY_UNLISTED
+        self.entry.save()
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 200)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_DELETED)
+
+    def test_api_delete_friends_entry(self):
+        """API DELETE works on friends-only entries."""
+        self.entry.visibility = Entry.VISIBILITY_FRIENDS
+        self.entry.save()
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 200)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_DELETED)
+
+    # --- API: Deleted image entries ---
+
+    def test_deleted_image_entry_returns_404(self):
+        """GET .../image/ on a deleted image entry returns 404."""
+        img_entry = Entry.objects.create(
+            author=self.author,
+            title="Deleted Image",
+            content="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            contentType=Entry.CONTENT_IMAGE_PNG,
+            visibility=Entry.VISIBILITY_DELETED,
+        )
+        response = self.client.get(
+            _api(f"/authors/{self.author.id}/entries/{img_entry.id}/image/")
+        )
+        self.assertEqual(response.status_code, 404)
+
+    # --- Web UI: Delete via form ---
+
+    def test_web_delete_redirects_to_profile(self):
+        """Web POST to delete URL redirects to author profile."""
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.post(self._web_delete_url())
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(str(self.author.id), response.url)
+
+    def test_web_delete_sets_visibility_deleted(self):
+        """Web POST to delete URL soft-deletes the entry."""
+        self.client.login(username="deleter", password="testpass123")
+        self.client.post(self._web_delete_url())
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_DELETED)
+
+    def test_web_delete_requires_login(self):
+        """Web delete redirects to login when not authenticated."""
+        response = self.client.post(self._web_delete_url())
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("login", response.url)
+
+    def test_web_delete_requires_ownership(self):
+        """Web delete by a different author redirects without deleting."""
+        self.client.login(username="other", password="testpass123")
+        response = self.client.post(self._web_delete_url())
+        self.assertEqual(response.status_code, 302)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_web_deleted_entry_detail_returns_404(self):
+        """Deleted entry's web detail page returns 404."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        response = self.client.get(self._web_entry_url())
+        self.assertEqual(response.status_code, 404)
+
+    def test_web_deleted_entry_detail_accessible_for_node_admin(self):
+        """Node admin (staff) can view deleted entry details in web UI."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        User.objects.create_user(
+            username="webadmin",
+            password="testpass123",
+            is_staff=True,
+        )
+        self.client.login(username="webadmin", password="testpass123")
+        response = self.client.get(self._web_entry_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "To Be Deleted")
+
+    def test_web_deleted_entry_hidden_from_profile(self):
+        """Deleted entry does NOT appear on the author's profile page."""
+        self.client.login(username="deleter", password="testpass123")
+        self.client.post(self._web_delete_url())
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertNotContains(response, "To Be Deleted")
+
+    def test_web_deleted_entry_hidden_from_public_timeline(self):
+        """Deleted entry does NOT appear on the public timeline."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        response = self.client.get("/public/")
+        self.assertNotContains(response, "To Be Deleted")
+
+    # --- UI: Delete button affordances ---
+
+    def test_entry_detail_shows_delete_button_for_author(self):
+        """Entry detail page shows a delete button when viewed by the author."""
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.get(self._web_entry_url())
+        self.assertContains(response, "Delete")
+        self.assertContains(response, self._web_delete_url())
+
+    def test_entry_detail_no_delete_button_for_other(self):
+        """Entry detail page does NOT show delete button for other authors."""
+        self.client.login(username="other", password="testpass123")
+        response = self.client.get(self._web_entry_url())
+        self.assertNotContains(response, self._web_delete_url())
+
+    def test_entry_detail_no_delete_button_anonymous(self):
+        """Entry detail page does NOT show delete button for anonymous users."""
+        response = self.client.get(self._web_entry_url())
+        self.assertNotContains(response, "btn-delete")
+
+    def test_profile_page_shows_delete_for_own_entries(self):
+        """Author's own profile page shows delete buttons for their entries."""
+        self.client.login(username="deleter", password="testpass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertContains(response, "btn-delete-link")
+
+
+class UserStory2_11WebBrowserEntryManagementTests(TestCase):
+    """
+    US 2.11: As an author, I want to be able to use my web-browser to
+    manage/author my entries, so I don't have to use a clunky API. We don't
+    want authors to have to use django-rest-framework or Swagger.
+
+    Tests verify that authors can create, edit, delete, and view entries
+    entirely through the web UI—no API required.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(username="author1", password="testpass123")
+        self.author = Author.objects.create(
+            user=self.user,
+            displayName="Test Author",
+        )
+
+    def test_create_entry_via_web_form(self):
+        """Author can create an entry via the web form without using the API."""
+        self.client.login(username="author1", password="testpass123")
+        url = reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)})
+        response = self.client.post(url, {
+            "title": "Web-created post",
+            "description": "Made in browser",
+            "content": "Hello from the web UI",
+            "content_type": "text/plain",
+            "visibility": "PUBLIC",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Entry.objects.filter(author=self.author, title="Web-created post").exists())
+
+    def test_edit_entry_via_web_form(self):
+        """Author can edit an entry via the web form without using the API."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Original",
+            content="Original content",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="author1", password="testpass123")
+        url = reverse("web_entry_edit", kwargs={
+            "author_serial": str(self.author.id),
+            "entry_serial": str(entry.id),
+        })
+        response = self.client.post(url, {
+            "title": "Edited via web",
+            "description": entry.description,
+            "content": "Edited content",
+            "content_type": "text/plain",
+            "visibility": "PUBLIC",
+        })
+        self.assertEqual(response.status_code, 302)
+        entry.refresh_from_db()
+        self.assertEqual(entry.title, "Edited via web")
+        self.assertEqual(entry.content, "Edited content")
+
+    def test_delete_entry_via_web_form(self):
+        """Author can delete an entry via the web form without using the API."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="To delete",
+            content="Bye",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="author1", password="testpass123")
+        url = reverse("web_entry_delete", kwargs={
+            "author_serial": str(self.author.id),
+            "entry_serial": str(entry.id),
+        })
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, 302)
+        entry.refresh_from_db()
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_DELETED)
+
+    def test_view_entry_via_web(self):
+        """Author can view an entry via the web detail page without using the API."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Viewable",
+            content="Visible in browser",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        url = reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author.id),
+            "entry_serial": str(entry.id),
+        })
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Viewable")
+        self.assertContains(response, "Visible in browser")
+
+    def test_profile_has_new_entry_button(self):
+        """Author's profile has a 'New entry' button for web-based creation."""
+        self.client.login(username="author1", password="testpass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertContains(response, "New entry")
+        self.assertContains(response, reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)}))
+
+    def test_profile_empty_state_has_create_cta(self):
+        """When author has no entries, profile shows 'Create your first entry' CTA."""
+        self.client.login(username="author1", password="testpass123")
+        response = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertContains(response, "Create your first entry")
+        self.assertContains(response, reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)}))
+
+    def test_stream_has_new_entry_button(self):
+        """Stream page has 'New entry' button for quick creation from feed."""
+        self.client.login(username="author1", password="testpass123")
+        response = self.client.get("/stream/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "New entry")
+        self.assertContains(response, reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)}))
+
+    def test_entry_form_has_all_content_types(self):
+        """Entry form offers plain text, markdown, and image options—no API needed."""
+        self.client.login(username="author1", password="testpass123")
+        response = self.client.get(
+            reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertContains(response, "Plain text")
+        self.assertContains(response, "CommonMark")
+        self.assertContains(response, "Image")
+
+    def test_entry_form_has_visibility_options(self):
+        """Entry form has Public, Unlisted, Friends visibility—no API needed."""
+        self.client.login(username="author1", password="testpass123")
+        response = self.client.get(
+            reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)})
+        )
+        self.assertContains(response, "Public")
+        self.assertContains(response, "Unlisted")
+        self.assertContains(response, "Friends only")
+
+    def test_no_drf_or_swagger_required(self):
+        """Project does not require django-rest-framework browsable API or Swagger."""
+        from django.conf import settings
+        installed = [app for app in settings.INSTALLED_APPS if isinstance(app, str)]
+        self.assertNotIn("rest_framework", installed)
+
+
+class UserStory2_12OtherAuthorsCannotModifyEntriesTests(TestCase):
+    """
+    US 2.12: As an author, other authors cannot modify my entries, so that
+    I don't get impersonated.
+
+    Tests verify that only the entry's author can edit or delete via API
+    and web—other authenticated authors receive 403 (API) or redirect (web)
+    and the entry remains unchanged.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.author_a_user = User.objects.create_user(username="authorA", password="pass123")
+        self.author_a = Author.objects.create(user=self.author_a_user, displayName="Author A")
+        self.author_b_user = User.objects.create_user(username="authorB", password="pass123")
+        self.author_b = Author.objects.create(user=self.author_b_user, displayName="Author B")
+        self.entry = Entry.objects.create(
+            author=self.author_a,
+            title="Author A's Entry",
+            content="Only A can modify this",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    def _api_entry_url(self):
+        return _api(f"/authors/{self.author_a.id}/entries/{self.entry.id}/")
+
+    def _api_create_url(self):
+        return _api(f"/authors/{self.author_a.id}/entries/")
+
+    # --- API: Other author cannot edit ---
+
+    def test_api_put_entry_returns_403_for_other_author(self):
+        """API PUT by Author B on Author A's entry returns 403."""
+        self.client.login(username="authorB", password="pass123")
+        response = self.client.put(
+            self._api_entry_url(),
+            data=json.dumps({"title": "Hacked", "content": "Impersonation"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.title, "Author A's Entry")
+        self.assertEqual(self.entry.content, "Only A can modify this")
+
+    def test_api_delete_entry_returns_403_for_other_author(self):
+        """API DELETE by Author B on Author A's entry returns 403."""
+        self.client.login(username="authorB", password="pass123")
+        response = self.client.delete(self._api_entry_url())
+        self.assertEqual(response.status_code, 403)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_api_post_create_for_other_author_returns_403(self):
+        """API POST to create entry as Author A while logged in as Author B returns 403."""
+        self.client.login(username="authorB", password="pass123")
+        response = self.client.post(
+            self._api_create_url(),
+            data=json.dumps({
+                "title": "Fake entry",
+                "content": "Impersonating A",
+                "contentType": "text/plain",
+                "visibility": "PUBLIC",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Entry.objects.filter(author=self.author_a, title="Fake entry").exists())
+
+    # --- Web: Other author cannot edit ---
+
+    def test_web_edit_entry_redirects_for_other_author(self):
+        """Web edit form POST by Author B on Author A's entry redirects without modifying."""
+        self.client.login(username="authorB", password="pass123")
+        url = reverse("web_entry_edit", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        response = self.client.post(url, {
+            "title": "Hacked via web",
+            "description": self.entry.description,
+            "content": "Impersonation attempt",
+            "content_type": "text/plain",
+            "visibility": "PUBLIC",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.title, "Author A's Entry")
+        self.assertEqual(self.entry.content, "Only A can modify this")
+
+    def test_web_delete_entry_redirects_for_other_author(self):
+        """Web delete POST by Author B on Author A's entry redirects without deleting."""
+        self.client.login(username="authorB", password="pass123")
+        url = reverse("web_entry_delete", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, 302)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.visibility, Entry.VISIBILITY_PUBLIC)
+
+    def test_web_edit_form_not_accessible_to_other_author(self):
+        """Web GET edit form by Author B redirects to profile (no access)."""
+        self.client.login(username="authorB", password="pass123")
+        url = reverse("web_entry_edit", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 302)
+
+    # --- Author can modify their own entry ---
+
+    def test_author_can_edit_own_entry_via_api(self):
+        """Author A can PUT their own entry (ownership enforced correctly)."""
+        self.client.login(username="authorA", password="pass123")
+        response = self.client.put(
+            self._api_entry_url(),
+            data=json.dumps({"title": "Updated by owner", "content": "Legitimate edit"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.title, "Updated by owner")
+
+    def test_author_can_edit_own_entry_via_web(self):
+        """Author A can edit their own entry via web form."""
+        self.client.login(username="authorA", password="pass123")
+        url = reverse("web_entry_edit", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        response = self.client.post(url, {
+            "title": "Edited by owner",
+            "description": self.entry.description,
+            "content": "Legitimate web edit",
+            "content_type": "text/plain",
+            "visibility": "PUBLIC",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.title, "Edited by owner")
+
+    def test_entry_detail_hides_edit_delete_for_non_author(self):
+        """Entry detail page does NOT show Edit/Delete buttons to Author B."""
+        self.client.login(username="authorB", password="pass123")
+        url = reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, reverse("web_entry_edit", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        }))
+        self.assertNotContains(response, reverse("web_entry_delete", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        }))
+
+
+class UserStory4_2UnlistedEntriesTests(TestCase):
+    """
+    US 4.2: As an author, I want to make my entries unlisted, so that only
+    my followers can see them in their stream and on my profile, but anyone
+    with the link can view the entry.
+
+    Tests verify:
+    - Followers see unlisted entries in my_stream (feed).
+    - Followers see unlisted entries on author's profile page.
+    - API entries list returns unlisted for followers.
+    - Non-followers do NOT see unlisted in stream, profile, or API list.
+    - Anyone with direct link can view unlisted (web and API) — see US 5.1.
+    - Unlisted excluded from public timeline — see US 5.3.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+        self.bob_public = Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="public", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.bob_unlisted = Entry.objects.create(
+            author=self.author_b, title="Bob Unlisted",
+            content="followers and link only", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+
+    def _make_one_way(self, follower, following):
+        Follow.objects.get_or_create(follower=follower, following=following)
+
+    def test_stream_shows_unlisted_from_followed_author(self):
+        """Followers see unlisted entries from followed authors in their stream."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Public")
+        self.assertContains(resp, "Bob Unlisted")
+
+    def test_stream_excludes_unlisted_from_non_followed(self):
+        """Stream hides non-followed unlisted, but still shows public (US 4.6)."""
+        self._make_one_way(self.author_a, self.author_c)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Bob Unlisted")
+        self.assertContains(resp, "Bob Public")
+
+    def test_profile_shows_unlisted_to_follower(self):
+        """Followers see unlisted entries on author's profile."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "Bob Public")
+        self.assertContains(resp, "Bob Unlisted")
+
+    def test_profile_hides_unlisted_from_non_follower(self):
+        """Non-followers see only public entries on profile."""
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "Bob Public")
+        self.assertNotContains(resp, "Bob Unlisted")
+
+    def test_api_entries_list_includes_unlisted_for_follower(self):
+        """API entries list returns unlisted when requester follows the author."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        data = resp.json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertIn("Bob Unlisted", titles)
+
+    def test_api_entries_list_excludes_unlisted_for_non_follower(self):
+        """API entries list excludes unlisted for unauthenticated / non-followers."""
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertNotIn("Bob Unlisted", titles)
+
+    def test_unlisted_accessible_by_direct_link(self):
+        """Anyone with the link can view unlisted entry (web and API)."""
+        url = reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author_b.id),
+            "entry_serial": str(self.bob_unlisted.id),
+        })
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Bob Unlisted")
+        api_resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/{self.bob_unlisted.id}/"))
+        self.assertEqual(api_resp.status_code, 200)
+        self.assertEqual(api_resp.json()["title"], "Bob Unlisted")
+
+    def test_unlisted_excluded_from_public_timeline(self):
+        """Unlisted entries do not appear on /public/."""
+        resp = self.client.get("/public/")
+        self.assertNotContains(resp, "Bob Unlisted")
+
+
+class UserStory4_3FriendsOnlyEntriesTests(TestCase):
+    """
+    US 4.3: As an author, I want to make my entries friends-only, so that only
+    my friends (mutual followers) can see them in their stream and on my profile.
+
+    Tests verify:
+    - Author can create entries with FRIENDS visibility (API and web form).
+    - Friends see friends-only entries in stream, profile, and API.
+    - Followers (non-friends) do NOT see friends-only entries.
+    - Anonymous users do NOT see friends-only entries.
+    - Friends-only entries are NOT accessible by direct link without friendship.
+    - Friends-only excluded from public timeline.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+        self.bob_public = Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="public", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.bob_friends_only = Entry.objects.create(
+            author=self.author_b, title="Bob Friends Only",
+            content="mutual friends only", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+
+    def _make_friends(self, a, b):
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    def _make_one_way(self, follower, following):
+        Follow.objects.get_or_create(follower=follower, following=following)
+
+    def test_api_create_friends_only_entry(self):
+        """API POST creates entry with FRIENDS visibility."""
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.post(
+            _api(f"/authors/{self.author_b.id}/entries/"),
+            data=json.dumps({
+                "title": "API Friends Post",
+                "content": "Friends only via API",
+                "contentType": "text/plain",
+                "visibility": "FRIENDS",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+        entry = Entry.objects.get(author=self.author_b, title="API Friends Post")
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_FRIENDS)
+
+    def test_web_form_creates_friends_only_entry(self):
+        """Web form creates entry with FRIENDS visibility when selected."""
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.post(
+            reverse("web_entry_create", kwargs={"author_serial": self.author_b.id}),
+            {"title": "Web Friends Post", "description": "", "content": "Friends content",
+             "content_type": "text/plain", "visibility": "FRIENDS"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        entry = Entry.objects.get(author=self.author_b, title="Web Friends Post")
+        self.assertEqual(entry.visibility, Entry.VISIBILITY_FRIENDS)
+
+    def test_stream_shows_friends_only_to_friends(self):
+        """Friends see friends-only entries from friends in their stream."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+
+    def test_stream_hides_friends_only_from_followers(self):
+        """Followers (non-friends) do NOT see friends-only in stream."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Public")
+        self.assertNotContains(resp, "Bob Friends Only")
+
+    def test_profile_shows_friends_only_to_friends(self):
+        """Friends see friends-only entries on author's profile."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "Bob Friends Only")
+        self.assertContains(resp, "Bob Public")
+
+    def test_profile_hides_friends_only_from_followers(self):
+        """Followers (non-friends) see only public entries on profile."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "Bob Public")
+        self.assertNotContains(resp, "Bob Friends Only")
+
+    def test_api_entries_list_includes_friends_only_for_friends(self):
+        """API entries list returns friends-only when requester is friend."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertIn("Bob Friends Only", titles)
+
+    def test_api_entries_list_excludes_friends_only_for_non_friends(self):
+        """API entries list excludes friends-only for followers and anonymous."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertNotIn("Bob Friends Only", titles)
+
+        self.client.logout()
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Public", titles)
+        self.assertNotIn("Bob Friends Only", titles)
+
+    def test_friends_only_not_accessible_by_direct_link_without_friendship(self):
+        """Friends-only entry returns 403/404 when accessed by non-friend."""
+        self._make_one_way(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        web_resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": str(self.author_b.id),
+                "entry_serial": str(self.bob_friends_only.id),
+            })
+        )
+        self.assertEqual(web_resp.status_code, 403)
+        api_resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.bob_friends_only.id}/")
+        )
+        self.assertEqual(api_resp.status_code, 404)
+
+    def test_friends_only_accessible_by_friend_with_link(self):
+        """Friend can view friends-only entry by direct link."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        web_resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": str(self.author_b.id),
+                "entry_serial": str(self.bob_friends_only.id),
+            })
+        )
+        self.assertEqual(web_resp.status_code, 200)
+        self.assertContains(web_resp, "Bob Friends Only")
+
+    def test_friends_only_excluded_from_public_timeline(self):
+        """Friends-only entries do not appear on /public/."""
+        resp = self.client.get("/public/")
+        self.assertNotContains(resp, "Bob Friends Only")
+
+
+class UserStory4_4FriendsStreamTests(TestCase):
+    """
+    US 4.4: Friends see friends-only, unlisted, and public entries in stream.
+
+    Tests verify that when Alice and Bob are friends (mutual followers), Alice's
+    stream shows all of Bob's visible entries: public, unlisted, and friends-only.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+
+        self.bob_public = Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="public post", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.bob_unlisted = Entry.objects.create(
+            author=self.author_b, title="Bob Unlisted",
+            content="unlisted post", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.bob_friends_only = Entry.objects.create(
+            author=self.author_b, title="Bob Friends Only",
+            content="friends post", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+
+    def _make_friends(self, a, b):
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    def test_stream_shows_public_unlisted_friends_only_to_friend(self):
+        """Friend sees all three visibility types (public, unlisted, friends-only) in stream."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Public")
+        self.assertContains(resp, "Bob Unlisted")
+        self.assertContains(resp, "Bob Friends Only")
+
+    def test_stream_subtitle_mentions_unlisted(self):
+        """Stream page subtitle describes public, unlisted, and friends-only."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Public entries from everyone")
+        self.assertContains(resp, "unlisted entries")
+        self.assertContains(resp, "friends-only")
+
+
+class UserStory3_1StreamTests(TestCase):
+    """
+    US 3.1: As an author, I want a "stream" which shows all the entries I
+    should know about, so I don't have to switch between different pages.
+
+    (i)   Stream shows all public entries my node knows about.
+    (ii)  Stream shows unlisted and friends-only entries from followed authors.
+    (iii) Stream shows the most recent version of an edited entry.
+    (iv)  Stream does NOT show deleted entries.
+    Also: stream is sorted most recent first (US 3.2).
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+    def _make_friends(self, a, b):
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    # ---- (i) Stream shows all public entries the node knows about ----
+
+    def test_stream_shows_public_from_unfollowed_author(self):
+        """US 3.1(i): Public entries from authors I do NOT follow appear in stream."""
+        Entry.objects.create(
+            author=self.author_c, title="Carol Public",
+            content="hello", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Carol Public")
+
+    def test_stream_shows_public_from_followed_author(self):
+        """US 3.1(i): Public entries from authors I follow also appear in stream."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="hello", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Public")
+
+    def test_stream_shows_all_public_when_not_following_anyone(self):
+        """US 3.1(i): With no follows, stream still shows all public entries."""
+        Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="hi", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        Entry.objects.create(
+            author=self.author_c, title="Carol Public",
+            content="hi", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Public")
+        self.assertContains(resp, "Carol Public")
+
+    def test_stream_shows_own_public_entries(self):
+        """US 3.1(i): Author's own public entries appear in their stream."""
+        Entry.objects.create(
+            author=self.author_a, title="My Own Post",
+            content="me", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "My Own Post")
+
+    # ---- (ii) Stream shows unlisted + friends-only from followed authors ----
+
+    def test_stream_shows_unlisted_from_followed_author(self):
+        """US 3.1(ii): Unlisted entries from followed authors appear in stream."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Unlisted",
+            content="unlisted", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Unlisted")
+
+    def test_stream_hides_unlisted_from_non_followed_author(self):
+        """US 3.1(ii): Unlisted entries from non-followed authors do NOT appear."""
+        Entry.objects.create(
+            author=self.author_c, title="Carol Unlisted",
+            content="unlisted", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Carol Unlisted")
+
+    def test_stream_shows_friends_only_from_friends(self):
+        """US 3.1(ii): Friends-only entries appear in stream when mutual follow."""
+        self._make_friends(self.author_a, self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Friends Post",
+            content="friends", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Friends Post")
+
+    def test_stream_hides_friends_only_from_non_friend(self):
+        """US 3.1(ii): Friends-only entries hidden when only one-way follow."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Friends Post",
+            content="friends", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Bob Friends Post")
+
+    def test_stream_shows_all_visibilities_from_friend(self):
+        """US 3.1(ii): Friends see public + unlisted + friends-only in stream."""
+        self._make_friends(self.author_a, self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="pub", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        Entry.objects.create(
+            author=self.author_b, title="Bob Unlisted",
+            content="unl", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        Entry.objects.create(
+            author=self.author_b, title="Bob Friends",
+            content="fri", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Bob Public")
+        self.assertContains(resp, "Bob Unlisted")
+        self.assertContains(resp, "Bob Friends")
+
+    # ---- (iii) Stream shows the most recent version of edited entries ----
+
+    def test_stream_shows_updated_title_after_edit(self):
+        """US 3.1(iii): After editing a public entry's title, stream shows the new title."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Original Title",
+            content="content", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Original Title")
+        entry.title = "Updated Title"
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Updated Title")
+        self.assertNotContains(resp, "Original Title")
+
+    def test_stream_shows_updated_content_after_edit(self):
+        """US 3.1(iii): After editing content, stream shows updated content."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Bob Post",
+            content="old content here", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "old content here")
+        entry.content = "new content here"
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "new content here")
+        self.assertNotContains(resp, "old content here")
+
+    def test_stream_shows_latest_after_api_edit(self):
+        """US 3.1(iii): Editing via API PUT, stream reflects the update."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Before Edit",
+            content="before", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="bob", password="pass123")
+        self.client.put(
+            _api(f"/authors/{self.author_b.id}/entries/{entry.id}/"),
+            data=json.dumps({"title": "After Edit", "content": "after"}),
+            content_type="application/json",
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "After Edit")
+        self.assertNotContains(resp, "Before Edit")
+
+    def test_stream_shows_latest_after_web_edit(self):
+        """US 3.1(iii): Editing via web form, stream reflects the update."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Web Before",
+            content="before", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="bob", password="pass123")
+        self.client.post(
+            f"/authors/{self.author_b.id}/entries/{entry.id}/edit/",
+            {"title": "Web After", "content": "after",
+             "content_type": "text/plain", "visibility": "PUBLIC"},
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Web After")
+        self.assertNotContains(resp, "Web Before")
+
+    def test_stream_shows_latest_unlisted_after_edit(self):
+        """US 3.1(iii): Edited unlisted entry shows latest version to followers."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        entry = Entry.objects.create(
+            author=self.author_b, title="Unlisted Original",
+            content="v1", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Unlisted Original")
+        entry.title = "Unlisted Updated"
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Unlisted Updated")
+        self.assertNotContains(resp, "Unlisted Original")
+
+    def test_stream_shows_latest_friends_only_after_edit(self):
+        """US 3.1(iii): Edited friends-only entry shows latest version to friends."""
+        self._make_friends(self.author_a, self.author_b)
+        entry = Entry.objects.create(
+            author=self.author_b, title="Friends Original",
+            content="v1", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Friends Original")
+        entry.title = "Friends Updated"
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Friends Updated")
+        self.assertNotContains(resp, "Friends Original")
+
+    # ---- (iv) Stream does NOT show deleted entries ----
+
+    def test_stream_excludes_deleted_public_entry(self):
+        """US 3.1(iv): A public entry that is deleted does NOT appear in stream."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Will Be Deleted",
+            content="content", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Will Be Deleted")
+        entry.visibility = Entry.VISIBILITY_DELETED
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Will Be Deleted")
+
+    def test_stream_excludes_deleted_unlisted_entry(self):
+        """US 3.1(iv): A deleted unlisted entry does NOT appear in stream."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        entry = Entry.objects.create(
+            author=self.author_b, title="Unlisted Gone",
+            content="ul", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Unlisted Gone")
+        entry.visibility = Entry.VISIBILITY_DELETED
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Unlisted Gone")
+
+    def test_stream_excludes_deleted_friends_only_entry(self):
+        """US 3.1(iv): A deleted friends-only entry does NOT appear in stream."""
+        self._make_friends(self.author_a, self.author_b)
+        entry = Entry.objects.create(
+            author=self.author_b, title="Friends Gone",
+            content="fr", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Friends Gone")
+        entry.visibility = Entry.VISIBILITY_DELETED
+        entry.save()
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Friends Gone")
+
+    def test_stream_after_api_delete(self):
+        """US 3.1(iv): Deleting via API removes entry from stream."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="API Delete Me",
+            content="bye", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "API Delete Me")
+        self.client.login(username="bob", password="pass123")
+        self.client.delete(_api(f"/authors/{self.author_b.id}/entries/{entry.id}/"))
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "API Delete Me")
+
+    def test_stream_after_web_delete(self):
+        """US 3.1(iv): Deleting via web UI removes entry from stream."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Web Delete Me",
+            content="bye", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Web Delete Me")
+        self.client.login(username="bob", password="pass123")
+        self.client.post(f"/authors/{self.author_b.id}/entries/{entry.id}/delete/")
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Web Delete Me")
+
+    def test_stream_never_shows_deleted_visibility(self):
+        """US 3.1(iv): Entries created with DELETED visibility never appear."""
+        Entry.objects.create(
+            author=self.author_b, title="Born Deleted",
+            content="nope", visibility=Entry.VISIBILITY_DELETED,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Born Deleted")
+
+    # ---- Sorting: most recent first (US 3.2) ----
+
+    def test_stream_sorted_most_recent_first(self):
+        """US 3.2: Stream entries are sorted with the most recent first."""
+        import time
+        Entry.objects.create(
+            author=self.author_b, title="Older Post",
+            content="older", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        time.sleep(0.05)
+        Entry.objects.create(
+            author=self.author_c, title="Newer Post",
+            content="newer", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        content = resp.content.decode()
+        older_pos = content.find("Older Post")
+        newer_pos = content.find("Newer Post")
+        self.assertGreater(older_pos, -1)
+        self.assertGreater(newer_pos, -1)
+        self.assertLess(newer_pos, older_pos, "Newer post should appear before older post")
+
+    # ---- Stream requires authentication ----
+
+    def test_stream_requires_login(self):
+        """Stream page redirects to login when not authenticated."""
+        resp = self.client.get("/stream/")
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/login/", resp.url)
+
+    # ---- Pagination ----
+
+    def test_stream_is_paginated(self):
+        """Stream supports pagination with page and size params."""
+        for i in range(15):
+            Entry.objects.create(
+                author=self.author_b, title=f"Post {i}",
+                content=f"content {i}", visibility=Entry.VISIBILITY_PUBLIC,
+            )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/?page=1&size=5")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Page 1 of 3")
+
+
+class UserStory3_1StreamAPITests(TestCase):
+    """
+    US 3.1: Stream API endpoint — GET /api/stream/
+
+    Tests the stream at the API level (for future Android client compatibility).
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+    def _make_friends(self, a, b):
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    def test_api_stream_requires_auth(self):
+        """GET /api/stream/ returns 403 when not authenticated."""
+        resp = self.client.get(_api("/stream/"))
+        self.assertEqual(resp.status_code, 403)
+
+    def test_api_stream_returns_entries_type(self):
+        """GET /api/stream/ returns type 'entries' with pagination."""
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api("/stream/"))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["type"], "entries")
+        self.assertIn("src", data)
+        self.assertIn("page_number", data)
+        self.assertIn("size", data)
+        self.assertIn("count", data)
+
+    def test_api_stream_includes_public_entries(self):
+        """US 3.1(i) API: Public entries from any author appear in stream."""
+        Entry.objects.create(
+            author=self.author_b, title="Bob Public API",
+            content="hello", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        Entry.objects.create(
+            author=self.author_c, title="Carol Public API",
+            content="hi", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api("/stream/"))
+        data = resp.json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Bob Public API", titles)
+        self.assertIn("Carol Public API", titles)
+
+    def test_api_stream_includes_unlisted_from_followed(self):
+        """US 3.1(ii) API: Unlisted entries from followed authors appear."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Unlisted API",
+            content="ul", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Bob Unlisted API", titles)
+
+    def test_api_stream_excludes_unlisted_from_non_followed(self):
+        """US 3.1(ii) API: Unlisted from non-followed authors are hidden."""
+        Entry.objects.create(
+            author=self.author_c, title="Carol Unlisted API",
+            content="ul", visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertNotIn("Carol Unlisted API", titles)
+
+    def test_api_stream_includes_friends_only_from_friends(self):
+        """US 3.1(ii) API: Friends-only from friends appear in stream."""
+        self._make_friends(self.author_a, self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Friends API",
+            content="fr", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Bob Friends API", titles)
+
+    def test_api_stream_excludes_friends_only_from_non_friend(self):
+        """US 3.1(ii) API: Friends-only from non-friends are hidden."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Entry.objects.create(
+            author=self.author_b, title="Bob Friends API",
+            content="fr", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertNotIn("Bob Friends API", titles)
+
+    def test_api_stream_shows_latest_after_edit(self):
+        """US 3.1(iii) API: Edited entry shows updated content in stream."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Before Edit API",
+            content="old", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Before Edit API", titles)
+        entry.title = "After Edit API"
+        entry.save()
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("After Edit API", titles)
+        self.assertNotIn("Before Edit API", titles)
+
+    def test_api_stream_excludes_deleted(self):
+        """US 3.1(iv) API: Deleted entries do NOT appear in stream."""
+        entry = Entry.objects.create(
+            author=self.author_b, title="Delete Me API",
+            content="bye", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Delete Me API", titles)
+        entry.visibility = Entry.VISIBILITY_DELETED
+        entry.save()
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertNotIn("Delete Me API", titles)
+
+    def test_api_stream_sorted_most_recent_first(self):
+        """US 3.2 API: Stream is sorted most recent first."""
+        import time
+        Entry.objects.create(
+            author=self.author_b, title="Older API",
+            content="older", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        time.sleep(0.05)
+        Entry.objects.create(
+            author=self.author_c, title="Newer API",
+            content="newer", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Older API", titles)
+        self.assertIn("Newer API", titles)
+        self.assertLess(titles.index("Newer API"), titles.index("Older API"))
+
+    def test_api_stream_pagination(self):
+        """API stream supports pagination with page and size params."""
+        for i in range(15):
+            Entry.objects.create(
+                author=self.author_b, title=f"API Post {i}",
+                content=f"content {i}", visibility=Entry.VISIBILITY_PUBLIC,
+            )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api("/stream/?page=1&size=5"))
+        data = resp.json()
+        self.assertEqual(len(data["src"]), 5)
+        self.assertEqual(data["count"], 15)
+        self.assertEqual(data["page_number"], 1)
+        self.assertEqual(data["size"], 5)
+
+    def test_api_stream_entry_objects_have_correct_format(self):
+        """API stream entry objects include all required fields."""
+        Entry.objects.create(
+            author=self.author_b, title="Format Check",
+            content="content", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        entry = data["src"][0]
+        self.assertEqual(entry["type"], "entry")
+        self.assertIn("id", entry)
+        self.assertIn("title", entry)
+        self.assertIn("content", entry)
+        self.assertIn("contentType", entry)
+        self.assertIn("author", entry)
+        self.assertIn("published", entry)
+        self.assertIn("visibility", entry)
+        self.assertEqual(entry["author"]["type"], "author")
+
+
+class GitHubImportTests(AuthorAndEntryTestBase):
+    """US 1.4 – importing GitHub activity as entries."""
+
+    FAKE_PUSH = {
+        "id": "900001", "type": "PushEvent",
+        "repo": {"name": "vansh/blog-app"},
+        "payload": {"ref": "refs/heads/main",
+                    "commits": [{"message": "update README"}]},
+        "created_at": "2025-06-15T10:30:00Z",
+    }
+    FAKE_CREATE = {
+        "id": "900002", "type": "CreateEvent",
+        "repo": {"name": "vansh/blog-app"},
+        "payload": {"ref_type": "branch", "ref": "develop"},
+        "created_at": "2025-06-14T09:00:00Z",
+    }
+    FAKE_ISSUE = {
+        "id": "900003", "type": "IssuesEvent",
+        "repo": {"name": "vansh/blog-app"},
+        "payload": {"action": "opened",
+                    "issue": {"title": "Navbar is broken"}},
+        "created_at": "2025-06-13T08:00:00Z",
+    }
+    FAKE_PR = {
+        "id": "900004", "type": "PullRequestEvent",
+        "repo": {"name": "vansh/blog-app"},
+        "payload": {"action": "opened",
+                    "pull_request": {"title": "Add dark theme"}},
+        "created_at": "2025-06-12T07:00:00Z",
+    }
+    FAKE_FORK = {
+        "id": "900005", "type": "ForkEvent",
+        "repo": {"name": "django/django"},
+        "payload": {"forkee": {"full_name": "vansh/django"}},
+        "created_at": "2025-06-11T06:00:00Z",
+    }
+    FAKE_STAR = {
+        "id": "900006", "type": "WatchEvent",
+        "repo": {"name": "django/django"},
+        "payload": {},
+        "created_at": "2025-06-10T05:00:00Z",
+    }
+    FAKE_RELEASE = {
+        "id": "900007", "type": "ReleaseEvent",
+        "repo": {"name": "vansh/blog-app"},
+        "payload": {"release": {"tag_name": "v2.0.0"}},
+        "created_at": "2025-06-09T04:00:00Z",
+    }
+
+    def _all_events(self):
+        return [self.FAKE_PUSH, self.FAKE_CREATE, self.FAKE_ISSUE,
+                self.FAKE_PR, self.FAKE_FORK, self.FAKE_STAR,
+                self.FAKE_RELEASE]
+
+    def _import_url(self):
+        return reverse("web_import_github",
+                       kwargs={"author_serial": self.author.id})
+
+    def test_anon_user_gets_redirected(self):
+        r = self.client.post(self._import_url())
+        self.assertEqual(r.status_code, 302)
+        self.assertIn("/login/", r["Location"])
+
+    def test_get_method_not_allowed(self):
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.get(self._import_url())
+        self.assertEqual(r.status_code, 405)
+
+    def test_other_user_cannot_import(self):
+        stranger = User.objects.create_user(username="stranger", password="pw")
+        Author.objects.create(user=stranger, displayName="Stranger")
+        self.client.login(username="stranger", password="pw")
+        r = self.client.post(self._import_url())
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(Entry.objects.filter(author=self.author).exists())
+
+    def test_button_shows_when_github_filled(self):
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.get(reverse("web_profile",
+                                    kwargs={"author_serial": self.author.id}))
+        self.assertContains(r, "Import from GitHub")
+
+    def test_button_hidden_when_no_github(self):
+        self.author.github = ""
+        self.author.save()
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.get(reverse("web_profile",
+                                    kwargs={"author_serial": self.author.id}))
+        self.assertNotContains(r, "Import from GitHub")
+
+    def test_button_not_visible_to_visitors(self):
+        visitor = User.objects.create_user(username="vis", password="pw")
+        Author.objects.create(user=visitor, displayName="Vis")
+        self.client.login(username="vis", password="pw")
+        r = self.client.get(reverse("web_profile",
+                                    kwargs={"author_serial": self.author.id}))
+        self.assertNotContains(r, "Import from GitHub")
+
+    def test_username_from_https_url(self):
+        from .github_import import get_github_username
+        self.assertEqual(
+            get_github_username("https://github.com/vanshtaneja23"),
+            "vanshtaneja23"
+        )
+
+    def test_username_trailing_slash(self):
+        from .github_import import get_github_username
+        self.assertEqual(get_github_username("https://github.com/vanshtaneja23/"),
+                         "vanshtaneja23")
+
+    def test_username_http_url(self):
+        from .github_import import get_github_username
+        self.assertEqual(get_github_username("http://github.com/octocat"),
+                         "octocat")
+
+    def test_username_bad_input(self):
+        from .github_import import get_github_username
+        self.assertIsNone(get_github_username(None))
+        self.assertIsNone(get_github_username(""))
+        self.assertIsNone(get_github_username("https://gitlab.com/nope"))
+
+    def test_parse_push_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_PUSH)
+        self.assertIsNotNone(result)
+        self.assertIn("Pushed", result[0])
+        self.assertIn("blog-app", result[0])
+
+    def test_parse_create_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_CREATE)
+        self.assertIsNotNone(result)
+        self.assertIn("Created", result[0])
+
+    def test_parse_issue_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_ISSUE)
+        self.assertIn("Issue", result[0])
+
+    def test_parse_pr_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_PR)
+        self.assertIn("Pull request", result[0])
+
+    def test_parse_fork_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_FORK)
+        self.assertIn("Forked", result[0])
+
+    def test_parse_star_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_STAR)
+        self.assertIn("Starred", result[0])
+
+    def test_parse_release_event(self):
+        from .github_import import parse_event
+        result = parse_event(self.FAKE_RELEASE)
+        self.assertIn("Release", result[0])
+
+    def test_unknown_event_ignored(self):
+        from .github_import import parse_event
+        self.assertIsNone(parse_event({
+            "type": "SomethingWeird", "repo": {"name": "x"}, "payload": {},
+        }))
+
+    def test_push_with_zero_commits(self):
+        from .github_import import parse_event
+        self.assertIsNone(parse_event({
+            "type": "PushEvent", "repo": {"name": "x"},
+            "payload": {"ref": "refs/heads/main", "commits": []},
+            "created_at": "2025-01-01T00:00:00Z",
+        }))
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_all_events_become_public_entries(self, mock_fetch):
+        mock_fetch.return_value = self._all_events()
+        from .github_import import import_github_activity
+
+        n, err = import_github_activity(self.author)
+        self.assertIsNone(err)
+        self.assertEqual(n, 7)
+
+        qs = Entry.objects.filter(author=self.author)
+        self.assertEqual(qs.count(), 7)
+        for e in qs:
+            self.assertEqual(e.visibility, Entry.VISIBILITY_PUBLIC)
+            self.assertEqual(e.contentType, Entry.CONTENT_PLAIN)
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_entry_fields_populated(self, mock_fetch):
+        mock_fetch.return_value = [self.FAKE_PUSH]
+        from .github_import import import_github_activity
+        import_github_activity(self.author)
+
+        e = Entry.objects.get(author=self.author, github_event_id=900001)
+        self.assertIn("Pushed", e.title)
+        self.assertTrue(e.description)
+        self.assertTrue(e.content)
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_no_duplicates_on_reimport(self, mock_fetch):
+        mock_fetch.return_value = self._all_events()
+        from .github_import import import_github_activity
+
+        first, _ = import_github_activity(self.author)
+        second, _ = import_github_activity(self.author)
+        self.assertEqual(first, 7)
+        self.assertEqual(second, 0)
+        self.assertEqual(Entry.objects.filter(author=self.author).count(), 7)
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_missing_github_url(self, mock_fetch):
+        self.author.github = ""
+        self.author.save()
+        from .github_import import import_github_activity
+
+        n, err = import_github_activity(self.author)
+        self.assertEqual(n, 0)
+        self.assertIn("No GitHub username", err)
+        mock_fetch.assert_not_called()
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_api_down(self, mock_fetch):
+        mock_fetch.return_value = None
+        from .github_import import import_github_activity
+
+        n, err = import_github_activity(self.author)
+        self.assertEqual(n, 0)
+        self.assertIn("Could not fetch", err)
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_unknown_events_silently_skipped(self, mock_fetch):
+        mock_fetch.return_value = [
+            self.FAKE_PUSH,
+            {"id": "888888", "type": "MysteryEvent",
+             "repo": {"name": "r"}, "payload": {},
+             "created_at": "2025-01-01T00:00:00Z"},
+        ]
+        from .github_import import import_github_activity
+        n, err = import_github_activity(self.author)
+        self.assertIsNone(err)
+        self.assertEqual(n, 1)
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_post_creates_and_redirects(self, mock_fetch):
+        mock_fetch.return_value = [self.FAKE_PUSH]
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.post(self._import_url())
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(Entry.objects.filter(author=self.author).exists())
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_success_message(self, mock_fetch):
+        mock_fetch.return_value = [self.FAKE_PUSH]
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.post(self._import_url(), follow=True)
+        self.assertContains(r, "Imported 1 GitHub activity")
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_error_message_on_failure(self, mock_fetch):
+        mock_fetch.return_value = None
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.post(self._import_url(), follow=True)
+        self.assertContains(r, "Could not fetch")
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_nothing_new_message(self, mock_fetch):
+        mock_fetch.return_value = []
+        self.client.login(username="testuser", password="testpass123")
+        r = self.client.post(self._import_url(), follow=True)
+        self.assertContains(r, "No new GitHub activity")
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_entries_api_returns_imports(self, mock_fetch):
+        mock_fetch.return_value = self._all_events()
+        from .github_import import import_github_activity
+        import_github_activity(self.author)
+
+        r = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
+        self.assertEqual(r.status_code, 200)
+        self.assertGreaterEqual(r.json()["count"], 7)
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_single_entry_api(self, mock_fetch):
+        mock_fetch.return_value = [self.FAKE_PUSH]
+        from .github_import import import_github_activity
+        import_github_activity(self.author)
+
+        entry = Entry.objects.get(github_event_id=900001)
+        r = self.client.get(
+            _api(f"/authors/{self.author.id}/entries/{entry.id}/"))
+        data = r.json()
+        self.assertEqual(data["type"], "entry")
+        self.assertIn("Pushed", data["title"])
+        self.assertEqual(data["visibility"], "PUBLIC")
+
+    @unittest.mock.patch("api.github_import.fetch_public_events")
+    def test_public_entries_visible_without_login(self, mock_fetch):
+        mock_fetch.return_value = [self.FAKE_PUSH]
+        from .github_import import import_github_activity
+        import_github_activity(self.author)
+
+        self.client.logout()
+        r = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
+        self.assertEqual(r.status_code, 200)
+        self.assertGreaterEqual(r.json()["count"], 1)
