@@ -112,7 +112,10 @@ def author_detail(request, author_serial):
 
 @require_http_methods(["GET", "POST"])
 def author_entries_list(request, author_serial):
-    """GET: entries (public only if not auth as author; + friends-only for friends). POST: create entry (auth as author)."""
+    """
+    GET: entries (public only if not auth as author; + friends-only for friends).
+    POST: create entry (auth as author).
+    """
     author = get_object_or_404(Author, id=author_serial)
     if request.method == "GET":
         qs = Entry.objects.filter(author=author).exclude(
@@ -488,6 +491,8 @@ def follow_requests_list(request, author_serial):
         "type": "follow_requests",
         "items": items,
     })
+
+
 inbox_post = _not_implemented
 entry_comments_list = _not_implemented
 entry_comment_detail = _not_implemented
