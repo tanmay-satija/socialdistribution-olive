@@ -4,7 +4,7 @@
 
 This document describes the REST API for SocialDistribution, a distributed social networking platform. It covers the endpoints implemented for Part 1 (Halfway Prototype).
 
-**Validated on `main` branch :** All user stories listed in [Validation: User Stories vs Code](#validation-user-stories-vs-code) have been verified as implemented in code (not just closed as issues).
+**Validated on `main(2024)` branch :** All user stories listed in [Validation: User Stories vs Code](#validation-user-stories-vs-code) have been verified as implemented in code (not just closed as issues).
 
 ---
 
@@ -792,7 +792,7 @@ GET /api/authors/?page=4&size=40
 
 ## Validation: All Closed Part 1 Issues vs Code
 
-This section maps **all 34 closed Part 1 issues** (from GitHub) to the implementation. All work is done on ``; after Part 1 verification this will merge to `main`.
+This section maps **all 34 closed Part 1 issues** (from GitHub) to the implementation. All work is done on ``; after Part 1 verification this will merge to `main(2024)`.
 
 ### Identity (#1–#7)
 
@@ -858,7 +858,7 @@ This section maps **all 34 closed Part 1 issues** (from GitHub) to the implement
 | #43 | 6.5 | Unfollow authors | `following_detail` DELETE; `UserStory6_5UnfollowTests` |
 | #44 | 6.6 | Friends (mutual follow) | `are_friends()`; `UserStory6_6FriendsTests` |
 
-**Summary:** All 34 closed Part 1 issues are implemented on `2024`.
+**Summary:** All 34 closed Part 1 issues are implemented on `main(2024)`.
 
 ---
 
