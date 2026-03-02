@@ -31,7 +31,7 @@ This document describes the REST API for SocialDistribution, a distributed socia
 8. [Followers API](#followers-api)
 9. [Follow Requests API](#follow-requests-api)
 10. [Pagination](#pagination)
-11. [User Stories Covered](#user-stories-covered)
+11. [User Stories Covered](#user-stories-covered-part-1)
 12. [Validation: User Stories vs Code](#validation-user-stories-vs-code)
 
 ---
