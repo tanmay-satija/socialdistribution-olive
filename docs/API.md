@@ -790,7 +790,7 @@ GET /api/authors/?page=4&size=40
 
 ---
 
-## Validation: All Closed Part 1 Issues vs Code
+## Validation: User Stories vs Code
 
 This section maps **all 34 closed Part 1 issues** (from GitHub) to the implementation. All work is done on ``; after Part 1 verification this will merge to `main(2024)`.
 
