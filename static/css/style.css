@@ -126,6 +126,49 @@ body {
     background: rgba(31, 91, 131, 0.14);
 }
 
+.nav-logout-form,
+.inline-logout-form {
+    display: inline;
+}
+
+.nav-logout-form button,
+.inline-logout-form button {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.nav-logout-form {
+    display: inline-flex;
+}
+
+.nav-logout-form button {
+    padding: 0.46rem 0.82rem;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    font-size: 0.92rem;
+    transition: transform 160ms ease, color 160ms ease, border-color 160ms ease, background-color 180ms ease;
+}
+
+.nav-logout-form button:hover {
+    transform: translateY(-1px);
+    border-color: var(--line-strong);
+    color: var(--brand);
+    background: rgba(255, 255, 255, 0.8);
+}
+
+.inline-logout-form button {
+    text-decoration: underline;
+}
+
+.inline-logout-form button:hover {
+    color: var(--brand);
+}
+
 .nav-requests {
     position: relative;
 }
