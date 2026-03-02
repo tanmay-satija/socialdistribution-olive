@@ -12,7 +12,7 @@ This document describes the REST API for SocialDistribution, a distributed socia
 
 | Property | Value |
 |----------|-------|
-| **Base URL** | `http://localhost:8000` (local) or your Heroku app URL |
+| **Base URL** | `http://localhost:8000` (local) or Heroku app URL (once deployed in part 3-5)|
 | **API Prefix** | `/api/` |
 | **Authentication** | Session-based (Django auth). Log in via `POST /login/`; log out via `POST /logout/` (web UI provides forms). |
 | **Content Type** | `application/json` for request/response bodies |
@@ -792,7 +792,7 @@ GET /api/authors/?page=4&size=40
 
 ## Validation: All Closed Part 1 Issues vs Code
 
-This section maps **all 34 closed Part 1 issues** (from GitHub) to the implementation. All work is done on `staging`; after Part 1 verification this will merge to `main`.
+This section maps **all 34 closed Part 1 issues** (from GitHub) to the implementation. All work is done on ``; after Part 1 verification this will merge to `main`.
 
 ### Identity (#1–#7)
 
@@ -858,7 +858,7 @@ This section maps **all 34 closed Part 1 issues** (from GitHub) to the implement
 | #43 | 6.5 | Unfollow authors | `following_detail` DELETE; `UserStory6_5UnfollowTests` |
 | #44 | 6.6 | Friends (mutual follow) | `are_friends()`; `UserStory6_6FriendsTests` |
 
-**Summary:** All 34 closed Part 1 issues are implemented on `staging` (will merge to `main` after Part 1 verification).
+**Summary:** All 34 closed Part 1 issues are implemented on `2024`.
 
 ---
 
