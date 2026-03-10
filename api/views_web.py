@@ -19,7 +19,7 @@ from django.views.decorators.http import require_http_methods
 
 from django.db.models import Q
 
-from .models import Author, Entry, Follow, FollowRequest, Comment, Like, are_friends
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
 
 User = get_user_model()
 
@@ -229,11 +229,23 @@ def entry_detail(request, author_serial, entry_serial):
         if not request.user.is_authenticated or me is None:
             return redirect("login")
         like_action = request.POST.get("like_action")
+        comment_like_action = request.POST.get("comment_like_action")
         if like_action in ("like", "unlike"):
             if like_action == "like":
                 Like.objects.get_or_create(author=me, entry=entry)
             else:
                 Like.objects.filter(author=me, entry=entry).delete()
+        elif comment_like_action in ("like", "unlike"):
+            comment_id = request.POST.get("comment_id")
+            try:
+                comment = Comment.objects.get(id=comment_id, entry=entry)
+            except (Comment.DoesNotExist, ValueError):
+                comment = None
+            if comment is not None:
+                if comment_like_action == "like":
+                    CommentLike.objects.get_or_create(author=me, comment=comment)
+                else:
+                    CommentLike.objects.filter(author=me, comment=comment).delete()
         else:
             text = (request.POST.get("comment") or "").strip()
             if text:
@@ -249,6 +261,16 @@ def entry_detail(request, author_serial, entry_serial):
     comments = Comment.objects.filter(entry=entry).select_related("author")
     likes_count = Like.objects.filter(entry=entry).count()
     user_has_liked = bool(me and Like.objects.filter(entry=entry, author=me).exists())
+
+    # Attach like metadata to each comment.
+    comment_likes = CommentLike.objects.filter(comment__entry=entry).values("comment_id", "author_id")
+    likes_by_comment = {}
+    for row in comment_likes:
+        likes_by_comment.setdefault(row["comment_id"], set()).add(row["author_id"])
+    for c in comments:
+        liked_authors = likes_by_comment.get(c.id, set())
+        c.likes_count = len(liked_authors)
+        c.user_has_liked = bool(me and me.pk in liked_authors)
     return render(request, "entry_detail_page.html", {
         "profile_author": author,
         "entry": entry,
