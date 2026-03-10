@@ -12,7 +12,7 @@ from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from .models import Author, Entry, Follow, FollowRequest, Comment, Like, are_friends
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
 
 User = get_user_model()
 
@@ -445,6 +445,97 @@ class UserStory7_2LikeEntriesTests(AuthorAndEntryTestBase):
         self.assertEqual(len(data["src"]), 1)
         self.assertEqual(data["src"][0]["type"], "like")
 
+
+class UserStory7_3LikeCommentsTests(AuthorAndEntryTestBase):
+    """#7.3: Like comments I can access."""
+
+    def setUp(self):
+        super().setUp()
+        self.other_user = User.objects.create_user(
+            username="commentliker", password="clikepass123"
+        )
+        self.other_author = Author.objects.create(
+            user=self.other_user,
+            displayName="Comment Liker",
+        )
+
+    def test_web_like_and_unlike_comment(self):
+        """Web UI lets an authenticated author like and unlike a comment on a public entry."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Entry with comment",
+            content="Base entry",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        comment = Comment.objects.create(
+            author=self.author,
+            entry=entry,
+            comment="Original comment",
+            contentType=Entry.CONTENT_PLAIN,
+        )
+        self.client.login(username="commentliker", password="clikepass123")
+        url = reverse(
+            "web_entry_detail",
+            kwargs={"author_serial": self.author.id, "entry_serial": entry.id},
+        )
+
+        # Initially, comment has 0 likes.
+        resp_get = self.client.get(url)
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, "0 likes")
+
+        # Like the comment.
+        resp_like = self.client.post(url, data={
+            "comment_like_action": "like",
+            "comment_id": str(comment.id),
+        })
+        self.assertIn(resp_like.status_code, (302, 303))
+        self.assertTrue(
+            CommentLike.objects.filter(comment=comment, author=self.other_author).exists()
+        )
+        resp_after_like = self.client.get(url)
+        self.assertContains(resp_after_like, "1 like")
+
+        # Unlike the comment.
+        resp_unlike = self.client.post(url, data={
+            "comment_like_action": "unlike",
+            "comment_id": str(comment.id),
+        })
+        self.assertIn(resp_unlike.status_code, (302, 303))
+        self.assertFalse(
+            CommentLike.objects.filter(comment=comment, author=self.other_author).exists()
+        )
+        resp_after_unlike = self.client.get(url)
+        self.assertContains(resp_after_unlike, "0 likes")
+
+    def test_api_get_comment_likes_list(self):
+        """API GET comment likes list returns likes for a comment the caller can access."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Entry for comment likes",
+            content="Base entry",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        comment = Comment.objects.create(
+            author=self.author,
+            entry=entry,
+            comment="Original comment",
+            contentType=Entry.CONTENT_PLAIN,
+        )
+        CommentLike.objects.create(author=self.author, comment=comment)
+        # comment_fqid is percent-encoded FQID; for local tests we only need the UUID segment.
+        comment_fqid = str(comment.id)
+        response = self.client.get(
+            _api(f"/authors/{self.author.id}/entries/{entry.id}/comments/{comment_fqid}/likes/")
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "likes")
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(len(data["src"]), 1)
+        self.assertEqual(data["src"][0]["type"], "like")
 
 class UserStory7WebProfileTests(AuthorAndEntryTestBase):
     """#7: Web UI for profile - profile page loads, edit requires login."""
