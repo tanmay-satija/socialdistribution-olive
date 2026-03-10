@@ -13,7 +13,7 @@ from django.http import JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.shortcuts import get_object_or_404
 
-from .models import Author, Entry, Follow, FollowRequest, are_friends
+from .models import Author, Entry, Follow, FollowRequest, Comment, are_friends
 from .utils import build_author_obj, build_entry_obj
 
 User = get_user_model()
@@ -494,8 +494,99 @@ def follow_requests_list(request, author_serial):
 
 
 inbox_post = _not_implemented
-entry_comments_list = _not_implemented
-entry_comment_detail = _not_implemented
+
+
+@require_http_methods(["GET", "POST"])
+def entry_comments_list(request, author_serial, entry_serial):
+    """
+    GET [local, remote]: list comments on an entry.
+    POST [local]: authenticated author adds a comment on an entry they can access.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, author=author, id=entry_serial)
+
+    req_author = _get_request_author(request)
+    is_author = req_author is not None and req_author.pk == author.pk
+    is_admin = _is_node_admin(request)
+
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+        return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
+        if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author)):
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+
+    if request.method == "GET":
+        page_num = max(1, int(request.GET.get("page", 1)))
+        size = max(1, min(100, int(request.GET.get("size", 10))))
+        comments_qs = Comment.objects.filter(entry=entry).select_related("author")
+        paginator = Paginator(comments_qs, size)
+        page = paginator.get_page(page_num)
+        items = [build_comment_obj(c, request) for c in page.object_list]
+        api_base = request.build_absolute_uri("/api/").rstrip("/")
+        web_base = request.build_absolute_uri("/").rstrip("/")
+        author_serial_str = str(author.id)
+        entry_serial_str = str(entry.id)
+        return JsonResponse({
+            "type": "comments",
+            "id": f"{api_base}/authors/{author_serial_str}/entries/{entry_serial_str}/comments",
+            "web": f"{web_base}/authors/{author_serial_str}/entries/{entry_serial_str}/",
+            "page_number": page_num,
+            "size": size,
+            "count": paginator.count,
+            "src": items,
+        })
+
+    # POST: create a comment
+    if not request.user.is_authenticated or req_author is None:
+        return JsonResponse({"detail": "Authentication required."}, status=403)
+    try:
+        body = json.loads(request.body or "{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"detail": "Invalid JSON"}, status=400)
+    text = str(body.get("comment", "")).strip()
+    if not text:
+        return JsonResponse({"detail": "Field 'comment' is required."}, status=400)
+    content_type = str(body.get("contentType", Entry.CONTENT_PLAIN))[:50]
+    comment = Comment.objects.create(
+        author=req_author,
+        entry=entry,
+        comment=text,
+        contentType=content_type,
+    )
+    return JsonResponse(build_comment_obj(comment, request), status=201)
+
+
+@require_http_methods(["GET"])
+def entry_comment_detail(request, author_serial, entry_serial, comment_fqid):
+    """
+    GET [local, remote]: get a single comment object for an entry by comment FQID.
+    For local comments we resolve the comment's UUID from the FQID.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, author=author, id=entry_serial)
+
+    # Reuse the same visibility checks as list endpoint
+    req_author = _get_request_author(request)
+    is_author = req_author is not None and req_author.pk == author.pk
+    is_admin = _is_node_admin(request)
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+        return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
+        if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author)):
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+
+    # comment_fqid is a percent-encoded FQID; we only care about the last path segment (UUID)
+    from urllib.parse import unquote
+
+    decoded = unquote(comment_fqid).rstrip("/")
+    comment_serial = decoded.rsplit("/", 1)[-1]
+    try:
+        comment = Comment.objects.get(id=comment_serial, entry=entry)
+    except (Comment.DoesNotExist, ValueError):
+        return JsonResponse({"detail": "Not found."}, status=404)
+    return JsonResponse(build_comment_obj(comment, request))
+
+
 comment_likes_list = _not_implemented
 entry_likes_list = _not_implemented
 commented_list = _not_implemented

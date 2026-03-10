@@ -4,6 +4,8 @@ Helpers for building spec-compliant API responses (author, entry objects).
 
 from django.utils import timezone
 
+from .models import Comment
+
 
 def build_author_obj(author, request):
     """Build author dict for API (id, host, displayName, github, profileImage, web)."""
@@ -50,14 +52,17 @@ def build_entry_obj(entry, request, include_comments_likes=False):
         "visibility": entry.visibility,
     }
     if include_comments_likes:
+        comments_qs = Comment.objects.filter(entry=entry).select_related("author")
+        comments_count = comments_qs.count()
+        comments_src = [build_comment_obj(c, request) for c in comments_qs[:5]]
         data["comments"] = {
             "type": "comments",
             "id": f"{api_base}/authors/{author_serial}/entries/{entry_serial}/comments",
             "web": web,
             "page_number": 1,
             "size": 5,
-            "count": 0,
-            "src": [],
+            "count": comments_count,
+            "src": comments_src,
         }
         data["likes"] = {
             "type": "likes",
@@ -69,3 +74,35 @@ def build_entry_obj(entry, request, include_comments_likes=False):
             "src": [],
         }
     return data
+
+
+def build_comment_obj(comment, request):
+    """Build comment dict for API."""
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+    web_base = request.build_absolute_uri("/").rstrip("/")
+
+    author = comment.author
+    entry = comment.entry
+
+    author_serial = str(author.id)
+    comment_serial = str(comment.id)
+    entry_serial = str(entry.id)
+
+    entry_id = f"{api_base}/authors/{author_serial}/entries/{entry_serial}"
+    comment_id = f"{api_base}/authors/{author_serial}/commented/{comment_serial}"
+
+    published = comment.published
+    if timezone.is_naive(published):
+        published = timezone.make_aware(published)
+    published_str = published.strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+    return {
+        "type": "comment",
+        "author": build_author_obj(author, request),
+        "comment": comment.comment,
+        "contentType": comment.contentType,
+        "published": published_str,
+        "id": comment_id,
+        "entry": entry_id,
+        "web": f"{web_base}/authors/{author_serial}/entries/{entry_serial}/",
+    }

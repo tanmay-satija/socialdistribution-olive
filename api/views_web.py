@@ -19,7 +19,7 @@ from django.views.decorators.http import require_http_methods
 
 from django.db.models import Q
 
-from .models import Author, Entry, Follow, FollowRequest, are_friends
+from .models import Author, Entry, Follow, FollowRequest, Comment, are_friends
 
 User = get_user_model()
 
@@ -203,6 +203,7 @@ def entry_create(request, author_serial):
     })
 
 
+@require_http_methods(["GET", "POST"])
 def entry_detail(request, author_serial, entry_serial):
     """
     Entry detail page: accessible by anyone for PUBLIC and UNLISTED entries,
@@ -223,11 +224,27 @@ def entry_detail(request, author_serial, entry_serial):
             pass
         else:
             return render(request, "entry_not_available.html", {"profile_author": author}, status=403)
+
+    if request.method == "POST":
+        if not request.user.is_authenticated or me is None:
+            return redirect("login")
+        text = (request.POST.get("comment") or "").strip()
+        if text:
+            Comment.objects.create(
+                author=me,
+                entry=entry,
+                comment=text,
+                contentType=Entry.CONTENT_PLAIN,
+            )
+        return redirect("web_entry_detail", author_serial=str(author.id), entry_serial=str(entry.id))
+
     can_edit = is_author
+    comments = Comment.objects.filter(entry=entry).select_related("author")
     return render(request, "entry_detail_page.html", {
         "profile_author": author,
         "entry": entry,
         "can_edit": can_edit,
+        "comments": comments,
     })
 
 
