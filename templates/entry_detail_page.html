@@ -33,6 +33,27 @@
     {% endif %}
   </div>
 
+  <section class="entry-likes">
+    <h3>Likes</h3>
+    <p class="likes-count">
+      {{ likes_count|default:0 }} like{{ likes_count|default:0|pluralize }}
+    </p>
+    {% if request.user.is_authenticated %}
+    <form method="post" class="like-form">
+      {% csrf_token %}
+      {% if user_has_liked %}
+      <input type="hidden" name="like_action" value="unlike">
+      <button type="submit" class="btn btn-secondary">Unlike</button>
+      {% else %}
+      <input type="hidden" name="like_action" value="like">
+      <button type="submit" class="btn">Like</button>
+      {% endif %}
+    </form>
+    {% else %}
+    <p><a href="{% url 'login' %}?next={{ request.path }}">Log in</a> to like this entry.</p>
+    {% endif %}
+  </section>
+
   <section class="comments">
     <h3>Comments</h3>
     {% if comments %}
