@@ -14,7 +14,7 @@ from django.views.decorators.http import require_http_methods
 from django.shortcuts import get_object_or_404
 
 from .models import Author, Entry, Follow, FollowRequest, Comment, are_friends
-from .utils import build_author_obj, build_entry_obj
+from .utils import build_author_obj, build_entry_obj, build_comment_obj
 
 User = get_user_model()
 
