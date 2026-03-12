@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load entry_filters %}
 {% block title %}My Feed{% endblock %}
 {% block content %}
 <div class="timeline">
@@ -32,6 +33,8 @@
         <figure>
             <img src="/api/authors/{{ entry.author.id }}/entries/{{ entry.id }}/image/" alt="{{ entry.description|default:entry.title }}">
         </figure>
+        {% elif entry.contentType == "text/markdown" %}
+        <div class="entry-content markdown">{{ entry.content|truncatewords:50|markdown_to_html }}</div>
         {% else %}
         <div class="entry-content">{{ entry.content|truncatewords:50|linebreaks }}</div>
         {% endif %}
