@@ -46,5 +46,6 @@ urlpatterns = [
     path("authors/<str:author_serial>/entries/<str:entry_serial>/edit/", entry_edit, name="web_entry_edit"),
     path("authors/<str:author_serial>/entries/<str:entry_serial>/delete/", entry_delete, name="web_entry_delete"),
     path("admin/", admin.site.urls),
+    path("api-auth/", include("rest_framework.urls")),
     path("api/", include("api.urls")),
 ]
