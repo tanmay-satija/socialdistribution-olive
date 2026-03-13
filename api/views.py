@@ -9,14 +9,24 @@ import base64
 import json
 from django.contrib.auth import get_user_model
 from django.core.paginator import Paginator
-from django.http import JsonResponse, HttpResponse
-from django.views.decorators.http import require_http_methods
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from rest_framework.decorators import api_view as require_http_methods
+from rest_framework.response import Response
 
 from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
 from .utils import build_author_obj, build_entry_obj, build_comment_obj, build_like_obj, build_comment_like_obj
 
 User = get_user_model()
+
+
+def JsonResponse(data, status=200, **kwargs):
+    """
+    Compatibility wrapper: keep existing view logic intact while returning
+    DRF Response objects so endpoints render in the browsable API.
+    """
+    kwargs.pop("safe", None)
+    return Response(data, status=status)
 
 
 def _not_implemented(request, *args, **kwargs):
