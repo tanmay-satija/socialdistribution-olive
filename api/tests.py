@@ -12,7 +12,7 @@ from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from .models import Author, Entry, Follow, FollowRequest, Comment, are_friends
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, are_friends
 
 User = get_user_model()
 
@@ -371,6 +371,79 @@ class UserStory7_1CommentOnEntriesTests(AuthorAndEntryTestBase):
             _api(f"/authors/{self.author.id}/entries/{entry.id}/image/")
         )
         self.assertEqual(response.status_code, 404)
+
+
+class UserStory7_2LikeEntriesTests(AuthorAndEntryTestBase):
+    """#7.2: Like entries I can access."""
+
+    def setUp(self):
+        super().setUp()
+        self.other_user = User.objects.create_user(
+            username="liker", password="likepass123"
+        )
+        self.other_author = Author.objects.create(
+            user=self.other_user,
+            displayName="Liker Author",
+        )
+
+    def test_web_like_and_unlike_public_entry(self):
+        """Web UI lets an authenticated author like and unlike a public entry."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Likeable entry",
+            content="Hi there",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="liker", password="likepass123")
+        url = reverse(
+            "web_entry_detail",
+            kwargs={"author_serial": self.author.id, "entry_serial": entry.id},
+        )
+
+        # Initially, no likes.
+        resp_get = self.client.get(url)
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, "0 likes")
+
+        # Like the entry.
+        resp_like = self.client.post(url, data={"like_action": "like"})
+        self.assertIn(resp_like.status_code, (302, 303))
+        self.assertTrue(
+            Like.objects.filter(entry=entry, author=self.other_author).exists()
+        )
+        resp_after_like = self.client.get(url)
+        self.assertContains(resp_after_like, "1 like")
+
+        # Unlike the entry.
+        resp_unlike = self.client.post(url, data={"like_action": "unlike"})
+        self.assertIn(resp_unlike.status_code, (302, 303))
+        self.assertFalse(
+            Like.objects.filter(entry=entry, author=self.other_author).exists()
+        )
+        resp_after_unlike = self.client.get(url)
+        self.assertContains(resp_after_unlike, "0 likes")
+
+    def test_api_get_likes_list_for_public_entry(self):
+        """API GET likes list returns likes for an entry the caller can access."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Likeable entry API",
+            content="Hi via API",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        # Create a like.
+        Like.objects.create(author=self.author, entry=entry)
+        response = self.client.get(
+            _api(f"/authors/{self.author.id}/entries/{entry.id}/likes/")
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "likes")
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(len(data["src"]), 1)
+        self.assertEqual(data["src"][0]["type"], "like")
 
 
 class UserStory7WebProfileTests(AuthorAndEntryTestBase):

@@ -4,7 +4,7 @@ Helpers for building spec-compliant API responses (author, entry objects).
 
 from django.utils import timezone
 
-from .models import Comment
+from .models import Comment, Like
 
 
 def build_author_obj(author, request):
@@ -64,14 +64,18 @@ def build_entry_obj(entry, request, include_comments_likes=False):
             "count": comments_count,
             "src": comments_src,
         }
+
+        likes_qs = Like.objects.filter(entry=entry).select_related("author")
+        likes_count = likes_qs.count()
+        likes_src = [build_like_obj(like, request) for like in likes_qs[:5]]
         data["likes"] = {
             "type": "likes",
             "id": f"{api_base}/authors/{author_serial}/entries/{entry_serial}/likes",
             "web": web,
             "page_number": 1,
             "size": 50,
-            "count": 0,
-            "src": [],
+            "count": likes_count,
+            "src": likes_src,
         }
     return data
 
@@ -105,4 +109,34 @@ def build_comment_obj(comment, request):
         "id": comment_id,
         "entry": entry_id,
         "web": f"{web_base}/authors/{author_serial}/entries/{entry_serial}/",
+    }
+
+
+def build_like_obj(like, request):
+    """Build like dict for API."""
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+
+    author = like.author
+    entry = like.entry
+
+    author_serial = str(author.id)
+    entry_author_serial = str(entry.author.id)
+    like_serial = str(like.id)
+    entry_serial = str(entry.id)
+
+    entry_fqid = f"{api_base}/authors/{entry_author_serial}/entries/{entry_serial}"
+    entry_likes_id = f"{entry_fqid}/likes"
+
+    published = like.published
+    if timezone.is_naive(published):
+        published = timezone.make_aware(published)
+    published_str = published.strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+    return {
+        "type": "like",
+        "author": build_author_obj(author, request),
+        "published": published_str,
+        "id": f"{api_base}/authors/{author_serial}/liked/{like_serial}",
+        "object": entry_fqid,
+        "likes": entry_likes_id,
     }

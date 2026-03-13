@@ -19,7 +19,7 @@ from django.views.decorators.http import require_http_methods
 
 from django.db.models import Q
 
-from .models import Author, Entry, Follow, FollowRequest, Comment, are_friends
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, are_friends
 
 User = get_user_model()
 
@@ -228,23 +228,34 @@ def entry_detail(request, author_serial, entry_serial):
     if request.method == "POST":
         if not request.user.is_authenticated or me is None:
             return redirect("login")
-        text = (request.POST.get("comment") or "").strip()
-        if text:
-            Comment.objects.create(
-                author=me,
-                entry=entry,
-                comment=text,
-                contentType=Entry.CONTENT_PLAIN,
-            )
+        like_action = request.POST.get("like_action")
+        if like_action in ("like", "unlike"):
+            if like_action == "like":
+                Like.objects.get_or_create(author=me, entry=entry)
+            else:
+                Like.objects.filter(author=me, entry=entry).delete()
+        else:
+            text = (request.POST.get("comment") or "").strip()
+            if text:
+                Comment.objects.create(
+                    author=me,
+                    entry=entry,
+                    comment=text,
+                    contentType=Entry.CONTENT_PLAIN,
+                )
         return redirect("web_entry_detail", author_serial=str(author.id), entry_serial=str(entry.id))
 
     can_edit = is_author
     comments = Comment.objects.filter(entry=entry).select_related("author")
+    likes_count = Like.objects.filter(entry=entry).count()
+    user_has_liked = bool(me and Like.objects.filter(entry=entry, author=me).exists())
     return render(request, "entry_detail_page.html", {
         "profile_author": author,
         "entry": entry,
         "can_edit": can_edit,
         "comments": comments,
+        "likes_count": likes_count,
+        "user_has_liked": user_has_liked,
     })
 
 

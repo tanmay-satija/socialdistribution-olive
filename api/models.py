@@ -170,6 +170,38 @@ class Comment(models.Model):
         return f"Comment by {self.author} on {self.entry}"
 
 
+class Like(models.Model):
+    """
+    Like on an entry.
+
+    US 7.2: As an author, I want to like entries that I can access.
+    """
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+    author = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="likes",
+    )
+    entry = models.ForeignKey(
+        Entry,
+        on_delete=models.CASCADE,
+        related_name="likes",
+    )
+    published = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("author", "entry")
+        ordering = ["-published"]
+
+    def __str__(self):
+        return f"{self.author} likes {self.entry}"
+
+
 class Follow(models.Model):
     """
     Follow relationship: follower follows following.
