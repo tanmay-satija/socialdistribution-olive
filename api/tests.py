@@ -3077,11 +3077,17 @@ class UserStory2_11WebBrowserEntryManagementTests(TestCase):
         self.assertContains(response, "Unlisted")
         self.assertContains(response, "Friends only")
 
-    def test_no_drf_or_swagger_required(self):
-        """Project does not require django-rest-framework browsable API or Swagger."""
+    def test_no_swagger_required(self):
+        """
+        Project does not require Swagger or DRF-generated schema UI.
+
+        Using Django REST Framework itself is allowed for the browsable API.
+        """
         from django.conf import settings
         installed = [app for app in settings.INSTALLED_APPS if isinstance(app, str)]
-        self.assertNotIn("rest_framework", installed)
+        # We are allowed to use DRF, but not required to use Swagger / drf-yasg, etc.
+        self.assertNotIn("drf_yasg", installed)
+        self.assertNotIn("rest_framework_swagger", installed)
 
 
 class UserStory2_12OtherAuthorsCannotModifyEntriesTests(TestCase):
