@@ -13,8 +13,8 @@ from django.http import JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.shortcuts import get_object_or_404
 
-from .models import Author, Entry, Follow, FollowRequest, Comment, Like, are_friends
-from .utils import build_author_obj, build_entry_obj, build_comment_obj, build_like_obj
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
+from .utils import build_author_obj, build_entry_obj, build_comment_obj, build_like_obj, build_comment_like_obj
 
 User = get_user_model()
 
@@ -587,7 +587,51 @@ def entry_comment_detail(request, author_serial, entry_serial, comment_fqid):
     return JsonResponse(build_comment_obj(comment, request))
 
 
-comment_likes_list = _not_implemented
+@require_http_methods(["GET"])
+def comment_likes_list(request, author_serial, entry_serial, comment_fqid):
+    """
+    GET [local, remote]: list likes on a specific comment.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, author=author, id=entry_serial)
+
+    # Reuse entry visibility rules
+    req_author = _get_request_author(request)
+    is_author = req_author is not None and req_author.pk == author.pk
+    is_admin = _is_node_admin(request)
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+        return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
+        if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author)):
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+
+    from urllib.parse import unquote
+
+    decoded = unquote(comment_fqid).rstrip("/")
+    comment_serial = decoded.rsplit("/", 1)[-1]
+    try:
+        comment = Comment.objects.get(id=comment_serial, entry=entry)
+    except (Comment.DoesNotExist, ValueError):
+        return JsonResponse({"detail": "Not found."}, status=404)
+
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    likes_qs = CommentLike.objects.filter(comment=comment).select_related("author")
+    paginator = Paginator(likes_qs, size)
+    page = paginator.get_page(page_num)
+    items = [build_comment_like_obj(like, request) for like in page.object_list]
+
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+    author_serial_str = str(author.id)
+    entry_serial_str = str(entry.id)
+    return JsonResponse({
+        "type": "likes",
+        "id": f"{api_base}/authors/{author_serial_str}/entries/{entry_serial_str}/comments/{comment_serial}/likes",
+        "page_number": page_num,
+        "size": size,
+        "count": paginator.count,
+        "src": items,
+    })
 
 
 @require_http_methods(["GET"])

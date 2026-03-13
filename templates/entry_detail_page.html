@@ -67,6 +67,24 @@
         <div class="comment-body">
           {{ c.comment|linebreaks }}
         </div>
+        <div class="comment-likes">
+          <span class="comment-likes-count">
+            {{ c.likes_count|default:0 }} like{{ c.likes_count|default:0|pluralize }}
+          </span>
+          {% if request.user.is_authenticated %}
+          <form method="post" class="comment-like-form">
+            {% csrf_token %}
+            <input type="hidden" name="comment_id" value="{{ c.id }}">
+            {% if c.user_has_liked %}
+            <input type="hidden" name="comment_like_action" value="unlike">
+            <button type="submit" class="btn btn-secondary btn-xs">Unlike</button>
+            {% else %}
+            <input type="hidden" name="comment_like_action" value="like">
+            <button type="submit" class="btn btn-small btn-xs">Like</button>
+            {% endif %}
+          </form>
+          {% endif %}
+        </div>
       </article>
       {% endfor %}
     {% else %}
