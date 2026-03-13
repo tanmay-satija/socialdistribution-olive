@@ -133,6 +133,107 @@ class Entry(models.Model):
         return self.contentType.startswith("image/") or self.contentType == self.CONTENT_APPLICATION_BASE64
 
 
+class Comment(models.Model):
+    """
+    Comment on an entry.
+
+    US 7.1: As an author, I want to comment on entries that I can access, so I
+    can make a witty reply.
+    """
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+    author = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="comments",
+    )
+    entry = models.ForeignKey(
+        Entry,
+        on_delete=models.CASCADE,
+        related_name="comments",
+    )
+    comment = models.TextField()
+    contentType = models.CharField(
+        max_length=50,
+        default=Entry.CONTENT_PLAIN,
+    )
+    published = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-published"]
+
+    def __str__(self):
+        return f"Comment by {self.author} on {self.entry}"
+
+
+class Like(models.Model):
+    """
+    Like on an entry.
+
+    US 7.2: As an author, I want to like entries that I can access.
+    """
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+    author = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="likes",
+    )
+    entry = models.ForeignKey(
+        Entry,
+        on_delete=models.CASCADE,
+        related_name="likes",
+    )
+    published = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("author", "entry")
+        ordering = ["-published"]
+
+    def __str__(self):
+        return f"{self.author} likes {self.entry}"
+
+
+class CommentLike(models.Model):
+    """
+    Like on a comment.
+
+    US 7.3: As an author, I want to like comments that I can access.
+    """
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+    author = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="comment_likes",
+    )
+    comment = models.ForeignKey(
+        Comment,
+        on_delete=models.CASCADE,
+        related_name="likes",
+    )
+    published = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("author", "comment")
+        ordering = ["-published"]
+
+    def __str__(self):
+        return f"{self.author} likes comment {self.comment_id}"
+
+
 class Follow(models.Model):
     """
     Follow relationship: follower follows following.

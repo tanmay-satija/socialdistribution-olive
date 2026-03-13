@@ -12,7 +12,7 @@ from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from .models import Author, Entry, Follow, FollowRequest, are_friends
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
 
 User = get_user_model()
 
@@ -261,6 +261,103 @@ class UserStory14ImageEntriesTests(AuthorAndEntryTestBase):
         self.assertEqual(img_response["Content-Type"], "image/png")
         self.assertEqual(img_response.content, base64.b64decode(png_b64))
 
+
+class UserStory7_1CommentOnEntriesTests(AuthorAndEntryTestBase):
+    """#7.1: Comment on entries I can access."""
+
+    def setUp(self):
+        super().setUp()
+        # Create a second local author so we can comment on someone else's entry.
+        self.other_user = User.objects.create_user(
+            username="otheruser", password="otherpass123"
+        )
+        self.other_author = Author.objects.create(
+            user=self.other_user,
+            displayName="Other Author",
+        )
+
+    def test_api_post_comment_on_public_entry(self):
+        """Authenticated author can comment on a public entry they can access."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Public for comments",
+            content="Hello",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="otheruser", password="otherpass123")
+        payload = {
+            "comment": "Nice post!",
+            "contentType": "text/plain",
+        }
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/{entry.id}/comments/"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        data = response.json()
+        self.assertEqual(data["type"], "comment")
+        self.assertEqual(data["comment"], "Nice post!")
+        # Comment is stored and linked correctly.
+        self.assertTrue(
+            Comment.objects.filter(entry=entry, author=self.other_author, comment="Nice post!").exists()
+        )
+
+    def test_api_cannot_comment_on_inaccessible_entry(self):
+        """Non-friend cannot comment on a friends-only entry they cannot access."""
+        friends_only_entry = Entry.objects.create(
+            author=self.author,
+            title="Friends only entry",
+            content="Secret",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.client.login(username="otheruser", password="otherpass123")
+        payload = {
+            "comment": "Should not be allowed",
+            "contentType": "text/plain",
+        }
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/{friends_only_entry.id}/comments/"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        # API hides existence of the entry for non-friends.
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(
+            Comment.objects.filter(entry=friends_only_entry, author=self.other_author).exists()
+        )
+
+    def test_web_post_comment_on_public_entry(self):
+        """Web form lets authenticated author comment on an entry they can view."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Web comment entry",
+            content="Hello from web",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="otheruser", password="otherpass123")
+        url = reverse(
+            "web_entry_detail",
+            kwargs={"author_serial": self.author.id, "entry_serial": entry.id},
+        )
+        # Ensure the page loads and has the comment form.
+        resp_get = self.client.get(url)
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, "Add a comment")
+
+        # Post a comment via the form.
+        resp_post = self.client.post(url, data={"comment": "Web comment!"})
+        self.assertIn(resp_post.status_code, (302, 303))
+        self.assertTrue(
+            Comment.objects.filter(entry=entry, author=self.other_author, comment="Web comment!").exists()
+        )
+        # The comment appears on the detail page.
+        resp_after = self.client.get(url)
+        self.assertContains(resp_after, "Web comment!")
+
     def test_get_image_on_non_image_entry_returns_404(self):
         """GET .../image/ on text entry returns 404."""
         entry = Entry.objects.create(
@@ -275,6 +372,170 @@ class UserStory14ImageEntriesTests(AuthorAndEntryTestBase):
         )
         self.assertEqual(response.status_code, 404)
 
+
+class UserStory7_2LikeEntriesTests(AuthorAndEntryTestBase):
+    """#7.2: Like entries I can access."""
+
+    def setUp(self):
+        super().setUp()
+        self.other_user = User.objects.create_user(
+            username="liker", password="likepass123"
+        )
+        self.other_author = Author.objects.create(
+            user=self.other_user,
+            displayName="Liker Author",
+        )
+
+    def test_web_like_and_unlike_public_entry(self):
+        """Web UI lets an authenticated author like and unlike a public entry."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Likeable entry",
+            content="Hi there",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="liker", password="likepass123")
+        url = reverse(
+            "web_entry_detail",
+            kwargs={"author_serial": self.author.id, "entry_serial": entry.id},
+        )
+
+        # Initially, no likes.
+        resp_get = self.client.get(url)
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, "0 likes")
+
+        # Like the entry.
+        resp_like = self.client.post(url, data={"like_action": "like"})
+        self.assertIn(resp_like.status_code, (302, 303))
+        self.assertTrue(
+            Like.objects.filter(entry=entry, author=self.other_author).exists()
+        )
+        resp_after_like = self.client.get(url)
+        self.assertContains(resp_after_like, "1 like")
+
+        # Unlike the entry.
+        resp_unlike = self.client.post(url, data={"like_action": "unlike"})
+        self.assertIn(resp_unlike.status_code, (302, 303))
+        self.assertFalse(
+            Like.objects.filter(entry=entry, author=self.other_author).exists()
+        )
+        resp_after_unlike = self.client.get(url)
+        self.assertContains(resp_after_unlike, "0 likes")
+
+    def test_api_get_likes_list_for_public_entry(self):
+        """API GET likes list returns likes for an entry the caller can access."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Likeable entry API",
+            content="Hi via API",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        # Create a like.
+        Like.objects.create(author=self.author, entry=entry)
+        response = self.client.get(
+            _api(f"/authors/{self.author.id}/entries/{entry.id}/likes/")
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "likes")
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(len(data["src"]), 1)
+        self.assertEqual(data["src"][0]["type"], "like")
+
+
+class UserStory7_3LikeCommentsTests(AuthorAndEntryTestBase):
+    """#7.3: Like comments I can access."""
+
+    def setUp(self):
+        super().setUp()
+        self.other_user = User.objects.create_user(
+            username="commentliker", password="clikepass123"
+        )
+        self.other_author = Author.objects.create(
+            user=self.other_user,
+            displayName="Comment Liker",
+        )
+
+    def test_web_like_and_unlike_comment(self):
+        """Web UI lets an authenticated author like and unlike a comment on a public entry."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Entry with comment",
+            content="Base entry",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        comment = Comment.objects.create(
+            author=self.author,
+            entry=entry,
+            comment="Original comment",
+            contentType=Entry.CONTENT_PLAIN,
+        )
+        self.client.login(username="commentliker", password="clikepass123")
+        url = reverse(
+            "web_entry_detail",
+            kwargs={"author_serial": self.author.id, "entry_serial": entry.id},
+        )
+
+        # Initially, comment has 0 likes.
+        resp_get = self.client.get(url)
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, "0 likes")
+
+        # Like the comment.
+        resp_like = self.client.post(url, data={
+            "comment_like_action": "like",
+            "comment_id": str(comment.id),
+        })
+        self.assertIn(resp_like.status_code, (302, 303))
+        self.assertTrue(
+            CommentLike.objects.filter(comment=comment, author=self.other_author).exists()
+        )
+        resp_after_like = self.client.get(url)
+        self.assertContains(resp_after_like, "1 like")
+
+        # Unlike the comment.
+        resp_unlike = self.client.post(url, data={
+            "comment_like_action": "unlike",
+            "comment_id": str(comment.id),
+        })
+        self.assertIn(resp_unlike.status_code, (302, 303))
+        self.assertFalse(
+            CommentLike.objects.filter(comment=comment, author=self.other_author).exists()
+        )
+        resp_after_unlike = self.client.get(url)
+        self.assertContains(resp_after_unlike, "0 likes")
+
+    def test_api_get_comment_likes_list(self):
+        """API GET comment likes list returns likes for a comment the caller can access."""
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Entry for comment likes",
+            content="Base entry",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        comment = Comment.objects.create(
+            author=self.author,
+            entry=entry,
+            comment="Original comment",
+            contentType=Entry.CONTENT_PLAIN,
+        )
+        CommentLike.objects.create(author=self.author, comment=comment)
+        # comment_fqid is percent-encoded FQID; for local tests we only need the UUID segment.
+        comment_fqid = str(comment.id)
+        response = self.client.get(
+            _api(f"/authors/{self.author.id}/entries/{entry.id}/comments/{comment_fqid}/likes/")
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "likes")
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(len(data["src"]), 1)
+        self.assertEqual(data["src"][0]["type"], "like")
 
 class UserStory7WebProfileTests(AuthorAndEntryTestBase):
     """#7: Web UI for profile - profile page loads, edit requires login."""

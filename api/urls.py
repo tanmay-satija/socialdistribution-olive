@@ -53,16 +53,16 @@ urlpatterns = [
         views.entry_comments_list,
     ),
     path(
+        "authors/<str:author_serial>/entries/<str:entry_serial>/comments/<path:comment_fqid>/likes/",
+        views.comment_likes_list,
+    ),
+    path(
         "authors/<str:author_serial>/entries/<str:entry_serial>/comments/<path:comment_fqid>/",
         views.entry_comment_detail,
     ),
     path(
         "authors/<str:author_serial>/entries/<str:entry_serial>/likes/",
         views.entry_likes_list,
-    ),
-    path(
-        "authors/<str:author_serial>/entries/<str:entry_serial>/comments/<path:comment_fqid>/likes/",
-        views.comment_likes_list,
     ),
     # Commented (comments by author)
     path("authors/<str:author_serial>/commented/", views.commented_list),
