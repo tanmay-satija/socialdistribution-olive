@@ -4436,3 +4436,58 @@ class GitHubImportTests(AuthorAndEntryTestBase):
         r = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
         self.assertEqual(r.status_code, 200)
         self.assertGreaterEqual(r.json()["count"], 1)
+
+
+class UserStory8_15XSSPreventionTests(TestCase):
+    """
+    US 8.15: As a node admin, I want my node's UI to only communicate
+    with my node's web server, so I can prevent XSS.
+
+    Tests verify the Content-Security-Policy header is present and
+    restricts resource loading to 'self' only.
+    """
+
+    def setUp(self):
+        self.client = Client()
+
+    def test_csp_header_present_on_html_page(self):
+        """Every HTML response has a Content-Security-Policy header."""
+        response = self.client.get("/")
+        self.assertIn("Content-Security-Policy", response)
+        csp = response["Content-Security-Policy"]
+        self.assertIn("default-src 'self'", csp)
+
+    def test_csp_header_present_on_api_response(self):
+        """API responses also carry the CSP header."""
+        response = self.client.get(_api("/authors/"))
+        self.assertIn("Content-Security-Policy", response)
+
+    def test_csp_restricts_scripts_to_self(self):
+        """CSP script-src limits scripts to same origin and inline only."""
+        response = self.client.get("/")
+        csp = response["Content-Security-Policy"]
+        self.assertIn("script-src 'self' 'unsafe-inline'", csp)
+
+    def test_csp_restricts_connect_to_self(self):
+        """CSP connect-src prevents AJAX/fetch to external servers."""
+        response = self.client.get("/")
+        csp = response["Content-Security-Policy"]
+        self.assertIn("connect-src 'self'", csp)
+
+    def test_csp_restricts_images_to_self_and_data(self):
+        """CSP img-src allows same-origin images and base64 data URIs."""
+        response = self.client.get("/")
+        csp = response["Content-Security-Policy"]
+        self.assertIn("img-src 'self' data:", csp)
+
+    def test_csp_prevents_framing(self):
+        """CSP frame-ancestors 'none' prevents clickjacking."""
+        response = self.client.get("/")
+        csp = response["Content-Security-Policy"]
+        self.assertIn("frame-ancestors 'none'", csp)
+
+    def test_csp_restricts_form_action(self):
+        """CSP form-action 'self' prevents forms from posting to external sites."""
+        response = self.client.get("/")
+        csp = response["Content-Security-Policy"]
+        self.assertIn("form-action 'self'", csp)
