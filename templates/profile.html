@@ -62,7 +62,7 @@
                     data-link="{{ request.scheme }}://{{ request.get_host }}{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}"
                     title="Copy link to this entry">Copy link</button>
         </div>
-        <p class="meta">{{ entry.contentType }} · {{ entry.published|date:"Y-m-d H:i" }} · {{ entry.visibility }}</p>
+        <p class="meta">{{ entry.contentType }} · {{ entry.published|date:"Y-m-d H:i" }} · {{ entry.visibility }} · <span class="likes-count">{{ entry.likes_count }} like{{ entry.likes_count|pluralize }}</span></p>
         {% if entry.is_image %}
         <figure>
             <img src="/api/authors/{{ profile_author.id }}/entries/{{ entry.id }}/image/" alt="{{ entry.description|default:entry.title }}">
