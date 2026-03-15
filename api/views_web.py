@@ -10,7 +10,7 @@ US 5.3: browse public entries of everyone.
 """
 
 from django.contrib import messages
-from django.contrib.auth import get_user_model
+from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
 from django.core.paginator import Paginator
@@ -39,6 +39,49 @@ def _is_entry_author(request, author):
 
 class SocialLoginView(LoginView):
     template_name = "registration/login.html"
+
+
+def signup(request):
+    """Register a new user and create an Author profile."""
+    if request.method == "POST":
+        username = request.POST.get("username", "").strip()
+        display_name = request.POST.get("display_name", "").strip()
+        password1 = request.POST.get("password1", "")
+        password2 = request.POST.get("password2", "")
+
+        errors = []
+        if not username:
+            errors.append("Username is required.")
+        if User.objects.filter(username=username).exists():
+            errors.append("That username is already taken.")
+        if len(password1) < 8:
+            errors.append("Password must be at least 8 characters.")
+        if password1 != password2:
+            errors.append("Passwords do not match.")
+
+        if errors:
+            for e in errors:
+                messages.error(request, e)
+            return render(request, "registration/signup.html", {
+                "form": type("F", (), {
+                    "errors": True,
+                    "username": type("V", (), {"value": username}),
+                    "display_name": type("V", (), {"value": display_name}),
+                    "non_field_errors": lambda self: [],
+                    "__iter__": lambda self: iter([]),
+                })(),
+            })
+
+        user = User.objects.create_user(username=username, password=password1)
+        Author.objects.create(
+            user=user,
+            displayName=display_name or username,
+            host=request.build_absolute_uri("/"),
+        )
+        login(request, user)
+        return redirect("home")
+
+    return render(request, "registration/signup.html", {"form": None})
 
 
 def home(request):

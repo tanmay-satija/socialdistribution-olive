@@ -24,6 +24,7 @@
                     </form>
                 {% else %}
                     <a href="{% url 'login' %}">Login</a>
+                    <a href="{% url 'signup' %}">Sign up</a>
                 {% endif %}
                 <a href="/api/authors/" class="nav-api" title="For developers and alternate clients—manage entries in the browser above">API</a>
             </nav>
@@ -46,6 +47,7 @@
                 <a href="{% url 'my_profile' %}" class="btn">Go to My profile</a>
                 {% else %}
                 <a href="{% url 'login' %}" class="btn">Login to continue</a>
+                <a href="{% url 'signup' %}" class="btn">Sign up</a>
                 {% endif %}
             </div>
         </section>

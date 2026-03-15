@@ -23,6 +23,7 @@ from api.views_web import (
     followers_list_view,
     follow_requests_view,
     my_stream,
+    signup,
     SocialLoginView,
 )
 from django.contrib.auth.views import LogoutView
@@ -33,6 +34,7 @@ urlpatterns = [
     path("stream/", my_stream, name="my_stream"),
     path("follow-requests/", follow_requests_view, name="web_follow_requests"),
     path("login/", SocialLoginView.as_view(), name="login"),
+    path("signup/", signup, name="signup"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("profile/", profile_redirect, name="my_profile"),
     path("authors/<str:author_serial>/", profile_view, name="web_profile"),
