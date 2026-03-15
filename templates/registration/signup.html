@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Sign up{% endblock %}
+{% block content %}
+<h2>Sign up</h2>
+{% if form.errors %}
+<ul class="messages">
+  {% for field in form %}
+    {% for error in field.errors %}
+    <li class="error">{{ field.label }}: {{ error }}</li>
+    {% endfor %}
+  {% endfor %}
+  {% for error in form.non_field_errors %}
+  <li class="error">{{ error }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+<form method="post" action="{% url 'signup' %}">
+    {% csrf_token %}
+    <p>
+        <label for="id_username">Username</label>
+        <input type="text" name="username" id="id_username" value="{{ form.username.value|default:'' }}" required autofocus>
+    </p>
+    <p>
+        <label for="id_display_name">Display name</label>
+        <input type="text" name="display_name" id="id_display_name" value="{{ form.display_name.value|default:'' }}">
+    </p>
+    <p>
+        <label for="id_password1">Password</label>
+        <input type="password" name="password1" id="id_password1" required>
+    </p>
+    <p>
+        <label for="id_password2">Confirm password</label>
+        <input type="password" name="password2" id="id_password2" required>
+    </p>
+    <button type="submit">Create account</button>
+</form>
+<p>Already have an account? <a href="{% url 'login' %}">Login</a></p>
+{% endblock %}

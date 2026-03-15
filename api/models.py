@@ -33,6 +33,7 @@ class Author(models.Model):
     description = models.TextField(blank=True, default="")
     github = models.URLField(blank=True, default="")
     profileImage = models.URLField(blank=True, default="")
+    host = models.CharField(max_length=255, blank=True, default="")
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
