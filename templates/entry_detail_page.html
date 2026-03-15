@@ -17,6 +17,15 @@
     <button type="button" id="copy-link-btn" class="btn btn-small">Copy link</button>
   </div>
 
+  {% if entry.is_image %}
+  <div class="share-bar" aria-label="Use this image in CommonMark">
+    <label for="markdown-snippet" class="share-label">Markdown</label>
+    <input type="text" id="markdown-snippet" class="share-input" readonly
+           value="![{{ entry.description|default:entry.title }}]({{ request.scheme }}://{{ request.get_host }}/api/authors/{{ profile_author.id }}/entries/{{ entry.id }}/image/)">
+    <button type="button" id="copy-md-btn" class="btn btn-small">Copy markdown</button>
+  </div>
+  {% endif %}
+
   {% if entry.description %}
   <p class="entry-description">{{ entry.description }}</p>
   {% endif %}
@@ -116,23 +125,27 @@
 </article>
 <script>
 (function () {
-  var btn = document.getElementById("copy-link-btn");
-  var input = document.getElementById("share-link");
-  if (!btn || !input) return;
-  btn.addEventListener("click", function () {
-    input.select();
-    input.setSelectionRange(0, input.value.length);
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(input.value).then(function () {
+  function setupCopy(btnId, inputId, label) {
+    var btn = document.getElementById(btnId);
+    var input = document.getElementById(inputId);
+    if (!btn || !input) return;
+    btn.addEventListener("click", function () {
+      input.select();
+      input.setSelectionRange(0, input.value.length);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(input.value).then(function () {
+          btn.textContent = "Copied!";
+          setTimeout(function () { btn.textContent = label; }, 2000);
+        });
+      } else {
+        document.execCommand("copy");
         btn.textContent = "Copied!";
-        setTimeout(function () { btn.textContent = "Copy link"; }, 2000);
-      });
-    } else {
-      document.execCommand("copy");
-      btn.textContent = "Copied!";
-      setTimeout(function () { btn.textContent = "Copy link"; }, 2000);
-    }
-  });
+        setTimeout(function () { btn.textContent = label; }, 2000);
+      }
+    });
+  }
+  setupCopy("copy-link-btn", "share-link", "Copy link");
+  setupCopy("copy-md-btn", "markdown-snippet", "Copy markdown");
 })();
 </script>
 {% endblock %}
