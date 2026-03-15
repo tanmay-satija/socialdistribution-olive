@@ -12,9 +12,12 @@ register = template.Library()
 MARKDOWN_ALLOWED_TAGS = [
     "p", "br", "strong", "em", "u", "ol", "ul", "li",
     "h1", "h2", "h3", "h4", "h5", "h6", "a", "code", "pre",
-    "blockquote", "hr",
+    "blockquote", "hr", "img",
 ]
-MARKDOWN_ALLOWED_ATTRIBUTES = {"a": ["href", "title"]}
+MARKDOWN_ALLOWED_ATTRIBUTES = {
+    "a": ["href", "title"],
+    "img": ["src", "alt", "title"],
+}
 
 
 @register.filter

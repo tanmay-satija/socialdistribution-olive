@@ -4730,3 +4730,186 @@ class UserStory7_5FriendsOnlyCommentVisibilityTests(TestCase):
         texts = [c["comment"] for c in resp.json()["src"]]
         self.assertIn("Carol comment", texts)
         self.assertIn("Bob comment", texts)
+
+
+class UserStory8_1NodeHostedImagesTests(TestCase):
+    """
+    US 8.1: As a node admin, images can be hosted on my node, so that my users
+    can use them in their CommonMark entries.
+
+    The node hosts images as image entries (base64-encoded). The
+    /api/authors/{id}/entries/{id}/image endpoint serves them as binary,
+    giving each image a stable URL. Authors reference that URL in CommonMark
+    entries via ![alt](url) syntax. The sanitizer allows <img> tags so the
+    images render.
+
+    Tests verify:
+    - Image entries can be created (via API and web form).
+    - The /image endpoint serves image entries as binary.
+    - CommonMark renderer allows img tags (not stripped by sanitizer).
+    - Image entry detail page shows a copyable markdown snippet.
+    - CommonMark entries with image syntax render img tags on the page.
+    - Sanitizer still blocks dangerous tags (XSS prevention).
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+
+    def _create_image_entry(self, visibility=Entry.VISIBILITY_PUBLIC):
+        import base64
+        one_pixel_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+            b"\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00"
+            b"\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00"
+            b"\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        return Entry.objects.create(
+            author=self.author_a,
+            title="My Image",
+            description="A test image",
+            content=base64.b64encode(one_pixel_png).decode(),
+            contentType=Entry.CONTENT_IMAGE_PNG,
+            visibility=visibility,
+        )
+
+    def _image_api_url(self, entry):
+        return f"/api/authors/{self.author_a.id}/entries/{entry.id}/image/"
+
+    def test_image_entry_served_as_binary(self):
+        """The /image endpoint returns image entry content as binary PNG."""
+        entry = self._create_image_entry()
+        resp = self.client.get(self._image_api_url(entry))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp["Content-Type"], "image/png")
+
+    def test_image_entry_created_via_web_form(self):
+        """Image entries can be created through the web entry form."""
+        import base64
+        self.client.login(username="alice", password="pass123")
+        one_pixel_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+            b"\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00"
+            b"\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00"
+            b"\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        resp = self.client.post(
+            reverse("web_entry_create", kwargs={"author_serial": str(self.author_a.id)}),
+            {
+                "title": "Web image",
+                "description": "uploaded via form",
+                "content": base64.b64encode(one_pixel_png).decode(),
+                "content_type": Entry.CONTENT_IMAGE_PNG,
+                "visibility": Entry.VISIBILITY_PUBLIC,
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        entry = Entry.objects.get(title="Web image")
+        self.assertTrue(entry.is_image)
+
+    def test_image_entry_created_via_api(self):
+        """Image entries can be created through the REST API."""
+        import base64
+        self.client.login(username="alice", password="pass123")
+        one_pixel_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+            b"\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00"
+            b"\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00"
+            b"\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        resp = self.client.post(
+            f"/api/authors/{self.author_a.id}/entries/",
+            data=json.dumps({
+                "title": "API image",
+                "description": "uploaded via API",
+                "content": base64.b64encode(one_pixel_png).decode(),
+                "contentType": Entry.CONTENT_IMAGE_PNG,
+                "visibility": Entry.VISIBILITY_PUBLIC,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+        entry = Entry.objects.get(title="API image")
+        self.assertTrue(entry.is_image)
+        img_resp = self.client.get(self._image_api_url(entry))
+        self.assertEqual(img_resp.status_code, 200)
+        self.assertEqual(img_resp["Content-Type"], "image/png")
+
+    def test_markdown_renders_img_tags(self):
+        """CommonMark entries with ![alt](url) syntax render img tags in HTML."""
+        from ..templatetags.entry_filters import markdown_to_html
+        result = markdown_to_html("![photo](http://testserver/api/authors/1/entries/2/image/)")
+        self.assertIn("<img", result)
+        self.assertIn("src=", result)
+        self.assertIn("http://testserver/api/authors/1/entries/2/image/", result)
+
+    def test_markdown_img_alt_attribute(self):
+        """Rendered img tag preserves alt text from markdown syntax."""
+        from ..templatetags.entry_filters import markdown_to_html
+        result = markdown_to_html("![my alt text](http://example.com/img.png)")
+        self.assertIn('alt="my alt text"', result)
+
+    def test_markdown_strips_script_tags(self):
+        """Sanitizer still strips dangerous tags like script even with img allowed."""
+        from ..templatetags.entry_filters import markdown_to_html
+        result = markdown_to_html('<script>alert("xss")</script>')
+        self.assertNotIn("<script", result)
+
+    def test_image_entry_detail_shows_markdown_snippet(self):
+        """Image entry detail page shows a copyable markdown snippet with the image URL."""
+        entry = self._create_image_entry()
+        resp = self.client.get(reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(entry.id),
+        }))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Copy markdown")
+        self.assertContains(resp, f"/api/authors/{self.author_a.id}/entries/{entry.id}/image/")
+
+    def test_commonmark_entry_renders_image_from_entry_url(self):
+        """A CommonMark entry referencing an image entry URL renders img on the page."""
+        img_entry = self._create_image_entry()
+        img_url = f"http://testserver/api/authors/{self.author_a.id}/entries/{img_entry.id}/image/"
+        md_entry = Entry.objects.create(
+            author=self.author_a,
+            title="Post with image",
+            content=f"Check this out: ![photo]({img_url})",
+            contentType=Entry.CONTENT_MARKDOWN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        resp = self.client.get(reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(md_entry.id),
+        }))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "<img")
+        self.assertContains(resp, img_url)
+
+    def test_non_image_entry_no_markdown_snippet(self):
+        """Plain text entries do not show the markdown snippet input."""
+        entry = Entry.objects.create(
+            author=self.author_a,
+            title="Text post",
+            content="Just text",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        resp = self.client.get(reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(entry.id),
+        }))
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotContains(resp, 'id="markdown-snippet"')
+
+    def test_image_endpoint_returns_404_for_non_image(self):
+        """The /image endpoint returns 404 for non-image entries."""
+        entry = Entry.objects.create(
+            author=self.author_a,
+            title="Text post",
+            content="Not an image",
+            contentType=Entry.CONTENT_PLAIN,
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        resp = self.client.get(f"/api/authors/{self.author_a.id}/entries/{entry.id}/image/")
+        self.assertEqual(resp.status_code, 404)
