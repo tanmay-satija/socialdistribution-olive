@@ -12,7 +12,7 @@ from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
+from ..models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
 
 User = get_user_model()
 
@@ -4229,74 +4229,74 @@ class GitHubImportTests(AuthorAndEntryTestBase):
         self.assertNotContains(r, "Import from GitHub")
 
     def test_username_from_https_url(self):
-        from .github_import import get_github_username
+        from ..github_import import get_github_username
         self.assertEqual(
             get_github_username("https://github.com/vanshtaneja23"),
             "vanshtaneja23"
         )
 
     def test_username_trailing_slash(self):
-        from .github_import import get_github_username
+        from ..github_import import get_github_username
         self.assertEqual(get_github_username("https://github.com/vanshtaneja23/"),
                          "vanshtaneja23")
 
     def test_username_http_url(self):
-        from .github_import import get_github_username
+        from ..github_import import get_github_username
         self.assertEqual(get_github_username("http://github.com/octocat"),
                          "octocat")
 
     def test_username_bad_input(self):
-        from .github_import import get_github_username
+        from ..github_import import get_github_username
         self.assertIsNone(get_github_username(None))
         self.assertIsNone(get_github_username(""))
         self.assertIsNone(get_github_username("https://gitlab.com/nope"))
 
     def test_parse_push_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_PUSH)
         self.assertIsNotNone(result)
         self.assertIn("Pushed", result[0])
         self.assertIn("blog-app", result[0])
 
     def test_parse_create_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_CREATE)
         self.assertIsNotNone(result)
         self.assertIn("Created", result[0])
 
     def test_parse_issue_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_ISSUE)
         self.assertIn("Issue", result[0])
 
     def test_parse_pr_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_PR)
         self.assertIn("Pull request", result[0])
 
     def test_parse_fork_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_FORK)
         self.assertIn("Forked", result[0])
 
     def test_parse_star_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_STAR)
         self.assertIn("Starred", result[0])
 
     def test_parse_release_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_RELEASE)
         self.assertIn("Release", result[0])
 
     def test_unknown_event_ignored(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         self.assertIsNone(parse_event({
             "type": "SomethingWeird", "repo": {"name": "x"}, "payload": {},
         }))
 
     def test_push_with_zero_commits(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         self.assertIsNone(parse_event({
             "type": "PushEvent", "repo": {"name": "x"},
             "payload": {"ref": "refs/heads/main", "commits": []},
@@ -4306,7 +4306,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_all_events_become_public_entries(self, mock_fetch):
         mock_fetch.return_value = self._all_events()
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
 
         n, err = import_github_activity(self.author)
         self.assertIsNone(err)
@@ -4321,7 +4321,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_entry_fields_populated(self, mock_fetch):
         mock_fetch.return_value = [self.FAKE_PUSH]
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
         import_github_activity(self.author)
 
         e = Entry.objects.get(author=self.author, github_event_id=900001)
@@ -4332,7 +4332,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_no_duplicates_on_reimport(self, mock_fetch):
         mock_fetch.return_value = self._all_events()
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
 
         first, _ = import_github_activity(self.author)
         second, _ = import_github_activity(self.author)
@@ -4344,7 +4344,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     def test_missing_github_url(self, mock_fetch):
         self.author.github = ""
         self.author.save()
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
 
         n, err = import_github_activity(self.author)
         self.assertEqual(n, 0)
@@ -4354,7 +4354,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_api_down(self, mock_fetch):
         mock_fetch.return_value = None
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
 
         n, err = import_github_activity(self.author)
         self.assertEqual(n, 0)
@@ -4368,7 +4368,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
              "repo": {"name": "r"}, "payload": {},
              "created_at": "2025-01-01T00:00:00Z"},
         ]
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
         n, err = import_github_activity(self.author)
         self.assertIsNone(err)
         self.assertEqual(n, 1)
@@ -4405,7 +4405,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_entries_api_returns_imports(self, mock_fetch):
         mock_fetch.return_value = self._all_events()
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
         import_github_activity(self.author)
 
         r = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
@@ -4415,7 +4415,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_single_entry_api(self, mock_fetch):
         mock_fetch.return_value = [self.FAKE_PUSH]
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
         import_github_activity(self.author)
 
         entry = Entry.objects.get(github_event_id=900001)
@@ -4429,7 +4429,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_public_entries_visible_without_login(self, mock_fetch):
         mock_fetch.return_value = [self.FAKE_PUSH]
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
         import_github_activity(self.author)
 
         self.client.logout()
@@ -4491,3 +4491,116 @@ class UserStory8_15XSSPreventionTests(TestCase):
         response = self.client.get("/")
         csp = response["Content-Security-Policy"]
         self.assertIn("form-action 'self'", csp)
+
+
+class UserStory7_4LikesVisibleOnPublicEntryTests(TestCase):
+    """
+    US 7.4: As an author, when someone sends me a public entry I want to see
+    the likes, so I can tell if it's good or not.
+
+    Tests verify:
+    - Like count visible on entry detail page.
+    - Like count visible on stream page.
+    - Like count visible on profile page.
+    - Like count visible on public timeline.
+    - Like count updates after a new like.
+    - API entries list includes likes with count.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+
+        self.entry = Entry.objects.create(
+            author=self.author_a, title="Alice Public Post",
+            content="Hello world", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    def test_entry_detail_shows_like_count(self):
+        """Entry detail page displays like count."""
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        url = reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "1 like")
+
+    def test_entry_detail_shows_zero_likes(self):
+        """Entry detail page shows 0 likes when no likes."""
+        url = reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        resp = self.client.get(url)
+        self.assertContains(resp, "0 likes")
+
+    def test_stream_shows_like_count(self):
+        """Stream page shows like count for entries."""
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "1 like")
+
+    def test_stream_shows_zero_likes(self):
+        """Stream page shows 0 likes when entry has no likes."""
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "0 likes")
+
+    def test_profile_shows_like_count(self):
+        """Profile page shows like count for entries."""
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author_a.id)})
+        )
+        self.assertContains(resp, "1 like")
+
+    def test_profile_shows_zero_likes(self):
+        """Profile page shows 0 likes when entry has no likes."""
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author_a.id)})
+        )
+        self.assertContains(resp, "0 likes")
+
+    def test_public_timeline_shows_like_count(self):
+        """Public timeline shows like count for entries."""
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        resp = self.client.get("/public/")
+        self.assertContains(resp, "1 like")
+
+    def test_public_timeline_shows_zero_likes(self):
+        """Public timeline shows 0 likes when entry has no likes."""
+        resp = self.client.get("/public/")
+        self.assertContains(resp, "0 likes")
+
+    def test_like_count_updates_after_new_like(self):
+        """Like count increments when a new like is added."""
+        resp = self.client.get("/public/")
+        self.assertContains(resp, "0 likes")
+        Like.objects.create(author=self.author_a, entry=self.entry)
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        resp = self.client.get("/public/")
+        self.assertContains(resp, "2 likes")
+
+    def test_api_entries_list_includes_likes_count(self):
+        """API entries list includes likes with count."""
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/entries/"))
+        data = resp.json()
+        entry_data = data["src"][0]
+        self.assertIn("likes", entry_data)
+        self.assertEqual(entry_data["likes"]["count"], 1)
+
+    def test_api_entry_detail_includes_likes_count(self):
+        """API entry detail includes likes with count."""
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/entries/{self.entry.id}/"))
+        data = resp.json()
+        self.assertIn("likes", data)
+        self.assertEqual(data["likes"]["count"], 1)
+

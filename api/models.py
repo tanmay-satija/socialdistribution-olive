@@ -45,6 +45,9 @@ class Author(models.Model):
 
     class Meta:
         ordering = ["displayName"]
+        indexes = [
+            models.Index(fields=["displayName"], name="author_display_name_idx"),
+        ]
 
     def __str__(self):
         return self.displayName or str(self.id)
@@ -119,6 +122,16 @@ class Entry(models.Model):
     class Meta:
         ordering = ["-published"]
         verbose_name_plural = "entries"
+        # Match the entry listing patterns used by the public timeline, profile,
+        # and stream queries in Part 2.
+        indexes = [
+            models.Index(fields=["visibility", "published"], name="entry_vis_pub_idx"),
+            models.Index(fields=["author", "published"], name="entry_author_pub_idx"),
+            models.Index(
+                fields=["author", "visibility", "published"],
+                name="entry_author_vis_pub_idx",
+            ),
+        ]
 
     def __str__(self):
         return self.title or str(self.id)
@@ -166,6 +179,9 @@ class Comment(models.Model):
 
     class Meta:
         ordering = ["-published"]
+        indexes = [
+            models.Index(fields=["entry", "published"], name="comment_entry_pub_idx"),
+        ]
 
     def __str__(self):
         return f"Comment by {self.author} on {self.entry}"
@@ -198,6 +214,9 @@ class Like(models.Model):
     class Meta:
         unique_together = ("author", "entry")
         ordering = ["-published"]
+        indexes = [
+            models.Index(fields=["entry", "published"], name="like_entry_pub_idx"),
+        ]
 
     def __str__(self):
         return f"{self.author} likes {self.entry}"
@@ -230,6 +249,9 @@ class CommentLike(models.Model):
     class Meta:
         unique_together = ("author", "comment")
         ordering = ["-published"]
+        indexes = [
+            models.Index(fields=["comment", "published"], name="commentlike_pub_idx"),
+        ]
 
     def __str__(self):
         return f"{self.author} likes comment {self.comment_id}"
@@ -263,6 +285,10 @@ class Follow(models.Model):
     class Meta:
         unique_together = ("follower", "following")
         ordering = ["-created"]
+        indexes = [
+            models.Index(fields=["follower", "created"], name="follow_follower_idx"),
+            models.Index(fields=["following", "created"], name="follow_following_idx"),
+        ]
 
     def __str__(self):
         return f"{self.follower} → {self.following}"
@@ -309,6 +335,12 @@ class FollowRequest(models.Model):
     class Meta:
         unique_together = ("actor", "object")
         ordering = ["-created"]
+        indexes = [
+            models.Index(
+                fields=["object", "status", "created"],
+                name="followreq_object_idx",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.actor} → {self.object} ({self.status})"
