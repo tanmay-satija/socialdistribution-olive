@@ -17,7 +17,7 @@ from django.core.paginator import Paginator
 from django.shortcuts import render, redirect, get_object_or_404
 from django.views.decorators.http import require_http_methods
 
-from django.db.models import Q
+from django.db.models import Count, Q
 
 from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
 
@@ -55,7 +55,9 @@ def public_timeline(request):
     """
     qs = Entry.objects.filter(
         visibility=Entry.VISIBILITY_PUBLIC,
-    ).select_related("author").order_by("-published")
+    ).select_related("author").annotate(
+        likes_count=Count("likes"),
+    ).order_by("-published")
     page_num = max(1, int(request.GET.get("page", 1)))
     size = max(1, min(50, int(request.GET.get("size", 10))))
     paginator = Paginator(qs, size)
@@ -95,21 +97,21 @@ def profile_view(request, author_serial):
     if can_edit:
         entries = Entry.objects.filter(author=author).exclude(
             visibility=Entry.VISIBILITY_DELETED,
-        ).order_by("-published")[:20]
+        ).annotate(likes_count=Count("likes")).order_by("-published")[:20]
     elif is_friend:
         entries = Entry.objects.filter(
             author=author,
             visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS],
-        ).order_by("-published")[:20]
+        ).annotate(likes_count=Count("likes")).order_by("-published")[:20]
     elif is_following:
         entries = Entry.objects.filter(
             author=author,
             visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED],
-        ).order_by("-published")[:20]
+        ).annotate(likes_count=Count("likes")).order_by("-published")[:20]
     else:
         entries = Entry.objects.filter(
             author=author, visibility=Entry.VISIBILITY_PUBLIC,
-        ).order_by("-published")[:20]
+        ).annotate(likes_count=Count("likes")).order_by("-published")[:20]
     followers_count = Follow.objects.filter(following=author).count()
     following_count = Follow.objects.filter(follower=author).count()
     following_ids = Follow.objects.filter(follower=author).values_list("following_id", flat=True)
@@ -468,7 +470,9 @@ def my_stream(request):
         Q(visibility=Entry.VISIBILITY_PUBLIC)
         | Q(visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
         | Q(visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
-    ).select_related("author").order_by("-published")
+    ).select_related("author").annotate(
+        likes_count=Count("likes"),
+    ).order_by("-published")
     page_num = max(1, int(request.GET.get("page", 1)))
     size = max(1, min(50, int(request.GET.get("size", 10))))
     paginator = Paginator(qs, size)

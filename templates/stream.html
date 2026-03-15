@@ -25,6 +25,7 @@
             by <a href="{% url 'web_profile' author_serial=entry.author.id %}">{{ entry.author.displayName|default:entry.author.id }}</a>
             · {{ entry.published|date:"Y-m-d H:i" }}
             {% if entry.visibility == "FRIENDS" %}· <span class="badge badge-friends">Friends</span>{% endif %}
+            · <span class="likes-count">{{ entry.likes_count }} like{{ entry.likes_count|pluralize }}</span>
         </p>
         {% if entry.description %}
         <p class="timeline-description">{{ entry.description }}</p>

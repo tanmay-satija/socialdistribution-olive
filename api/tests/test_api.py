@@ -4436,3 +4436,115 @@ class GitHubImportTests(AuthorAndEntryTestBase):
         r = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
         self.assertEqual(r.status_code, 200)
         self.assertGreaterEqual(r.json()["count"], 1)
+
+
+class UserStory7_4LikesVisibleOnPublicEntryTests(TestCase):
+    """
+    US 7.4: As an author, when someone sends me a public entry I want to see
+    the likes, so I can tell if it's good or not.
+
+    Tests verify:
+    - Like count visible on entry detail page.
+    - Like count visible on stream page.
+    - Like count visible on profile page.
+    - Like count visible on public timeline.
+    - Like count updates after a new like.
+    - API entries list includes likes with count.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+
+        self.entry = Entry.objects.create(
+            author=self.author_a, title="Alice Public Post",
+            content="Hello world", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    def test_entry_detail_shows_like_count(self):
+        """Entry detail page displays like count."""
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        url = reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "1 like")
+
+    def test_entry_detail_shows_zero_likes(self):
+        """Entry detail page shows 0 likes when no likes."""
+        url = reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(self.entry.id),
+        })
+        resp = self.client.get(url)
+        self.assertContains(resp, "0 likes")
+
+    def test_stream_shows_like_count(self):
+        """Stream page shows like count for entries."""
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "1 like")
+
+    def test_stream_shows_zero_likes(self):
+        """Stream page shows 0 likes when entry has no likes."""
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "0 likes")
+
+    def test_profile_shows_like_count(self):
+        """Profile page shows like count for entries."""
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author_a.id)})
+        )
+        self.assertContains(resp, "1 like")
+
+    def test_profile_shows_zero_likes(self):
+        """Profile page shows 0 likes when entry has no likes."""
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.author_a.id)})
+        )
+        self.assertContains(resp, "0 likes")
+
+    def test_public_timeline_shows_like_count(self):
+        """Public timeline shows like count for entries."""
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        resp = self.client.get("/public/")
+        self.assertContains(resp, "1 like")
+
+    def test_public_timeline_shows_zero_likes(self):
+        """Public timeline shows 0 likes when entry has no likes."""
+        resp = self.client.get("/public/")
+        self.assertContains(resp, "0 likes")
+
+    def test_like_count_updates_after_new_like(self):
+        """Like count increments when a new like is added."""
+        resp = self.client.get("/public/")
+        self.assertContains(resp, "0 likes")
+        Like.objects.create(author=self.author_a, entry=self.entry)
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        resp = self.client.get("/public/")
+        self.assertContains(resp, "2 likes")
+
+    def test_api_entries_list_includes_likes_count(self):
+        """API entries list includes likes with count."""
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/entries/"))
+        data = resp.json()
+        entry_data = data["src"][0]
+        self.assertIn("likes", entry_data)
+        self.assertEqual(entry_data["likes"]["count"], 1)
+
+    def test_api_entry_detail_includes_likes_count(self):
+        """API entry detail includes likes with count."""
+        Like.objects.create(author=self.author_b, entry=self.entry)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/entries/{self.entry.id}/"))
+        data = resp.json()
+        self.assertIn("likes", data)
+        self.assertEqual(data["likes"]["count"], 1)
