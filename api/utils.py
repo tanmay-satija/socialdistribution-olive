@@ -4,7 +4,7 @@ Helpers for building spec-compliant API responses (author, entry objects).
 
 from django.utils import timezone
 
-from .models import Comment, Like, CommentLike
+from .models import Comment, Follow, Like, CommentLike
 
 
 def build_author_obj(author, request):
@@ -23,6 +23,15 @@ def build_author_obj(author, request):
         "profileImage": author.profileImage or "",
         "web": web,
     }
+
+
+def _get_friend_ids(author):
+    """Return set of author PKs who are friends (mutual followers) of the given author."""
+    following_ids = set(Follow.objects.filter(follower=author).values_list("following_id", flat=True))
+    return set(
+        Follow.objects.filter(following=author, follower_id__in=following_ids)
+        .values_list("follower_id", flat=True)
+    )
 
 
 def build_entry_obj(entry, request, include_comments_likes=False):
@@ -53,6 +62,15 @@ def build_entry_obj(entry, request, include_comments_likes=False):
     }
     if include_comments_likes:
         comments_qs = Comment.objects.filter(entry=entry).select_related("author")
+        from .models import Entry as EntryModel
+        if entry.visibility == EntryModel.VISIBILITY_FRIENDS:
+            friend_ids = _get_friend_ids(author)
+            allowed_ids = friend_ids | {author.pk}
+            from .views import _get_request_author
+            req_author = _get_request_author(request)
+            if req_author:
+                allowed_ids.add(req_author.pk)
+            comments_qs = comments_qs.filter(author_id__in=allowed_ids)
         comments_count = comments_qs.count()
         comments_src = [build_comment_obj(c, request) for c in comments_qs[:5]]
         data["comments"] = {
