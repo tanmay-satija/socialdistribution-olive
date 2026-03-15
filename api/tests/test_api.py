@@ -12,7 +12,7 @@ from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
+from ..models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
 
 User = get_user_model()
 
@@ -4229,74 +4229,74 @@ class GitHubImportTests(AuthorAndEntryTestBase):
         self.assertNotContains(r, "Import from GitHub")
 
     def test_username_from_https_url(self):
-        from .github_import import get_github_username
+        from ..github_import import get_github_username
         self.assertEqual(
             get_github_username("https://github.com/vanshtaneja23"),
             "vanshtaneja23"
         )
 
     def test_username_trailing_slash(self):
-        from .github_import import get_github_username
+        from ..github_import import get_github_username
         self.assertEqual(get_github_username("https://github.com/vanshtaneja23/"),
                          "vanshtaneja23")
 
     def test_username_http_url(self):
-        from .github_import import get_github_username
+        from ..github_import import get_github_username
         self.assertEqual(get_github_username("http://github.com/octocat"),
                          "octocat")
 
     def test_username_bad_input(self):
-        from .github_import import get_github_username
+        from ..github_import import get_github_username
         self.assertIsNone(get_github_username(None))
         self.assertIsNone(get_github_username(""))
         self.assertIsNone(get_github_username("https://gitlab.com/nope"))
 
     def test_parse_push_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_PUSH)
         self.assertIsNotNone(result)
         self.assertIn("Pushed", result[0])
         self.assertIn("blog-app", result[0])
 
     def test_parse_create_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_CREATE)
         self.assertIsNotNone(result)
         self.assertIn("Created", result[0])
 
     def test_parse_issue_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_ISSUE)
         self.assertIn("Issue", result[0])
 
     def test_parse_pr_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_PR)
         self.assertIn("Pull request", result[0])
 
     def test_parse_fork_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_FORK)
         self.assertIn("Forked", result[0])
 
     def test_parse_star_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_STAR)
         self.assertIn("Starred", result[0])
 
     def test_parse_release_event(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         result = parse_event(self.FAKE_RELEASE)
         self.assertIn("Release", result[0])
 
     def test_unknown_event_ignored(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         self.assertIsNone(parse_event({
             "type": "SomethingWeird", "repo": {"name": "x"}, "payload": {},
         }))
 
     def test_push_with_zero_commits(self):
-        from .github_import import parse_event
+        from ..github_import import parse_event
         self.assertIsNone(parse_event({
             "type": "PushEvent", "repo": {"name": "x"},
             "payload": {"ref": "refs/heads/main", "commits": []},
@@ -4306,7 +4306,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_all_events_become_public_entries(self, mock_fetch):
         mock_fetch.return_value = self._all_events()
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
 
         n, err = import_github_activity(self.author)
         self.assertIsNone(err)
@@ -4321,7 +4321,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_entry_fields_populated(self, mock_fetch):
         mock_fetch.return_value = [self.FAKE_PUSH]
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
         import_github_activity(self.author)
 
         e = Entry.objects.get(author=self.author, github_event_id=900001)
@@ -4332,7 +4332,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_no_duplicates_on_reimport(self, mock_fetch):
         mock_fetch.return_value = self._all_events()
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
 
         first, _ = import_github_activity(self.author)
         second, _ = import_github_activity(self.author)
@@ -4344,7 +4344,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     def test_missing_github_url(self, mock_fetch):
         self.author.github = ""
         self.author.save()
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
 
         n, err = import_github_activity(self.author)
         self.assertEqual(n, 0)
@@ -4354,7 +4354,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_api_down(self, mock_fetch):
         mock_fetch.return_value = None
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
 
         n, err = import_github_activity(self.author)
         self.assertEqual(n, 0)
@@ -4368,7 +4368,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
              "repo": {"name": "r"}, "payload": {},
              "created_at": "2025-01-01T00:00:00Z"},
         ]
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
         n, err = import_github_activity(self.author)
         self.assertIsNone(err)
         self.assertEqual(n, 1)
@@ -4405,7 +4405,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_entries_api_returns_imports(self, mock_fetch):
         mock_fetch.return_value = self._all_events()
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
         import_github_activity(self.author)
 
         r = self.client.get(_api(f"/authors/{self.author.id}/entries/"))
@@ -4415,7 +4415,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_single_entry_api(self, mock_fetch):
         mock_fetch.return_value = [self.FAKE_PUSH]
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
         import_github_activity(self.author)
 
         entry = Entry.objects.get(github_event_id=900001)
@@ -4429,7 +4429,7 @@ class GitHubImportTests(AuthorAndEntryTestBase):
     @unittest.mock.patch("api.github_import.fetch_public_events")
     def test_public_entries_visible_without_login(self, mock_fetch):
         mock_fetch.return_value = [self.FAKE_PUSH]
-        from .github_import import import_github_activity
+        from ..github_import import import_github_activity
         import_github_activity(self.author)
 
         self.client.logout()
