@@ -261,6 +261,16 @@ def entry_detail(request, author_serial, entry_serial):
 
     can_edit = is_author
     comments = Comment.objects.filter(entry=entry).select_related("author")
+    if entry.visibility == Entry.VISIBILITY_FRIENDS and not is_admin:
+        friend_ids = set(
+            Follow.objects.filter(following=author, follower__in=
+                Follow.objects.filter(follower=author).values_list("following_id", flat=True)
+            ).values_list("follower_id", flat=True)
+        )
+        comments = [
+            c for c in comments
+            if (me and me.pk in friend_ids) or (me and c.author_id == me.pk) or is_author
+        ]
     likes_count = Like.objects.filter(entry=entry).count()
     user_has_liked = bool(me and Like.objects.filter(entry=entry, author=me).exists())
 

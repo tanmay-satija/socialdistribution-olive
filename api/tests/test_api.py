@@ -4548,3 +4548,130 @@ class UserStory7_4LikesVisibleOnPublicEntryTests(TestCase):
         data = resp.json()
         self.assertIn("likes", data)
         self.assertEqual(data["likes"]["count"], 1)
+
+
+class UserStory7_5FriendsOnlyCommentVisibilityTests(TestCase):
+    """
+    US 7.5: As an author, comments on my friends-only entries are visible only
+    to my friends and the comment's author.
+
+    Tests verify:
+    - Friends see all comments on friends-only entries (web + API).
+    - Entry author sees all comments on their friends-only entry.
+    - Comment author sees their own comment even if not a friend.
+    - Non-friend who can't access entry doesn't see comments (blocked by entry access).
+    - API embedded comments in entry detail are filtered.
+    - Comments on PUBLIC entries remain visible to everyone (no filtering).
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+        self.friends_entry = Entry.objects.create(
+            author=self.author_a, title="Alice Friends Post",
+            content="friends only", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.public_entry = Entry.objects.create(
+            author=self.author_a, title="Alice Public Post",
+            content="public", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    def _make_friends(self, a, b):
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    def _web_detail_url(self, entry):
+        return reverse("web_entry_detail", kwargs={
+            "author_serial": str(self.author_a.id),
+            "entry_serial": str(entry.id),
+        })
+
+    def _api_comments_url(self, entry):
+        return _api(f"/authors/{self.author_a.id}/entries/{entry.id}/comments/")
+
+    def test_friend_sees_all_comments_on_friends_entry_web(self):
+        """Friend sees all comments on a friends-only entry via web."""
+        self._make_friends(self.author_a, self.author_b)
+        Comment.objects.create(author=self.author_a, entry=self.friends_entry, comment="Author comment")
+        Comment.objects.create(author=self.author_b, entry=self.friends_entry, comment="Friend comment")
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(self._web_detail_url(self.friends_entry))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Author comment")
+        self.assertContains(resp, "Friend comment")
+
+    def test_friend_sees_all_comments_on_friends_entry_api(self):
+        """Friend sees all comments on a friends-only entry via API."""
+        self._make_friends(self.author_a, self.author_b)
+        Comment.objects.create(author=self.author_a, entry=self.friends_entry, comment="Author comment")
+        Comment.objects.create(author=self.author_b, entry=self.friends_entry, comment="Friend comment")
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(self._api_comments_url(self.friends_entry))
+        data = resp.json()
+        texts = [c["comment"] for c in data["src"]]
+        self.assertIn("Author comment", texts)
+        self.assertIn("Friend comment", texts)
+
+    def test_entry_author_sees_all_comments_web(self):
+        """Entry author sees all comments on their friends-only entry via web."""
+        self._make_friends(self.author_a, self.author_b)
+        Comment.objects.create(author=self.author_b, entry=self.friends_entry, comment="Bob says hi")
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(self._web_detail_url(self.friends_entry))
+        self.assertContains(resp, "Bob says hi")
+
+    def test_entry_author_sees_all_comments_api(self):
+        """Entry author sees all comments on their friends-only entry via API."""
+        self._make_friends(self.author_a, self.author_b)
+        Comment.objects.create(author=self.author_b, entry=self.friends_entry, comment="Bob says hi")
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(self._api_comments_url(self.friends_entry))
+        texts = [c["comment"] for c in resp.json()["src"]]
+        self.assertIn("Bob says hi", texts)
+
+    def test_non_friend_cannot_access_friends_entry(self):
+        """Non-friend cannot access friends-only entry at all (blocked by entry visibility)."""
+        self.client.login(username="carol", password="pass123")
+        resp = self.client.get(self._web_detail_url(self.friends_entry))
+        self.assertEqual(resp.status_code, 403)
+        resp = self.client.get(self._api_comments_url(self.friends_entry))
+        self.assertEqual(resp.status_code, 404)
+
+    def test_comments_on_public_entry_visible_to_everyone(self):
+        """Comments on public entries are visible to everyone — no filtering."""
+        Comment.objects.create(author=self.author_a, entry=self.public_entry, comment="Public comment")
+        Comment.objects.create(author=self.author_b, entry=self.public_entry, comment="Bob on public")
+        resp = self.client.get(self._web_detail_url(self.public_entry))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Public comment")
+        self.assertContains(resp, "Bob on public")
+
+    def test_api_entry_detail_embedded_comments_filtered(self):
+        """API entry detail embedded comments are filtered for friends-only entries."""
+        self._make_friends(self.author_a, self.author_b)
+        Comment.objects.create(author=self.author_b, entry=self.friends_entry, comment="Friend visible")
+        Comment.objects.create(author=self.author_c, entry=self.friends_entry, comment="Non-friend comment")
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/entries/{self.friends_entry.id}/"))
+        data = resp.json()
+        comment_texts = [c["comment"] for c in data["comments"]["src"]]
+        self.assertIn("Friend visible", comment_texts)
+        self.assertNotIn("Non-friend comment", comment_texts)
+
+    def test_comment_author_sees_own_comment_on_friends_entry(self):
+        """Comment author sees their own comment even on entry detail API."""
+        self._make_friends(self.author_a, self.author_b)
+        self._make_friends(self.author_a, self.author_c)
+        Comment.objects.create(author=self.author_c, entry=self.friends_entry, comment="Carol comment")
+        Comment.objects.create(author=self.author_b, entry=self.friends_entry, comment="Bob comment")
+        self.client.login(username="carol", password="pass123")
+        resp = self.client.get(self._api_comments_url(self.friends_entry))
+        texts = [c["comment"] for c in resp.json()["src"]]
+        self.assertIn("Carol comment", texts)
+        self.assertIn("Bob comment", texts)

@@ -9,6 +9,7 @@ import base64
 import json
 from django.contrib.auth import get_user_model
 from django.core.paginator import Paginator
+from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view as require_http_methods
@@ -529,6 +530,17 @@ def entry_comments_list(request, author_serial, entry_serial):
         page_num = max(1, int(request.GET.get("page", 1)))
         size = max(1, min(100, int(request.GET.get("size", 10))))
         comments_qs = Comment.objects.filter(entry=entry).select_related("author")
+        if entry.visibility == Entry.VISIBILITY_FRIENDS and not is_admin:
+            friend_ids = set(
+                Follow.objects.filter(following=author, follower__in=
+                    Follow.objects.filter(follower=author).values_list("following_id", flat=True)
+                ).values_list("follower_id", flat=True)
+            )
+            viewer_is_friend = req_author and req_author.pk in friend_ids
+            comments_qs = comments_qs.filter(
+                Q(author__in=friend_ids) | Q(author=author)
+                | (Q(author=req_author) if req_author else Q(pk__in=[]))
+            ) if not (viewer_is_friend or is_author) else comments_qs
         paginator = Paginator(comments_qs, size)
         page = paginator.get_page(page_num)
         items = [build_comment_obj(c, request) for c in page.object_list]
