@@ -4913,3 +4913,363 @@ class UserStory8_1NodeHostedImagesTests(TestCase):
         )
         resp = self.client.get(f"/api/authors/{self.author_a.id}/entries/{entry.id}/image/")
         self.assertEqual(resp.status_code, 404)
+
+
+class UserStory6_7UnfriendTests(TestCase):
+    """
+    US 6.7: As an author, I want to unfriend other authors by unfollowing them,
+    so that they can no longer see my friends-only entries.
+
+    Tests verify:
+    - Friends list page shows mutual followers with Unfriend buttons.
+    - Profile shows Unfriend (not Unfollow) when viewing a friend.
+    - Following list shows Friends badge + Unfriend button for mutual follows.
+    - Stream shows Unfriend button for friends-only entries.
+    - After unfriending (web unfollow), ex-friend loses friends-only access via API.
+    - After unfriending, ex-friend loses friends-only access via web profile.
+    - Bidirectional: unfriending revokes access in both directions.
+    - API DELETE unfollow also breaks friendship and revokes visibility.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+        self.alice_friends_entry = Entry.objects.create(
+            author=self.author_a, title="Alice Secret",
+            content="alice friends only", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.bob_friends_entry = Entry.objects.create(
+            author=self.author_b, title="Bob Secret",
+            content="bob friends only", visibility=Entry.VISIBILITY_FRIENDS,
+        )
+        self.bob_public_entry = Entry.objects.create(
+            author=self.author_b, title="Bob Public",
+            content="public", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    def _make_friends(self, a, b):
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    # ---- Friends list page ----
+
+    def test_friends_list_page_loads(self):
+        """Friends list page returns 200."""
+        resp = self.client.get(
+            reverse("web_friends_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertEqual(resp.status_code, 200)
+
+    def test_friends_list_shows_mutual_followers(self):
+        """Friends list shows authors who are mutual followers."""
+        self._make_friends(self.author_a, self.author_b)
+        resp = self.client.get(
+            reverse("web_friends_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "Bob")
+        self.assertContains(resp, "friends-badge")
+
+    def test_friends_list_excludes_non_mutual(self):
+        """One-way follow does NOT appear on friends list."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        resp = self.client.get(
+            reverse("web_friends_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertNotContains(resp, "Bob")
+
+    def test_friends_list_empty_message(self):
+        """Empty friends list shows explanatory message."""
+        resp = self.client.get(
+            reverse("web_friends_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "No friends yet")
+
+    def test_friends_list_shows_unfriend_button_for_own_list(self):
+        """Own friends list shows Unfriend buttons."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_friends_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "btn-unfriend")
+        self.assertContains(resp, "Unfriend")
+
+    def test_friends_list_no_unfriend_for_others(self):
+        """Viewing another user's friends list does NOT show Unfriend buttons."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="carol", password="pass123")
+        resp = self.client.get(
+            reverse("web_friends_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertNotContains(resp, "btn-unfriend")
+
+    def test_friends_list_no_unfriend_for_anonymous(self):
+        """Anonymous user viewing friends list does NOT see Unfriend buttons."""
+        self._make_friends(self.author_a, self.author_b)
+        resp = self.client.get(
+            reverse("web_friends_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertNotContains(resp, "btn-unfriend")
+
+    # ---- Profile page: Unfriend button ----
+
+    def test_profile_shows_unfriend_for_friend(self):
+        """Profile shows Unfriend button (not Unfollow) when viewing a friend."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "btn-unfriend")
+        self.assertContains(resp, "Unfriend")
+
+    def test_profile_shows_unfollow_for_non_friend(self):
+        """Profile shows Unfollow (not Unfriend) for one-way follow."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "btn-unfollow")
+        self.assertNotContains(resp, "btn-unfriend")
+
+    def test_profile_friends_count_links_to_friends_list(self):
+        """Friends count on profile links to the friends list page."""
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        friends_url = reverse("web_friends_list", kwargs={"author_serial": self.author_a.id})
+        self.assertContains(resp, friends_url)
+
+    # ---- Following list: Unfriend vs Unfollow ----
+
+    def test_following_list_shows_unfriend_for_mutual(self):
+        """Following list shows Unfriend button for mutual follows."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "btn-unfriend")
+        self.assertContains(resp, "friends-badge")
+
+    def test_following_list_shows_unfollow_for_non_mutual(self):
+        """Following list shows Unfollow (not Unfriend) for one-way follows."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "btn-unfollow")
+        self.assertNotContains(resp, "btn-unfriend")
+
+    # ---- Stream: Unfriend button for friends-only ----
+
+    def test_stream_shows_unfriend_for_friends_only_entries(self):
+        """Stream shows Unfriend button next to friends-only entries."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "btn-unfriend")
+
+    def test_stream_shows_unfollow_for_public_entries(self):
+        """Stream shows Unfollow (not Unfriend) for public entries from followed authors."""
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
+        Entry.objects.create(
+            author=self.author_c, title="Carol Public",
+            content="public", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "btn-unfollow")
+
+    # ---- Unfriend via friends list: visibility revocation ----
+
+    def test_unfriend_from_friends_list_removes_from_list(self):
+        """Unfriending from friends list removes the author from the list."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        next_url = reverse("web_friends_list", kwargs={"author_serial": self.author_a.id})
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow", "next": next_url},
+        )
+        resp = self.client.get(next_url)
+        self.assertNotContains(resp, "Bob")
+
+    def test_unfriend_revokes_friends_only_api_entries_list(self):
+        """After unfriending, ex-friend no longer sees friends-only via API entries list."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertIn("Bob Secret", titles)
+
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/entries/"))
+        titles = [e["title"] for e in resp.json()["src"]]
+        self.assertNotIn("Bob Secret", titles)
+        self.assertIn("Bob Public", titles)
+
+    def test_unfriend_revokes_friends_only_api_entry_detail(self):
+        """After unfriending, ex-friend gets 404 on friends-only entry detail via API."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.bob_friends_entry.id}/")
+        )
+        self.assertEqual(resp.status_code, 200)
+
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.bob_friends_entry.id}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_unfriend_revokes_friends_only_web_profile(self):
+        """After unfriending, ex-friend no longer sees friends-only on web profile."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertContains(resp, "Bob Secret")
+
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_b.id})
+        )
+        self.assertNotContains(resp, "Bob Secret")
+
+    def test_unfriend_revokes_friends_only_web_entry_detail(self):
+        """After unfriending, ex-friend gets 403 on friends-only entry detail page."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": str(self.author_b.id),
+                "entry_serial": str(self.bob_friends_entry.id),
+            })
+        )
+        self.assertEqual(resp.status_code, 200)
+
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        resp = self.client.get(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": str(self.author_b.id),
+                "entry_serial": str(self.bob_friends_entry.id),
+            })
+        )
+        self.assertEqual(resp.status_code, 403)
+
+    # ---- Bidirectional visibility revocation ----
+
+    def test_unfriend_bidirectional_visibility_loss(self):
+        """When Alice unfriends Bob, Bob also loses access to Alice's friends-only entries."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/entries/{self.alice_friends_entry.id}/")
+        )
+        self.assertEqual(resp.status_code, 200)
+
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/entries/{self.alice_friends_entry.id}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_unfriend_bidirectional_stream(self):
+        """When Alice unfriends Bob, Bob's stream no longer shows Alice's friends-only."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertContains(resp, "Alice Secret")
+
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get("/stream/")
+        self.assertNotContains(resp, "Alice Secret")
+
+    # ---- API DELETE unfollow also revokes friendship ----
+
+    def test_api_delete_unfollow_breaks_friendship(self):
+        """API DELETE unfollow breaks friendship and revokes friends-only access."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+
+        fqid = f"http://testserver/api/authors/{self.author_b.id}"
+        resp = self.client.delete(
+            _api(f"/authors/{self.author_a.id}/following/{fqid}/")
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(are_friends(self.author_a, self.author_b))
+
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/entries/{self.bob_friends_entry.id}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_api_delete_unfollow_bidirectional(self):
+        """API DELETE unfollow by Alice also revokes Bob's access to Alice's friends-only."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+
+        fqid = f"http://testserver/api/authors/{self.author_b.id}"
+        self.client.delete(_api(f"/authors/{self.author_a.id}/following/{fqid}/"))
+
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/entries/{self.alice_friends_entry.id}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    # ---- Friends count updates after unfriend ----
+
+    def test_friends_count_decreases_after_unfriend(self):
+        """After unfriending, friends count on profile decreases."""
+        self._make_friends(self.author_a, self.author_b)
+        self._make_friends(self.author_a, self.author_c)
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "2 friends")
+
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "unfollow"},
+        )
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "1 friend")
