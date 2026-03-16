@@ -7,17 +7,36 @@
         followers
     </h2>
     {% if follower_authors %}
-    <ul class="authors-list">
+    <ul class="follow-list">
         {% for author in follower_authors %}
-        <li>
-            <a href="{% url 'web_profile' author_serial=author.id %}" class="author-card">
+        <li class="follow-list-item">
+            <a href="{% url 'web_profile' author_serial=author.id %}" class="follow-list-author">
                 {% if author.profileImage %}
-                <img src="{{ author.profileImage }}" alt="" class="author-card-image">
+                <img src="{{ author.profileImage }}" alt="" class="follow-list-avatar">
                 {% else %}
-                <div class="author-card-placeholder"></div>
+                <div class="follow-list-avatar-placeholder"></div>
                 {% endif %}
-                <span class="author-card-name">{{ author.displayName|default:author.id }}</span>
+                <span class="follow-list-name">{{ author.displayName|default:author.id }}</span>
             </a>
+            {% if author.is_friend_of_profile %}
+            <span class="friends-badge">Friends</span>
+            {% endif %}
+            {% if is_own and author.is_friend_of_profile %}
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-list-action">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="unfollow">
+                <input type="hidden" name="next" value="{% url 'web_followers_list' author_serial=profile_author.id %}">
+                <button type="submit" class="btn btn-small btn-unfriend"
+                        onclick="return confirm('Unfriend {{ author.displayName|default:author.id }}?\n\nThis will unfollow them and end your friendship.')">Unfriend</button>
+            </form>
+            {% elif is_own and not author.is_friend_of_profile %}
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-list-action">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="follow">
+                <input type="hidden" name="next" value="{% url 'web_followers_list' author_serial=profile_author.id %}">
+                <button type="submit" class="btn btn-small btn-follow">Follow back</button>
+            </form>
+            {% endif %}
         </li>
         {% endfor %}
     </ul>

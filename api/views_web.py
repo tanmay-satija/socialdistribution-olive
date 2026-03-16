@@ -10,16 +10,16 @@ US 5.3: browse public entries of everyone.
 """
 
 from django.contrib import messages
-from django.contrib.auth import get_user_model
+from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
 from django.core.paginator import Paginator
 from django.shortcuts import render, redirect, get_object_or_404
 from django.views.decorators.http import require_http_methods
 
-from django.db.models import Q
+from django.db.models import Count, Q
 
-from .models import Author, Entry, Follow, FollowRequest, are_friends
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
 
 User = get_user_model()
 
@@ -41,6 +41,56 @@ class SocialLoginView(LoginView):
     template_name = "registration/login.html"
 
 
+def signup(request):
+    """
+    Register a new user and create an Author profile.
+
+    US 8.3: New accounts are created with is_active=False.
+    A node admin must set is_active=True (via Django admin) before
+    the user can log in.
+    """
+    if request.method == "POST":
+        username = request.POST.get("username", "").strip()
+        display_name = request.POST.get("display_name", "").strip()
+        password1 = request.POST.get("password1", "")
+        password2 = request.POST.get("password2", "")
+
+        errors = []
+        if not username:
+            errors.append("Username is required.")
+        if User.objects.filter(username=username).exists():
+            errors.append("That username is already taken.")
+        if len(password1) < 8:
+            errors.append("Password must be at least 8 characters.")
+        if password1 != password2:
+            errors.append("Passwords do not match.")
+
+        if errors:
+            for e in errors:
+                messages.error(request, e)
+            return render(request, "registration/signup.html", {
+                "form": type("F", (), {
+                    "errors": True,
+                    "username": type("V", (), {"value": username}),
+                    "display_name": type("V", (), {"value": display_name}),
+                    "non_field_errors": lambda self: [],
+                    "__iter__": lambda self: iter([]),
+                })(),
+            })
+
+        user = User.objects.create_user(username=username, password=password1)
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+        Author.objects.create(
+            user=user,
+            displayName=display_name or username,
+            host=request.build_absolute_uri("/"),
+        )
+        return render(request, "registration/signup_pending.html")
+
+    return render(request, "registration/signup.html", {"form": None})
+
+
 def home(request):
     """Landing: link to API and login or profile."""
     return render(request, "base.html")
@@ -55,7 +105,9 @@ def public_timeline(request):
     """
     qs = Entry.objects.filter(
         visibility=Entry.VISIBILITY_PUBLIC,
-    ).select_related("author").order_by("-published")
+    ).select_related("author").annotate(
+        likes_count=Count("likes"),
+    ).order_by("-published")
     page_num = max(1, int(request.GET.get("page", 1)))
     size = max(1, min(50, int(request.GET.get("size", 10))))
     paginator = Paginator(qs, size)
@@ -95,21 +147,21 @@ def profile_view(request, author_serial):
     if can_edit:
         entries = Entry.objects.filter(author=author).exclude(
             visibility=Entry.VISIBILITY_DELETED,
-        ).order_by("-published")[:20]
+        ).annotate(likes_count=Count("likes")).order_by("-published")[:20]
     elif is_friend:
         entries = Entry.objects.filter(
             author=author,
             visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS],
-        ).order_by("-published")[:20]
+        ).annotate(likes_count=Count("likes")).order_by("-published")[:20]
     elif is_following:
         entries = Entry.objects.filter(
             author=author,
             visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED],
-        ).order_by("-published")[:20]
+        ).annotate(likes_count=Count("likes")).order_by("-published")[:20]
     else:
         entries = Entry.objects.filter(
             author=author, visibility=Entry.VISIBILITY_PUBLIC,
-        ).order_by("-published")[:20]
+        ).annotate(likes_count=Count("likes")).order_by("-published")[:20]
     followers_count = Follow.objects.filter(following=author).count()
     following_count = Follow.objects.filter(follower=author).count()
     following_ids = Follow.objects.filter(follower=author).values_list("following_id", flat=True)
@@ -203,6 +255,7 @@ def entry_create(request, author_serial):
     })
 
 
+@require_http_methods(["GET", "POST"])
 def entry_detail(request, author_serial, entry_serial):
     """
     Entry detail page: accessible by anyone for PUBLIC and UNLISTED entries,
@@ -223,11 +276,70 @@ def entry_detail(request, author_serial, entry_serial):
             pass
         else:
             return render(request, "entry_not_available.html", {"profile_author": author}, status=403)
+
+    if request.method == "POST":
+        if not request.user.is_authenticated or me is None:
+            return redirect("login")
+        like_action = request.POST.get("like_action")
+        comment_like_action = request.POST.get("comment_like_action")
+        if like_action in ("like", "unlike"):
+            if like_action == "like":
+                Like.objects.get_or_create(author=me, entry=entry)
+            else:
+                Like.objects.filter(author=me, entry=entry).delete()
+        elif comment_like_action in ("like", "unlike"):
+            comment_id = request.POST.get("comment_id")
+            try:
+                comment = Comment.objects.get(id=comment_id, entry=entry)
+            except (Comment.DoesNotExist, ValueError):
+                comment = None
+            if comment is not None:
+                if comment_like_action == "like":
+                    CommentLike.objects.get_or_create(author=me, comment=comment)
+                else:
+                    CommentLike.objects.filter(author=me, comment=comment).delete()
+        else:
+            text = (request.POST.get("comment") or "").strip()
+            if text:
+                Comment.objects.create(
+                    author=me,
+                    entry=entry,
+                    comment=text,
+                    contentType=Entry.CONTENT_PLAIN,
+                )
+        return redirect("web_entry_detail", author_serial=str(author.id), entry_serial=str(entry.id))
+
     can_edit = is_author
+    comments = Comment.objects.filter(entry=entry).select_related("author")
+    if entry.visibility == Entry.VISIBILITY_FRIENDS and not is_admin:
+        friend_ids = set(
+            Follow.objects.filter(following=author, follower__in=
+                Follow.objects.filter(follower=author).values_list("following_id", flat=True)
+            ).values_list("follower_id", flat=True)
+        )
+        comments = [
+            c for c in comments
+            if (me and me.pk in friend_ids) or (me and c.author_id == me.pk) or is_author
+        ]
+    likes_count = Like.objects.filter(entry=entry).count()
+    user_has_liked = bool(me and Like.objects.filter(entry=entry, author=me).exists())
+
+    # Attach like metadata to each comment.
+    comment_likes = CommentLike.objects.filter(comment__entry=entry).values("comment_id", "author_id")
+    likes_by_comment = {}
+    for row in comment_likes:
+        likes_by_comment.setdefault(row["comment_id"], set()).add(row["author_id"])
+    for c in comments:
+        liked_authors = likes_by_comment.get(c.id, set())
+        c.likes_count = len(liked_authors)
+        c.user_has_liked = bool(me and me.pk in liked_authors)
     return render(request, "entry_detail_page.html", {
         "profile_author": author,
         "entry": entry,
         "can_edit": can_edit,
+        "comments": comments,
+        "likes_count": likes_count,
+        "user_has_liked": user_has_liked,
     })
 
 
@@ -325,6 +437,12 @@ def following_list_view(request, author_serial):
     author = get_object_or_404(Author, id=author_serial)
     follows = Follow.objects.filter(follower=author).select_related("following")
     following_authors = [f.following for f in follows]
+    follower_ids = set(
+        Follow.objects.filter(following=author).values_list("follower_id", flat=True)
+    )
+    friend_ids = {a.pk for a in following_authors if a.pk in follower_ids}
+    for a in following_authors:
+        a.is_friend_of_profile = a.pk in friend_ids
     is_own = (
         request.user.is_authenticated
         and _get_author_for_user(request.user)
@@ -338,18 +456,61 @@ def following_list_view(request, author_serial):
 
 
 def followers_list_view(request, author_serial):
-    """US 6.1: Show the list of authors who follow author_serial."""
+    """US 6.1 + 6.8: Show the list of authors who follow author_serial."""
     author = get_object_or_404(Author, id=author_serial)
     follows = Follow.objects.filter(following=author).select_related("follower")
     follower_authors = [f.follower for f in follows]
+    following_ids = set(
+        Follow.objects.filter(follower=author).values_list("following_id", flat=True)
+    )
+    friend_ids = {a.pk for a in follower_authors if a.pk in following_ids}
+    for a in follower_authors:
+        a.is_friend_of_profile = a.pk in friend_ids
+    me = _get_author_for_user(request.user) if request.user.is_authenticated else None
+    is_own = me is not None and me.pk == author.pk
+    my_following_ids = set()
+    my_pending_ids = set()
+    if me and not is_own:
+        my_following_ids = set(
+            Follow.objects.filter(follower=me).values_list("following_id", flat=True)
+        )
+        my_pending_ids = set(
+            FollowRequest.objects.filter(
+                actor=me, status=FollowRequest.STATUS_PENDING,
+            ).values_list("object_id", flat=True)
+        )
+    for a in follower_authors:
+        a.viewer_follows = a.pk in my_following_ids
+        a.viewer_pending = a.pk in my_pending_ids
+    return render(request, "followers_list.html", {
+        "profile_author": author,
+        "follower_authors": follower_authors,
+        "is_own": is_own,
+    })
+
+
+def friends_list_view(request, author_serial):
+    """
+    US 6.7: Show the list of friends (mutual followers) for author_serial.
+    If this is the logged-in user's own friends list, show an "Unfriend" button
+    that unfollows the friend, thereby ending the friendship.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    following_ids = set(
+        Follow.objects.filter(follower=author).values_list("following_id", flat=True)
+    )
+    friend_follows = Follow.objects.filter(
+        following=author, follower_id__in=following_ids,
+    ).select_related("follower")
+    friends = [f.follower for f in friend_follows]
     is_own = (
         request.user.is_authenticated
         and _get_author_for_user(request.user)
         and _get_author_for_user(request.user).pk == author.pk
     )
-    return render(request, "followers_list.html", {
+    return render(request, "friends_list.html", {
         "profile_author": author,
-        "follower_authors": follower_authors,
+        "friends": friends,
         "is_own": is_own,
     })
 
@@ -418,7 +579,9 @@ def my_stream(request):
         Q(visibility=Entry.VISIBILITY_PUBLIC)
         | Q(visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
         | Q(visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
-    ).select_related("author").order_by("-published")
+    ).select_related("author").annotate(
+        likes_count=Count("likes"),
+    ).order_by("-published")
     page_num = max(1, int(request.GET.get("page", 1)))
     size = max(1, min(50, int(request.GET.get("size", 10))))
     paginator = Paginator(qs, size)

@@ -21,8 +21,10 @@ from api.views_web import (
     follow_toggle,
     following_list_view,
     followers_list_view,
+    friends_list_view,
     follow_requests_view,
     my_stream,
+    signup,
     SocialLoginView,
 )
 from django.contrib.auth.views import LogoutView
@@ -33,6 +35,7 @@ urlpatterns = [
     path("stream/", my_stream, name="my_stream"),
     path("follow-requests/", follow_requests_view, name="web_follow_requests"),
     path("login/", SocialLoginView.as_view(), name="login"),
+    path("signup/", signup, name="signup"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("profile/", profile_redirect, name="my_profile"),
     path("authors/<str:author_serial>/", profile_view, name="web_profile"),
@@ -41,10 +44,12 @@ urlpatterns = [
     path("authors/<str:author_serial>/follow/", follow_toggle, name="web_follow_toggle"),
     path("authors/<str:author_serial>/following/", following_list_view, name="web_following_list"),
     path("authors/<str:author_serial>/followers/", followers_list_view, name="web_followers_list"),
+    path("authors/<str:author_serial>/friends/", friends_list_view, name="web_friends_list"),
     path("authors/<str:author_serial>/entries/new/", entry_create, name="web_entry_create"),
     path("authors/<str:author_serial>/entries/<str:entry_serial>/", entry_detail, name="web_entry_detail"),
     path("authors/<str:author_serial>/entries/<str:entry_serial>/edit/", entry_edit, name="web_entry_edit"),
     path("authors/<str:author_serial>/entries/<str:entry_serial>/delete/", entry_delete, name="web_entry_delete"),
     path("admin/", admin.site.urls),
+    path("api-auth/", include("rest_framework.urls")),
     path("api/", include("api.urls")),
 ]

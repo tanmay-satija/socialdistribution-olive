@@ -18,7 +18,18 @@
                 {% endif %}
                 <span class="follow-list-name">{{ author.displayName|default:author.id }}</span>
             </a>
-            {% if is_own %}
+            {% if author.is_friend_of_profile %}
+            <span class="friends-badge">Friends</span>
+            {% endif %}
+            {% if is_own and author.is_friend_of_profile %}
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-list-action">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="unfollow">
+                <input type="hidden" name="next" value="{% url 'web_following_list' author_serial=profile_author.id %}">
+                <button type="submit" class="btn btn-small btn-unfriend"
+                        onclick="return confirm('Unfriend {{ author.displayName|default:author.id }}?\n\nThis will unfollow them and end your friendship. They will no longer see your friends-only entries.')">Unfriend</button>
+            </form>
+            {% elif is_own %}
             <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-list-action">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="unfollow">

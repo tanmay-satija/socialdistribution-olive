@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load entry_filters %}
 {% block title %}{{ profile_author.displayName|default:profile_author.id }}{% endblock %}
 {% block content %}
 <div class="profile">
@@ -15,7 +16,7 @@
         &middot;
         <a href="{% url 'web_following_list' author_serial=profile_author.id %}">{{ following_count }} following</a>
         &middot;
-        <span class="friends-count">{{ friends_count }} friend{{ friends_count|pluralize }}</span>
+        <a href="{% url 'web_friends_list' author_serial=profile_author.id %}" class="friends-count">{{ friends_count }} friend{{ friends_count|pluralize }}</a>
     </p>
     {% if is_friend %}
     <p class="friends-badge">Friends</p>
@@ -23,7 +24,11 @@
     {% if show_follow_btn %}
     <form method="post" action="{% url 'web_follow_toggle' author_serial=profile_author.id %}" class="follow-form">
         {% csrf_token %}
-        {% if is_following %}
+        {% if is_following and is_friend %}
+        <input type="hidden" name="action" value="unfollow">
+        <button type="submit" class="btn btn-unfriend"
+                onclick="return confirm('Unfriend {{ profile_author.displayName|default:profile_author.id }}?\n\nThis will unfollow them and end your friendship. They will no longer be able to see your friends-only entries, and you will no longer see theirs.')">Unfriend</button>
+        {% elif is_following %}
         <input type="hidden" name="action" value="unfollow">
         <button type="submit" class="btn btn-unfollow">Unfollow</button>
         {% elif has_pending_request %}
@@ -61,11 +66,13 @@
                     data-link="{{ request.scheme }}://{{ request.get_host }}{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}"
                     title="Copy link to this entry">Copy link</button>
         </div>
-        <p class="meta">{{ entry.contentType }} · {{ entry.published|date:"Y-m-d H:i" }} · {{ entry.visibility }}</p>
+        <p class="meta">{{ entry.contentType }} · {{ entry.published|date:"Y-m-d H:i" }} · {{ entry.visibility }} · <span class="likes-count">{{ entry.likes_count }} like{{ entry.likes_count|pluralize }}</span></p>
         {% if entry.is_image %}
         <figure>
             <img src="/api/authors/{{ profile_author.id }}/entries/{{ entry.id }}/image/" alt="{{ entry.description|default:entry.title }}">
         </figure>
+        {% elif entry.contentType == "text/markdown" %}
+        <div class="entry-content markdown">{{ entry.content|markdown_to_html }}</div>
         {% else %}
         <div class="entry-content">{{ entry.content|linebreaks }}</div>
         {% endif %}

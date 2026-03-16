@@ -33,6 +33,7 @@ class Author(models.Model):
     description = models.TextField(blank=True, default="")
     github = models.URLField(blank=True, default="")
     profileImage = models.URLField(blank=True, default="")
+    host = models.CharField(max_length=255, blank=True, default="")
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -44,6 +45,9 @@ class Author(models.Model):
 
     class Meta:
         ordering = ["displayName"]
+        indexes = [
+            models.Index(fields=["displayName"], name="author_display_name_idx"),
+        ]
 
     def __str__(self):
         return self.displayName or str(self.id)
@@ -118,6 +122,16 @@ class Entry(models.Model):
     class Meta:
         ordering = ["-published"]
         verbose_name_plural = "entries"
+        # Match the entry listing patterns used by the public timeline, profile,
+        # and stream queries in Part 2.
+        indexes = [
+            models.Index(fields=["visibility", "published"], name="entry_vis_pub_idx"),
+            models.Index(fields=["author", "published"], name="entry_author_pub_idx"),
+            models.Index(
+                fields=["author", "visibility", "published"],
+                name="entry_author_vis_pub_idx",
+            ),
+        ]
 
     def __str__(self):
         return self.title or str(self.id)
@@ -131,6 +145,116 @@ class Entry(models.Model):
         base64 blob (application/base64).
         """
         return self.contentType.startswith("image/") or self.contentType == self.CONTENT_APPLICATION_BASE64
+
+
+class Comment(models.Model):
+    """
+    Comment on an entry.
+
+    US 7.1: As an author, I want to comment on entries that I can access, so I
+    can make a witty reply.
+    """
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+    author = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="comments",
+    )
+    entry = models.ForeignKey(
+        Entry,
+        on_delete=models.CASCADE,
+        related_name="comments",
+    )
+    comment = models.TextField()
+    contentType = models.CharField(
+        max_length=50,
+        default=Entry.CONTENT_PLAIN,
+    )
+    published = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-published"]
+        indexes = [
+            models.Index(fields=["entry", "published"], name="comment_entry_pub_idx"),
+        ]
+
+    def __str__(self):
+        return f"Comment by {self.author} on {self.entry}"
+
+
+class Like(models.Model):
+    """
+    Like on an entry.
+
+    US 7.2: As an author, I want to like entries that I can access.
+    """
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+    author = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="likes",
+    )
+    entry = models.ForeignKey(
+        Entry,
+        on_delete=models.CASCADE,
+        related_name="likes",
+    )
+    published = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("author", "entry")
+        ordering = ["-published"]
+        indexes = [
+            models.Index(fields=["entry", "published"], name="like_entry_pub_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.author} likes {self.entry}"
+
+
+class CommentLike(models.Model):
+    """
+    Like on a comment.
+
+    US 7.3: As an author, I want to like comments that I can access.
+    """
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+    author = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="comment_likes",
+    )
+    comment = models.ForeignKey(
+        Comment,
+        on_delete=models.CASCADE,
+        related_name="likes",
+    )
+    published = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("author", "comment")
+        ordering = ["-published"]
+        indexes = [
+            models.Index(fields=["comment", "published"], name="commentlike_pub_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.author} likes comment {self.comment_id}"
 
 
 class Follow(models.Model):
@@ -161,6 +285,10 @@ class Follow(models.Model):
     class Meta:
         unique_together = ("follower", "following")
         ordering = ["-created"]
+        indexes = [
+            models.Index(fields=["follower", "created"], name="follow_follower_idx"),
+            models.Index(fields=["following", "created"], name="follow_following_idx"),
+        ]
 
     def __str__(self):
         return f"{self.follower} → {self.following}"
@@ -207,6 +335,12 @@ class FollowRequest(models.Model):
     class Meta:
         unique_together = ("actor", "object")
         ordering = ["-created"]
+        indexes = [
+            models.Index(
+                fields=["object", "status", "created"],
+                name="followreq_object_idx",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.actor} → {self.object} ({self.status})"

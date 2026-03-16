@@ -4,6 +4,8 @@ Helpers for building spec-compliant API responses (author, entry objects).
 
 from django.utils import timezone
 
+from .models import Comment, Follow, Like, CommentLike
+
 
 def build_author_obj(author, request):
     """Build author dict for API (id, host, displayName, github, profileImage, web)."""
@@ -21,6 +23,15 @@ def build_author_obj(author, request):
         "profileImage": author.profileImage or "",
         "web": web,
     }
+
+
+def _get_friend_ids(author):
+    """Return set of author PKs who are friends (mutual followers) of the given author."""
+    following_ids = set(Follow.objects.filter(follower=author).values_list("following_id", flat=True))
+    return set(
+        Follow.objects.filter(following=author, follower_id__in=following_ids)
+        .values_list("follower_id", flat=True)
+    )
 
 
 def build_entry_obj(entry, request, include_comments_likes=False):
@@ -50,22 +61,145 @@ def build_entry_obj(entry, request, include_comments_likes=False):
         "visibility": entry.visibility,
     }
     if include_comments_likes:
+        comments_qs = Comment.objects.filter(entry=entry).select_related("author")
+        from .models import Entry as EntryModel
+        if entry.visibility == EntryModel.VISIBILITY_FRIENDS:
+            friend_ids = _get_friend_ids(author)
+            allowed_ids = friend_ids | {author.pk}
+            from .views import _get_request_author
+            req_author = _get_request_author(request)
+            if req_author:
+                allowed_ids.add(req_author.pk)
+            comments_qs = comments_qs.filter(author_id__in=allowed_ids)
+        comments_count = comments_qs.count()
+        comments_src = [build_comment_obj(c, request) for c in comments_qs[:5]]
         data["comments"] = {
             "type": "comments",
             "id": f"{api_base}/authors/{author_serial}/entries/{entry_serial}/comments",
             "web": web,
             "page_number": 1,
             "size": 5,
-            "count": 0,
-            "src": [],
+            "count": comments_count,
+            "src": comments_src,
         }
+
+        likes_qs = Like.objects.filter(entry=entry).select_related("author")
+        likes_count = likes_qs.count()
+        likes_src = [build_like_obj(like, request) for like in likes_qs[:5]]
         data["likes"] = {
             "type": "likes",
             "id": f"{api_base}/authors/{author_serial}/entries/{entry_serial}/likes",
             "web": web,
             "page_number": 1,
             "size": 50,
-            "count": 0,
-            "src": [],
+            "count": likes_count,
+            "src": likes_src,
         }
     return data
+
+
+def build_comment_obj(comment, request):
+    """Build comment dict for API."""
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+    web_base = request.build_absolute_uri("/").rstrip("/")
+
+    author = comment.author
+    entry = comment.entry
+
+    # For entry/comment URLs, the spec uses the entry author's ID,
+    # not the comment author's ID.
+    commenter_serial = str(author.id)
+    entry_author_serial = str(entry.author.id)
+    comment_serial = str(comment.id)
+    entry_serial = str(entry.id)
+
+    entry_id = f"{api_base}/authors/{entry_author_serial}/entries/{entry_serial}"
+    comment_id = f"{api_base}/authors/{commenter_serial}/commented/{comment_serial}"
+
+    published = comment.published
+    if timezone.is_naive(published):
+        published = timezone.make_aware(published)
+    published_str = published.strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+    base = {
+        "type": "comment",
+        "author": build_author_obj(author, request),
+        "comment": comment.comment,
+        "contentType": comment.contentType,
+        "published": published_str,
+        "id": comment_id,
+        "entry": entry_id,
+        "web": f"{web_base}/authors/{entry_author_serial}/entries/{entry_serial}/",
+    }
+
+    # Attach likes summary for this comment.
+    likes_qs = CommentLike.objects.filter(comment=comment).select_related("author")
+    likes_count = likes_qs.count()
+    likes_src = [build_comment_like_obj(like, request) for like in likes_qs[:5]]
+    base["likes"] = {
+        "type": "likes",
+        "id": f"{api_base}/authors/{commenter_serial}/commented/{comment_serial}/likes",
+        "page_number": 1,
+        "size": 50,
+        "count": likes_count,
+        "src": likes_src,
+    }
+    return base
+
+
+def build_comment_like_obj(like, request):
+    """Build like object for a comment."""
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+
+    author = like.author
+    comment = like.comment
+    entry = comment.entry
+
+    author_serial = str(author.id)
+    entry_author_serial = str(entry.author.id)
+    comment_serial = str(comment.id)
+
+    comment_fqid = f"{api_base}/authors/{entry_author_serial}/entries/{entry.id}/comments/{comment_serial}"
+
+    published = like.published
+    if timezone.is_naive(published):
+        published = timezone.make_aware(published)
+    published_str = published.strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+    return {
+        "type": "like",
+        "author": build_author_obj(author, request),
+        "published": published_str,
+        "id": f"{api_base}/authors/{author_serial}/liked/{like.id}",
+        "object": comment_fqid,
+    }
+
+
+def build_like_obj(like, request):
+    """Build like dict for API."""
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+
+    author = like.author
+    entry = like.entry
+
+    author_serial = str(author.id)
+    entry_author_serial = str(entry.author.id)
+    like_serial = str(like.id)
+    entry_serial = str(entry.id)
+
+    entry_fqid = f"{api_base}/authors/{entry_author_serial}/entries/{entry_serial}"
+    entry_likes_id = f"{entry_fqid}/likes"
+
+    published = like.published
+    if timezone.is_naive(published):
+        published = timezone.make_aware(published)
+    published_str = published.strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+    # Spec-like like object: no extra "likes" key, just the object being liked.
+    return {
+        "type": "like",
+        "author": build_author_obj(author, request),
+        "published": published_str,
+        "id": f"{api_base}/authors/{author_serial}/liked/{like_serial}",
+        "object": entry_fqid,
+    }

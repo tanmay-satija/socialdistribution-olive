@@ -31,6 +31,12 @@ urlpatterns = [
         "authors/<str:author_serial>/followers/<path:foreign_author_id>/",
         views.follower_detail,
     ),
+    # Friends (US 6.8)
+    path("authors/<str:author_serial>/friends/", views.friends_list),
+    path(
+        "authors/<str:author_serial>/friends/<path:foreign_author_id>/",
+        views.friend_detail,
+    ),
     # Follow requests
     path("authors/<str:author_serial>/follow_requests/", views.follow_requests_list),
     # Inbox
@@ -53,6 +59,10 @@ urlpatterns = [
         views.entry_comments_list,
     ),
     path(
+        "authors/<str:author_serial>/entries/<str:entry_serial>/comments/<path:comment_fqid>/likes/",
+        views.comment_likes_list,
+    ),
+    path(
         "authors/<str:author_serial>/entries/<str:entry_serial>/comments/<path:comment_fqid>/",
         views.entry_comment_detail,
     ),
@@ -60,21 +70,17 @@ urlpatterns = [
         "authors/<str:author_serial>/entries/<str:entry_serial>/likes/",
         views.entry_likes_list,
     ),
-    path(
-        "authors/<str:author_serial>/entries/<str:entry_serial>/comments/<path:comment_fqid>/likes/",
-        views.comment_likes_list,
-    ),
     # Commented (comments by author)
     path("authors/<str:author_serial>/commented/", views.commented_list),
     path("authors/<str:author_serial>/commented/<str:comment_serial>/", views.commented_detail),
     # Liked (things author liked)
     path("authors/<str:author_serial>/liked/", views.liked_list),
     path("authors/<str:author_serial>/liked/<str:like_serial>/", views.liked_detail),
-    # Entry by FQID
-    path("entries/<path:entry_fqid>/", views.entry_by_fqid),
+    # Entry by FQID — specific suffixes MUST come before the generic catch-all
     path("entries/<path:entry_fqid>/image/", views.entry_image_by_fqid),
     path("entries/<path:entry_fqid>/comments/", views.entry_comments_by_fqid),
     path("entries/<path:entry_fqid>/likes/", views.entry_likes_by_fqid),
+    path("entries/<path:entry_fqid>/", views.entry_by_fqid),
     # Comment/Like by FQID
     path("commented/<path:comment_fqid>/", views.comment_by_fqid),
     path("liked/<path:like_fqid>/", views.like_by_fqid),

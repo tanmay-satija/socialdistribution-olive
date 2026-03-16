@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-
+{% load entry_filters %}
 {% block title %}{{ entry.title }} - {{ author.displayName }}{% endblock %}
 
 {% block content %}
@@ -16,7 +16,7 @@
   {% endif %}
   <div class="entry-content">
     {% if entry.contentType == "text/markdown" %}
-    <pre>{{ entry.content }}</pre>
+    <div class="markdown">{{ entry.content|markdown_to_html }}</div>
     {% else %}
     <pre>{{ entry.content }}</pre>
     {% endif %}
