@@ -449,15 +449,32 @@ def following_list_view(request, author_serial):
 
 
 def followers_list_view(request, author_serial):
-    """US 6.1: Show the list of authors who follow author_serial."""
+    """US 6.1 + 6.8: Show the list of authors who follow author_serial."""
     author = get_object_or_404(Author, id=author_serial)
     follows = Follow.objects.filter(following=author).select_related("follower")
     follower_authors = [f.follower for f in follows]
-    is_own = (
-        request.user.is_authenticated
-        and _get_author_for_user(request.user)
-        and _get_author_for_user(request.user).pk == author.pk
+    following_ids = set(
+        Follow.objects.filter(follower=author).values_list("following_id", flat=True)
     )
+    friend_ids = {a.pk for a in follower_authors if a.pk in following_ids}
+    for a in follower_authors:
+        a.is_friend_of_profile = a.pk in friend_ids
+    me = _get_author_for_user(request.user) if request.user.is_authenticated else None
+    is_own = me is not None and me.pk == author.pk
+    my_following_ids = set()
+    my_pending_ids = set()
+    if me and not is_own:
+        my_following_ids = set(
+            Follow.objects.filter(follower=me).values_list("following_id", flat=True)
+        )
+        my_pending_ids = set(
+            FollowRequest.objects.filter(
+                actor=me, status=FollowRequest.STATUS_PENDING,
+            ).values_list("object_id", flat=True)
+        )
+    for a in follower_authors:
+        a.viewer_follows = a.pk in my_following_ids
+        a.viewer_pending = a.pk in my_pending_ids
     return render(request, "followers_list.html", {
         "profile_author": author,
         "follower_authors": follower_authors,

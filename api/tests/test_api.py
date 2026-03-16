@@ -5273,3 +5273,340 @@ class UserStory6_7UnfriendTests(TestCase):
             reverse("web_profile", kwargs={"author_serial": self.author_a.id})
         )
         self.assertContains(resp, "1 friend")
+
+
+class UserStory6_8NodeKnowsRelationshipsTests(TestCase):
+    """
+    US 6.8: As an author, my node will know about my followers, who I am
+    following, and my friends, so that I don't have to keep track of it myself.
+
+    Tests cover:
+    - API friends list endpoint (GET /api/authors/{id}/friends/)
+    - API friend check endpoint (GET /api/authors/{id}/friends/{fqid}/)
+    - API followers/following lists already expose relationships
+    - Web followers list shows friend badges and follow-back buttons
+    - Web profile page shows follower/following/friends counts
+    - All three web list pages are accessible and consistent
+    - Node accurately reflects relationship changes (follow, unfriend, etc.)
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.user_c = User.objects.create_user(username="carol", password="pass123")
+        self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+
+    def _fqid(self, author):
+        return f"http://testserver/api/authors/{author.id}"
+
+    def _make_friends(self, a, b):
+        Follow.objects.get_or_create(follower=a, following=b)
+        Follow.objects.get_or_create(follower=b, following=a)
+
+    # ---- API Friends List ----
+
+    def test_api_friends_list_empty(self):
+        """GET friends list returns empty when no friends."""
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/friends/"))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["type"], "authors")
+        self.assertEqual(data["count"], 0)
+        self.assertEqual(data["authors"], [])
+
+    def test_api_friends_list_with_friends(self):
+        """GET friends list returns mutual followers as friends."""
+        self._make_friends(self.author_a, self.author_b)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/friends/"))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(len(data["authors"]), 1)
+        self.assertIn(str(self.author_b.id), data["authors"][0]["id"])
+
+    def test_api_friends_list_excludes_one_way_follow(self):
+        """One-way follow does not appear in friends list."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/friends/"))
+        data = resp.json()
+        self.assertEqual(data["count"], 0)
+
+    def test_api_friends_list_multiple_friends(self):
+        """Friends list shows all mutual followers."""
+        self._make_friends(self.author_a, self.author_b)
+        self._make_friends(self.author_a, self.author_c)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/friends/"))
+        data = resp.json()
+        self.assertEqual(data["count"], 2)
+        friend_ids = [a["id"] for a in data["authors"]]
+        self.assertTrue(any(str(self.author_b.id) in fid for fid in friend_ids))
+        self.assertTrue(any(str(self.author_c.id) in fid for fid in friend_ids))
+
+    def test_api_friends_list_pagination(self):
+        """Friends list supports pagination."""
+        self._make_friends(self.author_a, self.author_b)
+        self._make_friends(self.author_a, self.author_c)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/friends/?size=1&page=1"))
+        data = resp.json()
+        self.assertEqual(data["count"], 2)
+        self.assertEqual(len(data["authors"]), 1)
+        self.assertEqual(data["size"], 1)
+
+    def test_api_friends_list_404_for_nonexistent_author(self):
+        """GET friends list for nonexistent author returns 404."""
+        import uuid
+        resp = self.client.get(_api(f"/authors/{uuid.uuid4()}/friends/"))
+        self.assertEqual(resp.status_code, 404)
+
+    # ---- API Friend Detail (check) ----
+
+    def test_api_friend_detail_200_when_friends(self):
+        """GET friend detail returns 200 when mutual follow exists."""
+        self._make_friends(self.author_a, self.author_b)
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/friends/{self._fqid(self.author_b)}/")
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertIn(str(self.author_b.id), data["id"])
+
+    def test_api_friend_detail_404_when_not_friends(self):
+        """GET friend detail returns 404 when not mutual followers."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/friends/{self._fqid(self.author_b)}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_api_friend_detail_404_no_relationship(self):
+        """GET friend detail returns 404 when no follow at all."""
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/friends/{self._fqid(self.author_b)}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_api_friend_detail_404_unknown_author(self):
+        """GET friend detail returns 404 for unknown foreign author."""
+        import uuid
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/friends/http://testserver/api/authors/{uuid.uuid4()}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_api_friend_detail_symmetric(self):
+        """Friendship check is symmetric: if A-B are friends, checking from B also returns 200."""
+        self._make_friends(self.author_a, self.author_b)
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/friends/{self._fqid(self.author_a)}/")
+        )
+        self.assertEqual(resp.status_code, 200)
+
+    # ---- API followers/following list consistency ----
+
+    def test_api_following_list_reflects_follows(self):
+        """Node tracks who I follow via the following API."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/following/"))
+        data = resp.json()
+        self.assertEqual(data["count"], 2)
+
+    def test_api_followers_list_reflects_followers(self):
+        """Node tracks my followers via the followers API."""
+        Follow.objects.create(follower=self.author_b, following=self.author_a)
+        Follow.objects.create(follower=self.author_c, following=self.author_a)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/followers/"))
+        data = resp.json()
+        self.assertEqual(data["count"], 2)
+
+    # ---- Web followers list enhancements ----
+
+    def test_web_followers_list_shows_friend_badge(self):
+        """Followers page marks mutual followers with a Friends badge."""
+        self._make_friends(self.author_a, self.author_b)
+        resp = self.client.get(
+            reverse("web_followers_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Friends")
+        self.assertContains(resp, "Bob")
+
+    def test_web_followers_list_no_badge_for_non_friend(self):
+        """Follower who is not followed back does not get a Friends badge."""
+        Follow.objects.create(follower=self.author_b, following=self.author_a)
+        resp = self.client.get(
+            reverse("web_followers_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "Bob")
+        self.assertNotContains(resp, "friends-badge")
+
+    def test_web_followers_list_follow_back_button(self):
+        """Own followers page shows Follow back button for non-friend followers."""
+        Follow.objects.create(follower=self.author_b, following=self.author_a)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_followers_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "Follow back")
+
+    def test_web_followers_list_unfriend_button_for_friends(self):
+        """Own followers page shows Unfriend button for friends."""
+        self._make_friends(self.author_a, self.author_b)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_followers_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "Unfriend")
+
+    def test_web_followers_list_no_actions_for_others(self):
+        """Other users don't see action buttons on someone else's followers list."""
+        Follow.objects.create(follower=self.author_b, following=self.author_a)
+        self.client.login(username="carol", password="pass123")
+        resp = self.client.get(
+            reverse("web_followers_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertNotContains(resp, "Follow back")
+        self.assertNotContains(resp, "Unfriend")
+
+    # ---- Web profile counts (node knows) ----
+
+    def test_web_profile_shows_all_relationship_counts(self):
+        """Profile page displays follower, following, and friends counts."""
+        self._make_friends(self.author_a, self.author_b)
+        Follow.objects.create(follower=self.author_c, following=self.author_a)
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "2 followers")
+        self.assertContains(resp, "1 following")
+        self.assertContains(resp, "1 friend")
+
+    def test_web_profile_counts_update_on_follow(self):
+        """Counts update when a new follow is created."""
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "0 followers")
+        self.assertContains(resp, "0 following")
+        self.assertContains(resp, "0 friends")
+
+        Follow.objects.create(follower=self.author_b, following=self.author_a)
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "1 follower")
+
+    def test_web_profile_friends_count_updates_on_mutual_follow(self):
+        """Friends count increments when mutual follow is established."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "0 friends")
+
+        Follow.objects.create(follower=self.author_b, following=self.author_a)
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "1 friend")
+
+    # ---- Web following list (node knows) ----
+
+    def test_web_following_list_accessible(self):
+        """Following list page is accessible and shows followed authors."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        resp = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Bob")
+
+    def test_web_following_list_friend_badge(self):
+        """Following list marks mutual followers with Friends badge."""
+        self._make_friends(self.author_a, self.author_b)
+        resp = self.client.get(
+            reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "Friends")
+
+    # ---- Web friends list (node knows) ----
+
+    def test_web_friends_list_accessible(self):
+        """Friends list page is accessible and shows mutual followers."""
+        self._make_friends(self.author_a, self.author_b)
+        resp = self.client.get(
+            reverse("web_friends_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Bob")
+
+    def test_web_friends_list_empty_when_no_friends(self):
+        """Friends page shows empty state when no mutual followers."""
+        resp = self.client.get(
+            reverse("web_friends_list", kwargs={"author_serial": self.author_a.id})
+        )
+        self.assertContains(resp, "No friends yet")
+
+    # ---- Node relationship tracking after changes ----
+
+    def test_api_friends_list_updates_after_unfriend(self):
+        """Friends list reflects removal after one party unfollows."""
+        self._make_friends(self.author_a, self.author_b)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/friends/"))
+        self.assertEqual(resp.json()["count"], 1)
+
+        Follow.objects.filter(follower=self.author_a, following=self.author_b).delete()
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/friends/"))
+        self.assertEqual(resp.json()["count"], 0)
+
+    def test_api_friend_check_updates_after_unfriend(self):
+        """Friend check returns 404 after friendship is broken."""
+        self._make_friends(self.author_a, self.author_b)
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/friends/{self._fqid(self.author_b)}/")
+        )
+        self.assertEqual(resp.status_code, 200)
+
+        Follow.objects.filter(follower=self.author_a, following=self.author_b).delete()
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/friends/{self._fqid(self.author_b)}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_api_followers_updates_after_unfollow(self):
+        """Followers list reflects removal when someone unfollows."""
+        Follow.objects.create(follower=self.author_b, following=self.author_a)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/followers/"))
+        self.assertEqual(resp.json()["count"], 1)
+
+        Follow.objects.filter(follower=self.author_b, following=self.author_a).delete()
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/followers/"))
+        self.assertEqual(resp.json()["count"], 0)
+
+    def test_api_following_updates_after_unfollow(self):
+        """Following list reflects removal when I unfollow someone."""
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/following/"))
+        self.assertEqual(resp.json()["count"], 1)
+
+        Follow.objects.filter(follower=self.author_a, following=self.author_b).delete()
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/following/"))
+        self.assertEqual(resp.json()["count"], 0)
+
+    def test_web_follow_back_from_followers_page(self):
+        """Follow-back action from the followers page works correctly."""
+        Follow.objects.create(follower=self.author_b, following=self.author_a)
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": self.author_b.id}),
+            {"action": "follow", "next": reverse("web_followers_list", kwargs={"author_serial": self.author_a.id})},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(
+            FollowRequest.objects.filter(
+                actor=self.author_a, object=self.author_b,
+            ).exists()
+        )
