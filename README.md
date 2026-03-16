@@ -8,6 +8,17 @@ See [the web page](https://uofa-cmput404.github.io/general/project.html) for a d
 
 Make a distributed social network!
 
+## Part 2 Status
+
+**All Part 2 user stories implemented:**
+
+- **Comments/Likes (US 7.1–7.5):** Comment on entries, like entries, like comments, see entry likes, friends-only comment visibility
+- **Following/Friends (US 6.7–6.8):** Unfriend by unfollowing, node tracks followers/following/friends with API and UI
+- **Node Management (US 8.1–8.5):** Node-hosted images in CommonMark, admin add/modify/delete authors, signup with admin approval, RESTful inbox interface, well-indexed database
+- **API fixes:** `GET /followers/`, `GET /following/`, `GET /friends/` now return correct `type` and key names per spec
+
+See [docs/API.md](docs/API.md) for the full Part 2 API reference.
+
 ## Part 1 Status
 
 **All 34 closed Part 1 issues** have been verified as implemented :
@@ -23,7 +34,7 @@ See [docs/API.md](docs/API.md) → **Validation: All Closed Part 1 Issues vs Cod
 
 ## API Documentation
 
-- **[API Documentation (Part 1)](docs/API.md)** – REST API reference with when/how/why, request/response examples, and JSON field descriptions for all implemented endpoints.
+- **[API Documentation (Part 2)](docs/API.md)** – REST API reference with when/how/why, request/response examples, and JSON field descriptions for all implemented endpoints.
 
 ### Service Information (for HTTP clients)
 
