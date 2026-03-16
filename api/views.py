@@ -543,7 +543,94 @@ def follow_requests_list(request, author_serial):
     })
 
 
-inbox_post = _not_implemented
+@require_http_methods(["GET", "POST"])
+def inbox_post(request, author_serial):
+    """
+    POST: receive a follow / like / comment / entry object in the author's inbox.
+    GET: list inbox items (placeholder — returns empty for now).
+
+    US 8.5: RESTful interface for inter-node and alternate-client operations.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+
+    if request.method == "GET":
+        if not _author_can_edit(request, author) and not _is_node_admin(request):
+            return JsonResponse({"detail": "Authentication required."}, status=403)
+        return JsonResponse({
+            "type": "inbox",
+            "author": build_author_obj(author, request),
+            "items": [],
+        })
+
+    try:
+        body = json.loads(request.body or "{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"detail": "Invalid JSON"}, status=400)
+
+    obj_type = str(body.get("type", "")).lower()
+
+    if obj_type == "follow":
+        actor_obj = body.get("actor", {})
+        actor_id = actor_obj.get("id", "") if isinstance(actor_obj, dict) else ""
+        actor = _resolve_local_author_from_fqid(actor_id)
+        if actor is None:
+            return JsonResponse({"detail": "Actor author not found."}, status=404)
+        if actor.pk == author.pk:
+            return JsonResponse({"detail": "Cannot follow yourself."}, status=400)
+        fr, created = FollowRequest.objects.get_or_create(
+            actor=actor, object=author,
+            defaults={"status": FollowRequest.STATUS_PENDING},
+        )
+        if not created and fr.status == FollowRequest.STATUS_DENIED:
+            fr.status = FollowRequest.STATUS_PENDING
+            fr.save()
+        return JsonResponse({
+            "type": "follow",
+            "summary": f"{actor.displayName} wants to follow {author.displayName}",
+            "actor": build_author_obj(actor, request),
+            "object": build_author_obj(author, request),
+        }, status=201)
+
+    if obj_type == "like":
+        actor_obj = body.get("author", {})
+        actor_id = actor_obj.get("id", "") if isinstance(actor_obj, dict) else ""
+        actor = _resolve_local_author_from_fqid(actor_id)
+        if actor is None:
+            return JsonResponse({"detail": "Author not found."}, status=404)
+        object_url = body.get("object", "")
+        entry_serial = _extract_author_serial_from_fqid(object_url)
+        try:
+            entry = Entry.objects.get(id=entry_serial, author=author)
+        except (Entry.DoesNotExist, ValueError):
+            return JsonResponse({"detail": "Entry not found."}, status=404)
+        Like.objects.get_or_create(author=actor, entry=entry)
+        return JsonResponse({"detail": "Like received."}, status=201)
+
+    if obj_type == "comment":
+        actor_obj = body.get("author", {})
+        actor_id = actor_obj.get("id", "") if isinstance(actor_obj, dict) else ""
+        actor = _resolve_local_author_from_fqid(actor_id)
+        if actor is None:
+            return JsonResponse({"detail": "Author not found."}, status=404)
+        entry_url = body.get("entry", "")
+        entry_serial = _extract_author_serial_from_fqid(entry_url)
+        try:
+            entry = Entry.objects.get(id=entry_serial, author=author)
+        except (Entry.DoesNotExist, ValueError):
+            return JsonResponse({"detail": "Entry not found."}, status=404)
+        text = str(body.get("comment", "")).strip()
+        if not text:
+            return JsonResponse({"detail": "Comment text required."}, status=400)
+        content_type = str(body.get("contentType", Entry.CONTENT_PLAIN))[:50]
+        comment = Comment.objects.create(
+            author=actor, entry=entry, comment=text, contentType=content_type,
+        )
+        return JsonResponse(build_comment_obj(comment, request), status=201)
+
+    if obj_type == "entry":
+        return JsonResponse({"detail": "Entry received."}, status=201)
+
+    return JsonResponse({"detail": f"Unknown type: {obj_type}"}, status=400)
 
 
 @require_http_methods(["GET", "POST"])
@@ -732,13 +819,245 @@ def entry_likes_list(request, author_serial, entry_serial):
     })
 
 
-commented_list = _not_implemented
-commented_detail = _not_implemented
-liked_list = _not_implemented
-liked_detail = _not_implemented
-entry_by_fqid = _not_implemented
-entry_image_by_fqid = _not_implemented
-entry_comments_by_fqid = _not_implemented
-entry_likes_by_fqid = _not_implemented
-comment_by_fqid = _not_implemented
-like_by_fqid = _not_implemented
+# ----- Commented (comments BY an author) -----
+
+
+@require_http_methods(["GET"])
+def commented_list(request, author_serial):
+    """GET: paginated list of comments made by author_serial."""
+    author = get_object_or_404(Author, id=author_serial)
+    qs = Comment.objects.filter(author=author).select_related("author", "entry", "entry__author")
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    paginator = Paginator(qs, size)
+    page = paginator.get_page(page_num)
+    items = [build_comment_obj(c, request) for c in page.object_list]
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+    return JsonResponse({
+        "type": "comments",
+        "id": f"{api_base}/authors/{author_serial}/commented",
+        "page_number": page_num,
+        "size": size,
+        "count": paginator.count,
+        "src": items,
+    })
+
+
+@require_http_methods(["GET"])
+def commented_detail(request, author_serial, comment_serial):
+    """GET: single comment made by author_serial."""
+    author = get_object_or_404(Author, id=author_serial)
+    try:
+        comment = Comment.objects.select_related("author", "entry", "entry__author").get(
+            id=comment_serial, author=author,
+        )
+    except (Comment.DoesNotExist, ValueError):
+        return JsonResponse({"detail": "Not found."}, status=404)
+    return JsonResponse(build_comment_obj(comment, request))
+
+
+# ----- Liked (things an author has liked) -----
+
+
+@require_http_methods(["GET"])
+def liked_list(request, author_serial):
+    """GET: paginated list of things author_serial has liked (entries + comments)."""
+    author = get_object_or_404(Author, id=author_serial)
+
+    entry_likes = Like.objects.filter(author=author).select_related(
+        "author", "entry", "entry__author",
+    )
+    comment_likes = CommentLike.objects.filter(author=author).select_related(
+        "author", "comment", "comment__entry", "comment__entry__author",
+    )
+
+    items = []
+    for like in entry_likes:
+        items.append({"published": like.published, "obj": build_like_obj(like, request)})
+    for like in comment_likes:
+        items.append({"published": like.published, "obj": build_comment_like_obj(like, request)})
+    items.sort(key=lambda x: x["published"], reverse=True)
+
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    start = (page_num - 1) * size
+    end = start + size
+    page_items = [i["obj"] for i in items[start:end]]
+
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+    return JsonResponse({
+        "type": "likes",
+        "id": f"{api_base}/authors/{author_serial}/liked",
+        "page_number": page_num,
+        "size": size,
+        "count": len(items),
+        "src": page_items,
+    })
+
+
+@require_http_methods(["GET"])
+def liked_detail(request, author_serial, like_serial):
+    """GET: single like by author_serial (could be entry-like or comment-like)."""
+    author = get_object_or_404(Author, id=author_serial)
+    try:
+        like = Like.objects.select_related("author", "entry", "entry__author").get(
+            id=like_serial, author=author,
+        )
+        return JsonResponse(build_like_obj(like, request))
+    except (Like.DoesNotExist, ValueError):
+        pass
+    try:
+        clike = CommentLike.objects.select_related(
+            "author", "comment", "comment__entry", "comment__entry__author",
+        ).get(id=like_serial, author=author)
+        return JsonResponse(build_comment_like_obj(clike, request))
+    except (CommentLike.DoesNotExist, ValueError):
+        pass
+    return JsonResponse({"detail": "Not found."}, status=404)
+
+
+# ----- FQID-based lookups -----
+
+
+def _extract_serial_from_fqid(fqid):
+    """Extract the last path segment (UUID) from a FQID."""
+    from urllib.parse import unquote
+    decoded = unquote(fqid).rstrip("/")
+    return decoded.rsplit("/", 1)[-1]
+
+
+@require_http_methods(["GET"])
+def entry_by_fqid(request, entry_fqid):
+    """GET: retrieve an entry by its fully-qualified ID."""
+    serial = _extract_serial_from_fqid(entry_fqid)
+    try:
+        entry = Entry.objects.select_related("author").get(id=serial)
+    except (Entry.DoesNotExist, ValueError):
+        return JsonResponse({"detail": "Not found."}, status=404)
+
+    req_author = _get_request_author(request)
+    is_author = req_author is not None and req_author.pk == entry.author.pk
+    is_admin = _is_node_admin(request)
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+        return JsonResponse({"detail": "Not found."}, status=404)
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
+        if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, entry.author)):
+            return JsonResponse({"detail": "Not found."}, status=404)
+    return JsonResponse(build_entry_obj(entry, request, include_comments_likes=True))
+
+
+@require_http_methods(["GET"])
+def entry_image_by_fqid(request, entry_fqid):
+    """GET: retrieve the image of an entry by its FQID."""
+    serial = _extract_serial_from_fqid(entry_fqid)
+    try:
+        entry = Entry.objects.select_related("author").get(id=serial)
+    except (Entry.DoesNotExist, ValueError):
+        return JsonResponse({"detail": "Not found."}, status=404)
+
+    is_admin = _is_node_admin(request)
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+        return JsonResponse({"detail": "Not found."}, status=404)
+    if not entry.is_image:
+        return JsonResponse({"detail": "Entry is not an image."}, status=404)
+    try:
+        raw = base64.b64decode(entry.content, validate=True)
+    except Exception:
+        return JsonResponse({"detail": "Invalid base64 content."}, status=400)
+    if "png" in entry.contentType:
+        ct = "image/png"
+    elif "jpeg" in entry.contentType or "jpg" in entry.contentType:
+        ct = "image/jpeg"
+    else:
+        ct = "application/octet-stream"
+    return HttpResponse(raw, content_type=ct)
+
+
+@require_http_methods(["GET"])
+def entry_comments_by_fqid(request, entry_fqid):
+    """GET: list comments on an entry looked up by FQID."""
+    serial = _extract_serial_from_fqid(entry_fqid)
+    try:
+        entry = Entry.objects.select_related("author").get(id=serial)
+    except (Entry.DoesNotExist, ValueError):
+        return JsonResponse({"detail": "Not found."}, status=404)
+
+    is_admin = _is_node_admin(request)
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+        return JsonResponse({"detail": "Not found."}, status=404)
+
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    comments_qs = Comment.objects.filter(entry=entry).select_related("author")
+    paginator = Paginator(comments_qs, size)
+    page = paginator.get_page(page_num)
+    items = [build_comment_obj(c, request) for c in page.object_list]
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+    return JsonResponse({
+        "type": "comments",
+        "id": f"{api_base}/authors/{entry.author.id}/entries/{entry.id}/comments",
+        "page_number": page_num,
+        "size": size,
+        "count": paginator.count,
+        "src": items,
+    })
+
+
+@require_http_methods(["GET"])
+def entry_likes_by_fqid(request, entry_fqid):
+    """GET: list likes on an entry looked up by FQID."""
+    serial = _extract_serial_from_fqid(entry_fqid)
+    try:
+        entry = Entry.objects.select_related("author").get(id=serial)
+    except (Entry.DoesNotExist, ValueError):
+        return JsonResponse({"detail": "Not found."}, status=404)
+
+    is_admin = _is_node_admin(request)
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+        return JsonResponse({"detail": "Not found."}, status=404)
+
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    likes_qs = Like.objects.filter(entry=entry).select_related("author")
+    paginator = Paginator(likes_qs, size)
+    page = paginator.get_page(page_num)
+    items = [build_like_obj(like, request) for like in page.object_list]
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+    return JsonResponse({
+        "type": "likes",
+        "id": f"{api_base}/authors/{entry.author.id}/entries/{entry.id}/likes",
+        "page_number": page_num,
+        "size": size,
+        "count": paginator.count,
+        "src": items,
+    })
+
+
+@require_http_methods(["GET"])
+def comment_by_fqid(request, comment_fqid):
+    """GET: retrieve a single comment by its FQID."""
+    serial = _extract_serial_from_fqid(comment_fqid)
+    try:
+        comment = Comment.objects.select_related("author", "entry", "entry__author").get(id=serial)
+    except (Comment.DoesNotExist, ValueError):
+        return JsonResponse({"detail": "Not found."}, status=404)
+    return JsonResponse(build_comment_obj(comment, request))
+
+
+@require_http_methods(["GET"])
+def like_by_fqid(request, like_fqid):
+    """GET: retrieve a single like by its FQID (entry-like or comment-like)."""
+    serial = _extract_serial_from_fqid(like_fqid)
+    try:
+        like = Like.objects.select_related("author", "entry", "entry__author").get(id=serial)
+        return JsonResponse(build_like_obj(like, request))
+    except (Like.DoesNotExist, ValueError):
+        pass
+    try:
+        clike = CommentLike.objects.select_related(
+            "author", "comment", "comment__entry", "comment__entry__author",
+        ).get(id=serial)
+        return JsonResponse(build_comment_like_obj(clike, request))
+    except (CommentLike.DoesNotExist, ValueError):
+        pass
+    return JsonResponse({"detail": "Not found."}, status=404)
