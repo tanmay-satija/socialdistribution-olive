@@ -5610,3 +5610,212 @@ class UserStory6_8NodeKnowsRelationshipsTests(TestCase):
                 actor=self.author_a, object=self.author_b,
             ).exists()
         )
+
+
+class UserStory8_2AdminManageAuthorsTests(TestCase):
+    """
+    US 8.2: As a node admin, I want to be able to add, modify, and delete
+    authors, to fix problems or remove unwanted users.
+
+    Tests verify that a staff user (node admin) can add, modify, and delete
+    authors via the Django admin panel, and that changes are reflected in the API.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.admin_user = User.objects.create_superuser(
+            username="admin", password="adminpass123",
+        )
+
+    # ---- Admin can ADD authors ----
+
+    def test_admin_add_author_via_admin_panel(self):
+        """Node admin can add an author through the Django admin panel."""
+        self.client.login(username="admin", password="adminpass123")
+        resp = self.client.post(reverse("admin:api_author_add"), {
+            "displayName": "New Author",
+            "description": "A new author added by admin",
+            "github": "https://github.com/newauthor",
+            "profileImage": "https://example.com/pic.png",
+            "host": "",
+        })
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(Author.objects.filter(displayName="New Author").exists())
+
+    def test_admin_added_author_visible_in_api(self):
+        """Author added by admin appears in the authors API list."""
+        author = Author.objects.create(
+            displayName="Admin Created",
+            description="Created by admin",
+        )
+        resp = self.client.get(_api("/authors/"))
+        self.assertEqual(resp.status_code, 200)
+        names = [a["displayName"] for a in resp.json()["authors"]]
+        self.assertIn("Admin Created", names)
+
+    def test_admin_add_author_with_linked_user(self):
+        """Node admin can add an author linked to a Django user."""
+        new_user = User.objects.create_user(username="linkeduser", password="pass123")
+        self.client.login(username="admin", password="adminpass123")
+        resp = self.client.post(reverse("admin:api_author_add"), {
+            "displayName": "Linked Author",
+            "description": "",
+            "github": "",
+            "profileImage": "",
+            "host": "",
+            "user": new_user.pk,
+        })
+        self.assertEqual(resp.status_code, 302)
+        author = Author.objects.get(displayName="Linked Author")
+        self.assertEqual(author.user, new_user)
+
+    def test_admin_add_author_without_user(self):
+        """Node admin can create an author not linked to any user."""
+        self.client.login(username="admin", password="adminpass123")
+        resp = self.client.post(reverse("admin:api_author_add"), {
+            "displayName": "Standalone Author",
+            "description": "",
+            "github": "",
+            "profileImage": "",
+            "host": "",
+        })
+        self.assertEqual(resp.status_code, 302)
+        author = Author.objects.get(displayName="Standalone Author")
+        self.assertIsNone(author.user)
+
+    # ---- Admin can MODIFY authors ----
+
+    def test_admin_modify_author_display_name(self):
+        """Node admin can change an author's display name via admin panel."""
+        author = Author.objects.create(displayName="Old Name")
+        self.client.login(username="admin", password="adminpass123")
+        resp = self.client.post(
+            reverse("admin:api_author_change", args=[author.pk]), {
+                "displayName": "New Name",
+                "description": author.description,
+                "github": author.github,
+                "profileImage": author.profileImage,
+                "host": author.host,
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        author.refresh_from_db()
+        self.assertEqual(author.displayName, "New Name")
+
+    def test_admin_modify_author_github(self):
+        """Node admin can update an author's GitHub URL."""
+        author = Author.objects.create(displayName="Test", github="")
+        self.client.login(username="admin", password="adminpass123")
+        self.client.post(
+            reverse("admin:api_author_change", args=[author.pk]), {
+                "displayName": "Test",
+                "description": "",
+                "github": "https://github.com/updated",
+                "profileImage": "",
+                "host": "",
+            },
+        )
+        author.refresh_from_db()
+        self.assertEqual(author.github, "https://github.com/updated")
+
+    def test_admin_modify_reflected_in_api(self):
+        """Changes made by admin are reflected in the API response."""
+        author = Author.objects.create(displayName="Before Edit")
+        self.client.login(username="admin", password="adminpass123")
+        self.client.post(
+            reverse("admin:api_author_change", args=[author.pk]), {
+                "displayName": "After Edit",
+                "description": "updated description",
+                "github": "",
+                "profileImage": "",
+                "host": "",
+            },
+        )
+        resp = self.client.get(_api(f"/authors/{author.id}/"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["displayName"], "After Edit")
+
+    def test_admin_modify_author_profile_image(self):
+        """Node admin can update an author's profile image."""
+        author = Author.objects.create(displayName="PicTest", profileImage="")
+        self.client.login(username="admin", password="adminpass123")
+        self.client.post(
+            reverse("admin:api_author_change", args=[author.pk]), {
+                "displayName": "PicTest",
+                "description": "",
+                "github": "",
+                "profileImage": "https://example.com/new.png",
+                "host": "",
+            },
+        )
+        author.refresh_from_db()
+        self.assertEqual(author.profileImage, "https://example.com/new.png")
+
+    # ---- Admin can DELETE authors ----
+
+    def test_admin_delete_author_via_admin_panel(self):
+        """Node admin can delete an author through the Django admin panel."""
+        author = Author.objects.create(displayName="Delete Me")
+        author_id = author.id
+        self.client.login(username="admin", password="adminpass123")
+        resp = self.client.post(
+            reverse("admin:api_author_delete", args=[author.pk]),
+            {"post": "yes"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertFalse(Author.objects.filter(id=author_id).exists())
+
+    def test_admin_deleted_author_gone_from_api(self):
+        """Deleted author no longer appears in the authors API list."""
+        author = Author.objects.create(displayName="Gone Author")
+        author_id = author.id
+        resp = self.client.get(_api("/authors/"))
+        names = [a["displayName"] for a in resp.json()["authors"]]
+        self.assertIn("Gone Author", names)
+        Author.objects.filter(id=author_id).delete()
+        resp = self.client.get(_api("/authors/"))
+        names = [a["displayName"] for a in resp.json()["authors"]]
+        self.assertNotIn("Gone Author", names)
+
+    def test_admin_deleted_author_api_detail_404(self):
+        """Deleted author's API detail endpoint returns 404."""
+        author = Author.objects.create(displayName="404 Author")
+        author_id = author.id
+        Author.objects.filter(id=author_id).delete()
+        resp = self.client.get(_api(f"/authors/{author_id}/"))
+        self.assertEqual(resp.status_code, 404)
+
+    def test_admin_delete_cascades_entries(self):
+        """Deleting an author also removes their entries."""
+        author = Author.objects.create(displayName="Cascade Author")
+        Entry.objects.create(
+            author=author, title="Cascade Entry",
+            content="test", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.assertEqual(Entry.objects.filter(author=author).count(), 1)
+        Author.objects.filter(id=author.id).delete()
+        self.assertEqual(Entry.objects.filter(title="Cascade Entry").count(), 0)
+
+    # ---- Non-admin cannot access admin panel ----
+
+    def test_non_admin_cannot_access_admin_panel(self):
+        """Regular user cannot access the Django admin panel."""
+        regular_user = User.objects.create_user(username="regular", password="pass123")
+        self.client.login(username="regular", password="pass123")
+        resp = self.client.get(reverse("admin:api_author_changelist"))
+        self.assertNotEqual(resp.status_code, 200)
+
+    def test_anonymous_cannot_access_admin_panel(self):
+        """Anonymous user cannot access the Django admin panel."""
+        resp = self.client.get(reverse("admin:api_author_changelist"))
+        self.assertNotEqual(resp.status_code, 200)
+
+    # ---- Admin panel is accessible ----
+
+    def test_admin_can_view_author_list(self):
+        """Node admin can view the author list in Django admin."""
+        Author.objects.create(displayName="Listed Author")
+        self.client.login(username="admin", password="adminpass123")
+        resp = self.client.get(reverse("admin:api_author_changelist"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Listed Author")
