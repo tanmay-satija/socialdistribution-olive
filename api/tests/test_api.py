@@ -996,9 +996,9 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
         response = self.client.get(_api(f"/authors/{self.author_a.id}/following/"))
         self.assertEqual(response.status_code, 200)
         data = response.json()
-        self.assertEqual(data["type"], "authors")
+        self.assertEqual(data["type"], "following")
         self.assertEqual(data["count"], 0)
-        self.assertEqual(len(data["authors"]), 0)
+        self.assertEqual(len(data["following"]), 0)
 
     def test_following_list_with_follows(self):
         """GET following list returns followed authors."""
@@ -1007,7 +1007,7 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
         response = self.client.get(_api(f"/authors/{self.author_a.id}/following/"))
         data = response.json()
         self.assertEqual(data["count"], 2)
-        names = [a["displayName"] for a in data["authors"]]
+        names = [a["displayName"] for a in data["following"]]
         self.assertIn("Bob", names)
         self.assertIn("Carol", names)
 
@@ -1102,7 +1102,7 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
         response = self.client.get(_api(f"/authors/{self.author_b.id}/followers/"))
         data = response.json()
         self.assertEqual(data["count"], 1)
-        self.assertEqual(data["authors"][0]["displayName"], "Alice")
+        self.assertEqual(data["followers"][0]["displayName"], "Alice")
 
     # --- Followers API (GET detail) ---
 
@@ -5313,9 +5313,9 @@ class UserStory6_8NodeKnowsRelationshipsTests(TestCase):
         resp = self.client.get(_api(f"/authors/{self.author_a.id}/friends/"))
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
-        self.assertEqual(data["type"], "authors")
+        self.assertEqual(data["type"], "friends")
         self.assertEqual(data["count"], 0)
-        self.assertEqual(data["authors"], [])
+        self.assertEqual(data["friends"], [])
 
     def test_api_friends_list_with_friends(self):
         """GET friends list returns mutual followers as friends."""
@@ -5324,8 +5324,8 @@ class UserStory6_8NodeKnowsRelationshipsTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
         self.assertEqual(data["count"], 1)
-        self.assertEqual(len(data["authors"]), 1)
-        self.assertIn(str(self.author_b.id), data["authors"][0]["id"])
+        self.assertEqual(len(data["friends"]), 1)
+        self.assertIn(str(self.author_b.id), data["friends"][0]["id"])
 
     def test_api_friends_list_excludes_one_way_follow(self):
         """One-way follow does not appear in friends list."""
@@ -5341,7 +5341,7 @@ class UserStory6_8NodeKnowsRelationshipsTests(TestCase):
         resp = self.client.get(_api(f"/authors/{self.author_a.id}/friends/"))
         data = resp.json()
         self.assertEqual(data["count"], 2)
-        friend_ids = [a["id"] for a in data["authors"]]
+        friend_ids = [a["id"] for a in data["friends"]]
         self.assertTrue(any(str(self.author_b.id) in fid for fid in friend_ids))
         self.assertTrue(any(str(self.author_c.id) in fid for fid in friend_ids))
 
@@ -5352,7 +5352,7 @@ class UserStory6_8NodeKnowsRelationshipsTests(TestCase):
         resp = self.client.get(_api(f"/authors/{self.author_a.id}/friends/?size=1&page=1"))
         data = resp.json()
         self.assertEqual(data["count"], 2)
-        self.assertEqual(len(data["authors"]), 1)
+        self.assertEqual(len(data["friends"]), 1)
         self.assertEqual(data["size"], 1)
 
     def test_api_friends_list_404_for_nonexistent_author(self):

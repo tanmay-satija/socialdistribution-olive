@@ -106,12 +106,15 @@ def build_comment_obj(comment, request):
     author = comment.author
     entry = comment.entry
 
-    author_serial = str(author.id)
+    # For entry/comment URLs, the spec uses the entry author's ID,
+    # not the comment author's ID.
+    commenter_serial = str(author.id)
+    entry_author_serial = str(entry.author.id)
     comment_serial = str(comment.id)
     entry_serial = str(entry.id)
 
-    entry_id = f"{api_base}/authors/{author_serial}/entries/{entry_serial}"
-    comment_id = f"{api_base}/authors/{author_serial}/commented/{comment_serial}"
+    entry_id = f"{api_base}/authors/{entry_author_serial}/entries/{entry_serial}"
+    comment_id = f"{api_base}/authors/{commenter_serial}/commented/{comment_serial}"
 
     published = comment.published
     if timezone.is_naive(published):
@@ -126,7 +129,7 @@ def build_comment_obj(comment, request):
         "published": published_str,
         "id": comment_id,
         "entry": entry_id,
-        "web": f"{web_base}/authors/{author_serial}/entries/{entry_serial}/",
+        "web": f"{web_base}/authors/{entry_author_serial}/entries/{entry_serial}/",
     }
 
     # Attach likes summary for this comment.
@@ -135,7 +138,7 @@ def build_comment_obj(comment, request):
     likes_src = [build_comment_like_obj(like, request) for like in likes_qs[:5]]
     base["likes"] = {
         "type": "likes",
-        "id": f"{api_base}/authors/{author_serial}/commented/{comment_serial}/likes",
+        "id": f"{api_base}/authors/{commenter_serial}/commented/{comment_serial}/likes",
         "page_number": 1,
         "size": 50,
         "count": likes_count,
@@ -192,11 +195,11 @@ def build_like_obj(like, request):
         published = timezone.make_aware(published)
     published_str = published.strftime("%Y-%m-%dT%H:%M:%S+00:00")
 
+    # Spec-like like object: no extra "likes" key, just the object being liked.
     return {
         "type": "like",
         "author": build_author_obj(author, request),
         "published": published_str,
         "id": f"{api_base}/authors/{author_serial}/liked/{like_serial}",
         "object": entry_fqid,
-        "likes": entry_likes_id,
     }

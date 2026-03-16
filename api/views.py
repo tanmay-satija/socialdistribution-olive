@@ -351,8 +351,8 @@ def following_list(request, author_serial):
     page = paginator.get_page(page_num)
     authors = [build_author_obj(f.following, request) for f in page.object_list]
     return JsonResponse({
-        "type": "authors",
-        "authors": authors,
+        "type": "following",
+        "following": authors,
         "page_number": page_num,
         "size": size,
         "count": paginator.count,
@@ -425,8 +425,8 @@ def followers_list(request, author_serial):
     page = paginator.get_page(page_num)
     authors = [build_author_obj(f.follower, request) for f in page.object_list]
     return JsonResponse({
-        "type": "authors",
-        "authors": authors,
+        "type": "followers",
+        "followers": authors,
         "page_number": page_num,
         "size": size,
         "count": paginator.count,
@@ -495,8 +495,8 @@ def friends_list(request, author_serial):
     page = paginator.get_page(page_num)
     authors = [build_author_obj(f.follower, request) for f in page.object_list]
     return JsonResponse({
-        "type": "authors",
-        "authors": authors,
+        "type": "friends",
+        "friends": authors,
         "page_number": page_num,
         "size": size,
         "count": paginator.count,
@@ -822,25 +822,77 @@ def entry_likes_list(request, author_serial, entry_serial):
 # ----- Commented (comments BY an author) -----
 
 
-@require_http_methods(["GET"])
+@require_http_methods(["GET", "POST"])
 def commented_list(request, author_serial):
-    """GET: paginated list of comments made by author_serial."""
+    """
+    GET: paginated list of comments made by author_serial.
+    POST [local]: create a comment object whose `entry` field is an entry FQID.
+    """
     author = get_object_or_404(Author, id=author_serial)
-    qs = Comment.objects.filter(author=author).select_related("author", "entry", "entry__author")
-    page_num = max(1, int(request.GET.get("page", 1)))
-    size = max(1, min(100, int(request.GET.get("size", 10))))
-    paginator = Paginator(qs, size)
-    page = paginator.get_page(page_num)
-    items = [build_comment_obj(c, request) for c in page.object_list]
-    api_base = request.build_absolute_uri("/api/").rstrip("/")
-    return JsonResponse({
-        "type": "comments",
-        "id": f"{api_base}/authors/{author_serial}/commented",
-        "page_number": page_num,
-        "size": size,
-        "count": paginator.count,
-        "src": items,
-    })
+
+    if request.method == "GET":
+        qs = Comment.objects.filter(author=author).select_related("author", "entry", "entry__author")
+        page_num = max(1, int(request.GET.get("page", 1)))
+        size = max(1, min(100, int(request.GET.get("size", 10))))
+        paginator = Paginator(qs, size)
+        page = paginator.get_page(page_num)
+        items = [build_comment_obj(c, request) for c in page.object_list]
+        api_base = request.build_absolute_uri("/api/").rstrip("/")
+        return JsonResponse({
+            "type": "comments",
+            "id": f"{api_base}/authors/{author_serial}/commented",
+            "page_number": page_num,
+            "size": size,
+            "count": paginator.count,
+            "src": items,
+        })
+
+    # POST: create a comment on the entry referenced by entry FQID
+    req_author = _get_request_author(request)
+    if not request.user.is_authenticated or req_author is None or req_author.pk != author.pk:
+        return JsonResponse({"detail": "Authentication required."}, status=403)
+
+    try:
+        body = json.loads(request.body or "{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"detail": "Invalid JSON"}, status=400)
+
+    if str(body.get("type", "")).lower() != "comment":
+        return JsonResponse({"detail": "Invalid type for commented POST, expected 'comment'."}, status=400)
+
+    entry_fqid = body.get("entry", "")
+    if not entry_fqid:
+        return JsonResponse({"detail": "Field 'entry' (FQID) is required."}, status=400)
+
+    entry_serial = _extract_serial_from_fqid(entry_fqid)
+    try:
+        entry = Entry.objects.select_related("author").get(id=entry_serial)
+    except (Entry.DoesNotExist, ValueError):
+        return JsonResponse({"detail": "Entry not found."}, status=404)
+
+    text = str(body.get("comment", "")).strip()
+    if not text:
+        return JsonResponse({"detail": "Field 'comment' is required."}, status=400)
+    content_type = str(body.get("contentType", Entry.CONTENT_PLAIN))[:50]
+
+    # Reuse the same visibility rules as entry_comments_list (local viewpoint)
+    target_author = entry.author
+    req_viewer = req_author
+    is_author = req_viewer is not None and req_viewer.pk == target_author.pk
+    is_admin = _is_node_admin(request)
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+        return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
+        if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_viewer and are_friends(req_viewer, target_author)):
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+
+    comment = Comment.objects.create(
+        author=req_author,
+        entry=entry,
+        comment=text,
+        contentType=content_type,
+    )
+    return JsonResponse(build_comment_obj(comment, request), status=201)
 
 
 @require_http_methods(["GET"])
@@ -982,9 +1034,14 @@ def entry_comments_by_fqid(request, entry_fqid):
     except (Entry.DoesNotExist, ValueError):
         return JsonResponse({"detail": "Not found."}, status=404)
 
+    req_author = _get_request_author(request)
     is_admin = _is_node_admin(request)
+    is_author = req_author is not None and req_author.pk == entry.author.pk
     if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
-        return JsonResponse({"detail": "Not found."}, status=404)
+        return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
+        if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, entry.author)):
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
 
     page_num = max(1, int(request.GET.get("page", 1)))
     size = max(1, min(100, int(request.GET.get("size", 10))))
@@ -1012,9 +1069,14 @@ def entry_likes_by_fqid(request, entry_fqid):
     except (Entry.DoesNotExist, ValueError):
         return JsonResponse({"detail": "Not found."}, status=404)
 
+    req_author = _get_request_author(request)
     is_admin = _is_node_admin(request)
+    is_author = req_author is not None and req_author.pk == entry.author.pk
     if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
-        return JsonResponse({"detail": "Not found."}, status=404)
+        return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
+        if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, entry.author)):
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
 
     page_num = max(1, int(request.GET.get("page", 1)))
     size = max(1, min(100, int(request.GET.get("size", 10))))
@@ -1041,6 +1103,17 @@ def comment_by_fqid(request, comment_fqid):
         comment = Comment.objects.select_related("author", "entry", "entry__author").get(id=serial)
     except (Comment.DoesNotExist, ValueError):
         return JsonResponse({"detail": "Not found."}, status=404)
+
+    entry = comment.entry
+    req_author = _get_request_author(request)
+    is_admin = _is_node_admin(request)
+    is_author = req_author is not None and req_author.pk == entry.author.pk
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+        return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
+        if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, entry.author)):
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+
     return JsonResponse(build_comment_obj(comment, request))
 
 
@@ -1050,6 +1123,15 @@ def like_by_fqid(request, like_fqid):
     serial = _extract_serial_from_fqid(like_fqid)
     try:
         like = Like.objects.select_related("author", "entry", "entry__author").get(id=serial)
+        entry = like.entry
+        req_author = _get_request_author(request)
+        is_admin = _is_node_admin(request)
+        is_author = req_author is not None and req_author.pk == entry.author.pk
+        if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+        if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
+            if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, entry.author)):
+                return JsonResponse({"detail": "Not found or not allowed"}, status=404)
         return JsonResponse(build_like_obj(like, request))
     except (Like.DoesNotExist, ValueError):
         pass
@@ -1057,6 +1139,15 @@ def like_by_fqid(request, like_fqid):
         clike = CommentLike.objects.select_related(
             "author", "comment", "comment__entry", "comment__entry__author",
         ).get(id=serial)
+        entry = clike.comment.entry
+        req_author = _get_request_author(request)
+        is_admin = _is_node_admin(request)
+        is_author = req_author is not None and req_author.pk == entry.author.pk
+        if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+            return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+        if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
+            if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, entry.author)):
+                return JsonResponse({"detail": "Not found or not allowed"}, status=404)
         return JsonResponse(build_comment_like_obj(clike, request))
     except (CommentLike.DoesNotExist, ValueError):
         pass

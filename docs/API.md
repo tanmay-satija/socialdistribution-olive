@@ -612,8 +612,8 @@ The following visibility user stories are implemented. Entries can be `PUBLIC`, 
 
 ```json
 {
-  "type": "authors",
-  "authors": [
+  "type": "following",
+  "following": [
     {
       "type": "author",
       "id": "http://localhost:8000/api/authors/222/",
@@ -752,8 +752,8 @@ Host: localhost:8000
 
 ```json
 {
-  "type": "authors",
-  "authors": [
+  "type": "followers",
+  "followers": [
     {
       "type": "author",
       "id": "http://localhost:8000/api/authors/111/",
@@ -774,8 +774,8 @@ Host: localhost:8000
 
 | Field | Type | Purpose |
 |-------|------|---------|
-| `type` | string | Always `"authors"` |
-| `authors` | array | List of follower author objects |
+| `type` | string | Always `"followers"` |
+| `followers` | array | List of follower author objects |
 | `page_number` | integer | Current page (e.g. `1`) |
 | `size` | integer | Page size (e.g. `10`) |
 | `count` | integer | Total number of followers |
@@ -952,8 +952,8 @@ Host: localhost:8000
 
 ```json
 {
-  "type": "authors",
-  "authors": [
+  "type": "friends",
+  "friends": [
     {
       "type": "author",
       "id": "http://localhost:8000/api/authors/222/",
@@ -1307,6 +1307,43 @@ Host: localhost:8000
   "detail": "Not found."
 }
 ```
+
+---
+
+### `POST /api/authors/{AUTHOR_SERIAL}/commented/`
+
+**When to use:** To add a comment via the Commented API, by posting a comment object that contains an `entry` field (FQID).
+
+**How to use:** Must be authenticated as `{AUTHOR_SERIAL}`. POST a comment object body.
+
+#### Request Body
+
+| Field | Type | Required | Purpose |
+|-------|------|----------|---------|
+| `type` | string | Yes | Must be `"comment"` |
+| `comment` | string | Yes | Comment text |
+| `contentType` | string | No | `text/plain` or `text/markdown` (default `text/plain`) |
+| `entry` | string | Yes | Entry FQID being commented on |
+
+#### Example Request
+
+```http
+POST /api/authors/111/commented/
+Host: localhost:8000
+Content-Type: application/json
+Cookie: sessionid=...
+
+{
+  "type": "comment",
+  "comment": "Nice post!",
+  "contentType": "text/plain",
+  "entry": "http://localhost:8000/api/authors/222/entries/249/"
+}
+```
+
+#### Example Response (201 Created)
+
+Returns the created comment object (same format as in comments list).
 
 ---
 
