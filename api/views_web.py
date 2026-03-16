@@ -42,7 +42,13 @@ class SocialLoginView(LoginView):
 
 
 def signup(request):
-    """Register a new user and create an Author profile."""
+    """
+    Register a new user and create an Author profile.
+
+    US 8.3: New accounts are created with is_active=False.
+    A node admin must set is_active=True (via Django admin) before
+    the user can log in.
+    """
     if request.method == "POST":
         username = request.POST.get("username", "").strip()
         display_name = request.POST.get("display_name", "").strip()
@@ -73,13 +79,14 @@ def signup(request):
             })
 
         user = User.objects.create_user(username=username, password=password1)
+        user.is_active = False
+        user.save(update_fields=["is_active"])
         Author.objects.create(
             user=user,
             displayName=display_name or username,
             host=request.build_absolute_uri("/"),
         )
-        login(request, user)
-        return redirect("home")
+        return render(request, "registration/signup_pending.html")
 
     return render(request, "registration/signup.html", {"form": None})
 

@@ -5819,3 +5819,156 @@ class UserStory8_2AdminManageAuthorsTests(TestCase):
         resp = self.client.get(reverse("admin:api_author_changelist"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Listed Author")
+
+
+class UserStory8_3AdminApprovalSignupTests(TestCase):
+    """
+    US 8.3: As a node admin, I want to be able to allow users to sign-up but
+    require my approval to complete sign-up and use my node, so that I can
+    prevent unwanted users and spambots.
+
+    Tests verify that new signups create inactive users, that inactive users
+    cannot log in, and that an admin can approve them via Django admin.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.admin_user = User.objects.create_superuser(
+            username="admin", password="adminpass123",
+        )
+
+    def _signup(self, username="newuser", display_name="New User",
+                password="securepass123"):
+        return self.client.post(reverse("signup"), {
+            "username": username,
+            "display_name": display_name,
+            "password1": password,
+            "password2": password,
+        })
+
+    # ---- Sign-up creates inactive user ----
+
+    def test_signup_creates_inactive_user(self):
+        """New sign-up creates a Django user with is_active=False."""
+        self._signup()
+        user = User.objects.get(username="newuser")
+        self.assertFalse(user.is_active)
+
+    def test_signup_creates_author_profile(self):
+        """New sign-up still creates an Author profile linked to the user."""
+        self._signup()
+        user = User.objects.get(username="newuser")
+        self.assertTrue(Author.objects.filter(user=user).exists())
+        self.assertEqual(Author.objects.get(user=user).displayName, "New User")
+
+    def test_signup_shows_pending_page(self):
+        """After sign-up, user sees the pending approval page."""
+        resp = self._signup()
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "awaiting approval")
+
+    def test_signup_does_not_auto_login(self):
+        """After sign-up, the user is NOT automatically logged in."""
+        self._signup()
+        resp = self.client.get(reverse("my_stream"))
+        self.assertNotEqual(resp.status_code, 200)
+
+    # ---- Inactive user cannot log in ----
+
+    def test_inactive_user_cannot_login(self):
+        """A user with is_active=False cannot log in."""
+        self._signup(username="blocked")
+        resp = self.client.post(reverse("login"), {
+            "username": "blocked",
+            "password": "securepass123",
+        })
+        self.assertNotEqual(resp.status_code, 302)
+        resp2 = self.client.get(reverse("my_stream"))
+        self.assertNotEqual(resp2.status_code, 200)
+
+    def test_login_page_shows_approval_hint(self):
+        """Login error message mentions admin approval for failed logins."""
+        self._signup(username="pending")
+        resp = self.client.post(reverse("login"), {
+            "username": "pending",
+            "password": "securepass123",
+        })
+        self.assertContains(resp, "admin approval")
+
+    # ---- Admin approves user ----
+
+    def test_admin_can_activate_user(self):
+        """Node admin can set is_active=True to approve a user."""
+        self._signup(username="approve_me")
+        user = User.objects.get(username="approve_me")
+        self.assertFalse(user.is_active)
+        user.is_active = True
+        user.save()
+        self.assertTrue(User.objects.get(username="approve_me").is_active)
+
+    def test_approved_user_can_login(self):
+        """After admin sets is_active=True, the user can log in."""
+        self._signup(username="approved")
+        user = User.objects.get(username="approved")
+        user.is_active = True
+        user.save()
+        login_ok = self.client.login(username="approved", password="securepass123")
+        self.assertTrue(login_ok)
+
+    def test_approved_user_can_access_stream(self):
+        """After approval, the user can access authenticated pages."""
+        self._signup(username="streamer")
+        user = User.objects.get(username="streamer")
+        user.is_active = True
+        user.save()
+        self.client.login(username="streamer", password="securepass123")
+        resp = self.client.get(reverse("my_stream"))
+        self.assertEqual(resp.status_code, 200)
+
+    # ---- Admin denies / removes user ----
+
+    def test_admin_can_keep_user_inactive(self):
+        """Admin can leave a user inactive to deny access."""
+        self._signup(username="denied")
+        user = User.objects.get(username="denied")
+        self.assertFalse(user.is_active)
+        login_ok = self.client.login(username="denied", password="securepass123")
+        self.assertFalse(login_ok)
+
+    def test_admin_can_deactivate_approved_user(self):
+        """Admin can revoke access by setting is_active=False again."""
+        self._signup(username="revoked")
+        user = User.objects.get(username="revoked")
+        user.is_active = True
+        user.save()
+        login_ok = self.client.login(username="revoked", password="securepass123")
+        self.assertTrue(login_ok)
+        self.client.logout()
+        user.is_active = False
+        user.save()
+        login_ok = self.client.login(username="revoked", password="securepass123")
+        self.assertFalse(login_ok)
+
+    # ---- Edge cases ----
+
+    def test_signup_validation_still_works(self):
+        """Signup validation (short password, mismatch) still works."""
+        resp = self.client.post(reverse("signup"), {
+            "username": "badpass",
+            "display_name": "",
+            "password1": "short",
+            "password2": "short",
+        })
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(User.objects.filter(username="badpass").exists())
+
+    def test_signup_duplicate_username_rejected(self):
+        """Duplicate username is still rejected."""
+        self._signup(username="taken")
+        resp = self._signup(username="taken")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(User.objects.filter(username="taken").count(), 1)
+
+    def test_superuser_is_active_by_default(self):
+        """Superusers created by manage.py are active (not affected by signup flow)."""
+        self.assertTrue(self.admin_user.is_active)
