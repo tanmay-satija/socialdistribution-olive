@@ -5972,3 +5972,284 @@ class UserStory8_3AdminApprovalSignupTests(TestCase):
     def test_superuser_is_active_by_default(self):
         """Superusers created by manage.py are active (not affected by signup flow)."""
         self.assertTrue(self.admin_user.is_active)
+
+
+class UserStory8_5RESTfulInterfaceTests(TestCase):
+    """
+    US 8.5: As a node admin, I want a RESTful interface for most operations,
+    so that I can connect to other nodes and allow my users to use alternate
+    clients other than the web frontend.
+
+    Tests verify that all API endpoints return proper responses and are not
+    returning 501 Not Implemented.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(user=self.user_a, displayName="Alice")
+        self.user_b = User.objects.create_user(username="bob", password="pass123")
+        self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
+        self.entry = Entry.objects.create(
+            author=self.author_a, title="Test Entry",
+            content="Hello world", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.comment = Comment.objects.create(
+            author=self.author_b, entry=self.entry,
+            comment="Nice post!", contentType=Entry.CONTENT_PLAIN,
+        )
+        self.like = Like.objects.create(author=self.author_b, entry=self.entry)
+        self.comment_like = CommentLike.objects.create(
+            author=self.author_a, comment=self.comment,
+        )
+        self.client.login(username="alice", password="pass123")
+
+    def _fqid(self, author):
+        return f"http://testserver/api/authors/{author.id}"
+
+    # ---- Commented endpoints ----
+
+    def test_commented_list_returns_200(self):
+        """GET /api/authors/{id}/commented/ returns comments by that author."""
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/commented/"))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["type"], "comments")
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["src"][0]["comment"], "Nice post!")
+
+    def test_commented_list_empty_for_author_with_no_comments(self):
+        """Author with no comments returns empty list."""
+        user_c = User.objects.create_user(username="charlie", password="pass123")
+        author_c = Author.objects.create(user=user_c, displayName="Charlie")
+        resp = self.client.get(_api(f"/authors/{author_c.id}/commented/"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["count"], 0)
+
+    def test_commented_detail_returns_200(self):
+        """GET /api/authors/{id}/commented/{comment_id}/ returns specific comment."""
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/commented/{self.comment.id}/")
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["type"], "comment")
+        self.assertEqual(resp.json()["comment"], "Nice post!")
+
+    def test_commented_detail_404_wrong_author(self):
+        """Comment detail returns 404 if comment doesn't belong to that author."""
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/commented/{self.comment.id}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    # ---- Liked endpoints ----
+
+    def test_liked_list_returns_200(self):
+        """GET /api/authors/{id}/liked/ returns things author has liked."""
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/liked/"))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["type"], "likes")
+        self.assertGreaterEqual(data["count"], 1)
+
+    def test_liked_list_includes_entry_likes(self):
+        """Liked list includes entry likes."""
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/liked/"))
+        types = [item["type"] for item in resp.json()["src"]]
+        self.assertIn("like", types)
+
+    def test_liked_list_includes_comment_likes(self):
+        """Liked list includes comment likes."""
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/liked/"))
+        data = resp.json()
+        self.assertGreaterEqual(data["count"], 1)
+
+    def test_liked_detail_entry_like(self):
+        """GET /api/authors/{id}/liked/{like_id}/ returns specific entry like."""
+        resp = self.client.get(
+            _api(f"/authors/{self.author_b.id}/liked/{self.like.id}/")
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["type"], "like")
+
+    def test_liked_detail_comment_like(self):
+        """GET /api/authors/{id}/liked/{like_id}/ returns specific comment like."""
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/liked/{self.comment_like.id}/")
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["type"], "like")
+
+    def test_liked_detail_404_not_found(self):
+        """Liked detail returns 404 for nonexistent like."""
+        import uuid
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/liked/{uuid.uuid4()}/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    # ---- FQID-based entry lookup ----
+
+    def test_entry_by_fqid_returns_200(self):
+        """GET /api/entries/{fqid}/ returns the entry."""
+        fqid = f"http://testserver/api/authors/{self.author_a.id}/entries/{self.entry.id}"
+        resp = self.client.get(_api(f"/entries/{fqid}/"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["title"], "Test Entry")
+
+    def test_entry_by_fqid_404_not_found(self):
+        """FQID lookup returns 404 for nonexistent entry."""
+        import uuid
+        fqid = f"http://testserver/api/authors/{self.author_a.id}/entries/{uuid.uuid4()}"
+        resp = self.client.get(_api(f"/entries/{fqid}/"))
+        self.assertEqual(resp.status_code, 404)
+
+    def test_entry_by_fqid_hides_deleted(self):
+        """FQID lookup returns 404 for deleted entries (non-admin)."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        fqid = f"http://testserver/api/authors/{self.author_a.id}/entries/{self.entry.id}"
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(_api(f"/entries/{fqid}/"))
+        self.assertEqual(resp.status_code, 404)
+
+    # ---- FQID-based comments lookup ----
+
+    def test_entry_comments_by_fqid_returns_200(self):
+        """GET /api/entries/{fqid}/comments/ returns comments on the entry."""
+        fqid = f"http://testserver/api/authors/{self.author_a.id}/entries/{self.entry.id}"
+        resp = self.client.get(_api(f"/entries/{fqid}/comments/"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["type"], "comments")
+        self.assertEqual(resp.json()["count"], 1)
+
+    # ---- FQID-based likes lookup ----
+
+    def test_entry_likes_by_fqid_returns_200(self):
+        """GET /api/entries/{fqid}/likes/ returns likes on the entry."""
+        fqid = f"http://testserver/api/authors/{self.author_a.id}/entries/{self.entry.id}"
+        resp = self.client.get(_api(f"/entries/{fqid}/likes/"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["type"], "likes")
+        self.assertEqual(resp.json()["count"], 1)
+
+    # ---- FQID-based comment lookup ----
+
+    def test_comment_by_fqid_returns_200(self):
+        """GET /api/commented/{fqid}/ returns a single comment."""
+        fqid = f"http://testserver/api/authors/{self.author_b.id}/commented/{self.comment.id}"
+        resp = self.client.get(_api(f"/commented/{fqid}/"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["type"], "comment")
+
+    # ---- FQID-based like lookup ----
+
+    def test_like_by_fqid_returns_200(self):
+        """GET /api/liked/{fqid}/ returns a single like."""
+        fqid = f"http://testserver/api/authors/{self.author_b.id}/liked/{self.like.id}"
+        resp = self.client.get(_api(f"/liked/{fqid}/"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["type"], "like")
+
+    def test_like_by_fqid_404_not_found(self):
+        """FQID like lookup returns 404 for nonexistent like."""
+        import uuid
+        fqid = f"http://testserver/api/authors/{self.author_a.id}/liked/{uuid.uuid4()}"
+        resp = self.client.get(_api(f"/liked/{fqid}/"))
+        self.assertEqual(resp.status_code, 404)
+
+    # ---- Inbox ----
+
+    def test_inbox_get_returns_200(self):
+        """GET /api/authors/{id}/inbox/ returns inbox (empty)."""
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/inbox/"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["type"], "inbox")
+
+    def test_inbox_get_requires_auth(self):
+        """GET inbox requires authentication as the author."""
+        self.client.logout()
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/inbox/"))
+        self.assertEqual(resp.status_code, 403)
+
+    def test_inbox_post_follow(self):
+        """POST follow object to inbox creates a follow request."""
+        resp = self.client.post(
+            _api(f"/authors/{self.author_b.id}/inbox/"),
+            data=json.dumps({
+                "type": "follow",
+                "actor": {"id": self._fqid(self.author_a)},
+                "object": {"id": self._fqid(self.author_b)},
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+        self.assertTrue(
+            FollowRequest.objects.filter(actor=self.author_a, object=self.author_b).exists()
+        )
+
+    def test_inbox_post_like(self):
+        """POST like object to inbox creates a like on the entry."""
+        entry_b = Entry.objects.create(
+            author=self.author_b, title="Bob Entry",
+            content="test", visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        resp = self.client.post(
+            _api(f"/authors/{self.author_b.id}/inbox/"),
+            data=json.dumps({
+                "type": "like",
+                "author": {"id": self._fqid(self.author_a)},
+                "object": f"http://testserver/api/authors/{self.author_b.id}/entries/{entry_b.id}",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+        self.assertTrue(Like.objects.filter(author=self.author_a, entry=entry_b).exists())
+
+    def test_inbox_post_comment(self):
+        """POST comment object to inbox creates a comment."""
+        resp = self.client.post(
+            _api(f"/authors/{self.author_a.id}/inbox/"),
+            data=json.dumps({
+                "type": "comment",
+                "author": {"id": self._fqid(self.author_b)},
+                "entry": f"http://testserver/api/authors/{self.author_a.id}/entries/{self.entry.id}",
+                "comment": "Inbox comment!",
+                "contentType": "text/plain",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+        self.assertTrue(Comment.objects.filter(comment="Inbox comment!").exists())
+
+    def test_inbox_post_unknown_type(self):
+        """POST unknown type to inbox returns 400."""
+        resp = self.client.post(
+            _api(f"/authors/{self.author_a.id}/inbox/"),
+            data=json.dumps({"type": "unknown"}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 400)
+
+    # ---- Verify no 501s remain ----
+
+    def test_no_501_on_commented_list(self):
+        """Commented list does not return 501."""
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/commented/"))
+        self.assertNotEqual(resp.status_code, 501)
+
+    def test_no_501_on_liked_list(self):
+        """Liked list does not return 501."""
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/liked/"))
+        self.assertNotEqual(resp.status_code, 501)
+
+    def test_no_501_on_entry_by_fqid(self):
+        """Entry by FQID does not return 501."""
+        fqid = f"http://testserver/api/authors/{self.author_a.id}/entries/{self.entry.id}"
+        resp = self.client.get(_api(f"/entries/{fqid}/"))
+        self.assertNotEqual(resp.status_code, 501)
+
+    def test_no_501_on_inbox(self):
+        """Inbox does not return 501."""
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/inbox/"))
+        self.assertNotEqual(resp.status_code, 501)

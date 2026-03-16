@@ -76,11 +76,11 @@ urlpatterns = [
     # Liked (things author liked)
     path("authors/<str:author_serial>/liked/", views.liked_list),
     path("authors/<str:author_serial>/liked/<str:like_serial>/", views.liked_detail),
-    # Entry by FQID
-    path("entries/<path:entry_fqid>/", views.entry_by_fqid),
+    # Entry by FQID — specific suffixes MUST come before the generic catch-all
     path("entries/<path:entry_fqid>/image/", views.entry_image_by_fqid),
     path("entries/<path:entry_fqid>/comments/", views.entry_comments_by_fqid),
     path("entries/<path:entry_fqid>/likes/", views.entry_likes_by_fqid),
+    path("entries/<path:entry_fqid>/", views.entry_by_fqid),
     # Comment/Like by FQID
     path("commented/<path:comment_fqid>/", views.comment_by_fqid),
     path("liked/<path:like_fqid>/", views.like_by_fqid),
