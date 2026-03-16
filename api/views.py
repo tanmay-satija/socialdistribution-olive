@@ -476,7 +476,46 @@ def follower_detail(request, author_serial, foreign_author_id):
         return JsonResponse({"detail": "Follower removed / request denied."}, status=200)
 
 
-# ----- Unchanged placeholders -----
+# ----- Friends (US 6.8) -----
+
+
+@require_http_methods(["GET"])
+def friends_list(request, author_serial):
+    """GET: list of friends (mutual followers) for author_serial (paginated)."""
+    author = get_object_or_404(Author, id=author_serial)
+    following_ids = Follow.objects.filter(
+        follower=author
+    ).values_list("following_id", flat=True)
+    mutual = Follow.objects.filter(
+        following=author, follower_id__in=following_ids,
+    ).select_related("follower")
+    page_num = max(1, int(request.GET.get("page", 1)))
+    size = max(1, min(100, int(request.GET.get("size", 10))))
+    paginator = Paginator(mutual, size)
+    page = paginator.get_page(page_num)
+    authors = [build_author_obj(f.follower, request) for f in page.object_list]
+    return JsonResponse({
+        "type": "authors",
+        "authors": authors,
+        "page_number": page_num,
+        "size": size,
+        "count": paginator.count,
+    })
+
+
+@require_http_methods(["GET"])
+def friend_detail(request, author_serial, foreign_author_id):
+    """GET: check if foreign_author_id is a friend of author_serial (200/404)."""
+    author = get_object_or_404(Author, id=author_serial)
+    other = _resolve_local_author_from_fqid(foreign_author_id)
+    if other is None:
+        return JsonResponse({"detail": "Author not found."}, status=404)
+    if not are_friends(author, other):
+        return JsonResponse({"detail": "Not friends."}, status=404)
+    return JsonResponse(build_author_obj(other, request))
+
+
+# ----- Follow requests -----
 
 @require_http_methods(["GET"])
 def follow_requests_list(request, author_serial):

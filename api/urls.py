@@ -31,6 +31,12 @@ urlpatterns = [
         "authors/<str:author_serial>/followers/<path:foreign_author_id>/",
         views.follower_detail,
     ),
+    # Friends (US 6.8)
+    path("authors/<str:author_serial>/friends/", views.friends_list),
+    path(
+        "authors/<str:author_serial>/friends/<path:foreign_author_id>/",
+        views.friend_detail,
+    ),
     # Follow requests
     path("authors/<str:author_serial>/follow_requests/", views.follow_requests_list),
     # Inbox
