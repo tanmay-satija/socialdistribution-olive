@@ -565,6 +565,75 @@ textarea {
     white-space: pre-wrap;
 }
 
+.entry-content.markdown {
+    white-space: normal;
+}
+
+.entry-content.markdown img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    margin: 0.6rem 0;
+    display: block;
+}
+
+.markdown-preview {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: #fff;
+    padding: 0.75rem 0.85rem;
+    min-height: 60px;
+    margin-top: 0.35rem;
+}
+
+.markdown-preview img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    margin: 0.5rem 0;
+    display: block;
+}
+
+.markdown-preview p {
+    margin: 0.4rem 0;
+}
+
+.markdown-preview h1,
+.markdown-preview h2,
+.markdown-preview h3,
+.markdown-preview h4,
+.markdown-preview h5,
+.markdown-preview h6 {
+    margin: 0.6rem 0 0.3rem;
+}
+
+.preview-toggle {
+    background: #f2ede4;
+    border-color: var(--line-strong);
+    color: #52493d;
+}
+
+.preview-toggle:hover {
+    background: #e8e1d4;
+    box-shadow: none;
+}
+
+.markdown-help {
+    font-size: 0.84rem;
+    color: var(--muted);
+    margin-top: 0.3rem;
+    line-height: 1.6;
+}
+
+.markdown-help code {
+    background: rgba(31, 91, 131, 0.08);
+    padding: 0.12rem 0.35rem;
+    border-radius: 4px;
+    font-size: 0.82rem;
+}
+
 figure {
     margin: 0.55rem 0 0;
 }
