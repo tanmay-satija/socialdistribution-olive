@@ -14,12 +14,22 @@
     <article class="timeline-entry">
         <div class="timeline-entry-header">
             <h3><a href="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a></h3>
+            {% if entry.visibility == "FRIENDS" %}
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=entry.author.id %}" class="stream-unfollow-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="unfollow">
+                <input type="hidden" name="next" value="/stream/">
+                <button type="submit" class="btn btn-small btn-unfriend"
+                        onclick="return confirm('Unfriend {{ entry.author.displayName|default:entry.author.id }}?\n\nThis will unfollow them and end your friendship. You will no longer see their friends-only entries.')">Unfriend</button>
+            </form>
+            {% else %}
             <form method="post" action="{% url 'web_follow_toggle' author_serial=entry.author.id %}" class="stream-unfollow-form">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="unfollow">
                 <input type="hidden" name="next" value="/stream/">
                 <button type="submit" class="btn btn-small btn-unfollow">Unfollow</button>
             </form>
+            {% endif %}
         </div>
         <p class="meta">
             by <a href="{% url 'web_profile' author_serial=entry.author.id %}">{{ entry.author.displayName|default:entry.author.id }}</a>

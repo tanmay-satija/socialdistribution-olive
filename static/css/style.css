@@ -359,6 +359,14 @@ input[type="submit"]:active {
     background: linear-gradient(145deg, #902f3e, #742734);
 }
 
+.btn-unfriend {
+    background: linear-gradient(145deg, #6a3580, #522a64);
+}
+
+.btn-unfriend:hover {
+    background: linear-gradient(145deg, #5c2d70, #462358);
+}
+
 .btn-requested {
     background: #f0ebe3;
     border-color: var(--line-strong);
@@ -499,6 +507,17 @@ textarea {
 .friends-count {
     font-weight: 700;
     color: #5c4768;
+    text-decoration: none;
+}
+
+a.friends-count:hover {
+    text-decoration: underline;
+}
+
+.friends-list-subtitle {
+    color: var(--muted);
+    margin: -0.3rem 0 1rem;
+    font-size: 0.9rem;
 }
 
 .friends-badge,

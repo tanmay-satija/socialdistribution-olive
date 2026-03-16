@@ -430,6 +430,12 @@ def following_list_view(request, author_serial):
     author = get_object_or_404(Author, id=author_serial)
     follows = Follow.objects.filter(follower=author).select_related("following")
     following_authors = [f.following for f in follows]
+    follower_ids = set(
+        Follow.objects.filter(following=author).values_list("follower_id", flat=True)
+    )
+    friend_ids = {a.pk for a in following_authors if a.pk in follower_ids}
+    for a in following_authors:
+        a.is_friend_of_profile = a.pk in friend_ids
     is_own = (
         request.user.is_authenticated
         and _get_author_for_user(request.user)
@@ -455,6 +461,32 @@ def followers_list_view(request, author_serial):
     return render(request, "followers_list.html", {
         "profile_author": author,
         "follower_authors": follower_authors,
+        "is_own": is_own,
+    })
+
+
+def friends_list_view(request, author_serial):
+    """
+    US 6.7: Show the list of friends (mutual followers) for author_serial.
+    If this is the logged-in user's own friends list, show an "Unfriend" button
+    that unfollows the friend, thereby ending the friendship.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+    following_ids = set(
+        Follow.objects.filter(follower=author).values_list("following_id", flat=True)
+    )
+    friend_follows = Follow.objects.filter(
+        following=author, follower_id__in=following_ids,
+    ).select_related("follower")
+    friends = [f.follower for f in friend_follows]
+    is_own = (
+        request.user.is_authenticated
+        and _get_author_for_user(request.user)
+        and _get_author_for_user(request.user).pk == author.pk
+    )
+    return render(request, "friends_list.html", {
+        "profile_author": author,
+        "friends": friends,
         "is_own": is_own,
     })
 
