@@ -1570,6 +1570,92 @@ figure img,
     cursor: pointer;
 }
 
+/* --- Node connection status (US 8.4) --- */
+
+.connection-result {
+    padding: 0.65rem 0.85rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin-bottom: 1rem;
+}
+
+.connection-ok {
+    background: rgba(47, 122, 71, 0.1);
+    border: 1px solid rgba(47, 122, 71, 0.35);
+    color: #235e38;
+}
+
+.connection-fail {
+    background: rgba(159, 47, 62, 0.08);
+    border: 1px solid rgba(159, 47, 62, 0.35);
+    color: #7f1f2d;
+}
+
+.connection-pending {
+    background: rgba(145, 93, 20, 0.08);
+    border: 1px solid rgba(145, 93, 20, 0.3);
+    color: #7a4f11;
+}
+
+.connection-badge {
+    display: inline-block;
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 0.15em 0.55em;
+    border-radius: var(--radius-sm);
+    vertical-align: middle;
+    margin-right: 0.3rem;
+}
+
+.connection-badge.connection-ok {
+    background: var(--ok);
+    color: #fff;
+    border: none;
+}
+
+.connection-badge.connection-fail {
+    background: var(--danger);
+    color: #fff;
+    border: none;
+}
+
+.connection-badge.connection-pending {
+    background: var(--warn);
+    color: #fff;
+    border: none;
+}
+
+.connection-badge.connection-unknown {
+    background: var(--bg-alt);
+    color: var(--muted);
+    border: 1px solid var(--line);
+}
+
+.node-advanced-settings {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 0.75rem 1rem;
+    margin-bottom: 1rem;
+    background: rgba(242, 237, 228, 0.4);
+}
+
+.node-advanced-settings summary {
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.9rem;
+    color: var(--muted);
+    padding: 0.25rem 0;
+}
+
+.node-advanced-settings summary:hover {
+    color: var(--brand);
+}
+
+.node-advanced-inner {
+    margin-top: 0.75rem;
+}
+
 @keyframes fade-in-up {
     from {
         opacity: 0;
