@@ -6,6 +6,7 @@
     <nav class="admin-nav">
         <a href="{% url 'admin_dashboard' %}" class="btn btn-sm active">Dashboard</a>
         <a href="{% url 'admin_authors_list' %}" class="btn btn-sm">Manage Authors</a>
+        <a href="{% url 'admin_nodes_list' %}" class="btn btn-sm">Manage Nodes</a>
     </nav>
 
     <div class="admin-stats">
@@ -28,11 +29,17 @@
             <span class="stat-number">{{ total_users }}</span>
             <span class="stat-label">Registered Users</span>
         </div>
+        <div class="stat-card">
+            <span class="stat-number">{{ total_nodes }}</span>
+            <span class="stat-label">Connected Nodes</span>
+            <a href="{% url 'admin_nodes_list' %}" class="stat-action">Manage &rarr;</a>
+        </div>
     </div>
 
     <div class="admin-quick-links">
         <h3>Quick Actions</h3>
         <a href="{% url 'admin_authors_list' %}" class="btn">Manage Authors</a>
+        <a href="{% url 'admin_nodes_list' %}" class="btn">Manage Remote Nodes</a>
         <a href="{% url 'public_timeline' %}" class="btn">View Public Timeline</a>
         <a href="/admin/" class="btn btn-secondary">Django Admin (Advanced)</a>
     </div>

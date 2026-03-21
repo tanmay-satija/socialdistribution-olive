@@ -365,9 +365,13 @@ def following_detail(request, author_serial, foreign_author_id):
     GET: check if author_serial follows foreign_author_id (200/404).
     PUT: author_serial wants to follow foreign_author_id (creates follow).
     DELETE: unfollow.
+
+    US 6.2: Also resolves remote authors by their FQID.
     """
     author = get_object_or_404(Author, id=author_serial)
     target = _resolve_local_author_from_fqid(foreign_author_id)
+    if target is None:
+        target = Author.objects.filter(remote_fqid=foreign_author_id.rstrip("/")).first()
     if target is None:
         return JsonResponse({"detail": "Author not found."}, status=404)
 
@@ -439,9 +443,13 @@ def follower_detail(request, author_serial, foreign_author_id):
     GET: check if foreign_author_id is a follower of author_serial (200/404).
     PUT: accept a pending follow request from foreign_author_id (US 6.3).
     DELETE: deny request / remove follower (auth required as author_serial).
+
+    US 6.2: Also resolves remote authors by their FQID.
     """
     author = get_object_or_404(Author, id=author_serial)
     other = _resolve_local_author_from_fqid(foreign_author_id)
+    if other is None:
+        other = Author.objects.filter(remote_fqid=foreign_author_id.rstrip("/")).first()
     if other is None:
         return JsonResponse({"detail": "Author not found."}, status=404)
 
@@ -509,6 +517,8 @@ def friend_detail(request, author_serial, foreign_author_id):
     author = get_object_or_404(Author, id=author_serial)
     other = _resolve_local_author_from_fqid(foreign_author_id)
     if other is None:
+        other = Author.objects.filter(remote_fqid=foreign_author_id.rstrip("/")).first()
+    if other is None:
         return JsonResponse({"detail": "Author not found."}, status=404)
     if not are_friends(author, other):
         return JsonResponse({"detail": "Not friends."}, status=404)
@@ -573,6 +583,10 @@ def inbox_post(request, author_serial):
         actor_obj = body.get("actor", {})
         actor_id = actor_obj.get("id", "") if isinstance(actor_obj, dict) else ""
         actor = _resolve_local_author_from_fqid(actor_id)
+        if actor is None:
+            from .remote import get_or_create_remote_author
+            if isinstance(actor_obj, dict) and actor_obj.get("id"):
+                actor = get_or_create_remote_author(actor_obj)
         if actor is None:
             return JsonResponse({"detail": "Actor author not found."}, status=404)
         if actor.pk == author.pk:

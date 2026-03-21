@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}{% if is_edit %}Edit Node{% else %}Add Node{% endif %} - Admin{% endblock %}
+{% block content %}
+<section class="admin-panel">
+    <h2>{% if is_edit %}Edit Node: {{ node.display_name|default:node.host }}{% else %}Add Remote Node{% endif %}</h2>
+    <nav class="admin-nav">
+        <a href="{% url 'admin_dashboard' %}" class="btn btn-sm">Dashboard</a>
+        <a href="{% url 'admin_nodes_list' %}" class="btn btn-sm">Back to Nodes</a>
+    </nav>
+
+    <form method="post" class="admin-form">
+        {% csrf_token %}
+        <div class="form-group">
+            <label for="host">Host API URL</label>
+            <input type="url" name="host" id="host" value="{% if node %}{{ node.host }}{% endif %}"
+                   placeholder="https://other-node.herokuapp.com/api/" required>
+            <small>The base API URL of the remote node (must end with /)</small>
+        </div>
+        <div class="form-group">
+            <label for="display_name">Display Name</label>
+            <input type="text" name="display_name" id="display_name"
+                   value="{% if node %}{{ node.display_name }}{% endif %}"
+                   placeholder="Team X Node">
+        </div>
+        <fieldset class="form-fieldset">
+            <legend>Outbound Auth (our node calling them)</legend>
+            <div class="form-group">
+                <label for="username">Username</label>
+                <input type="text" name="username" id="username"
+                       value="{% if node %}{{ node.username }}{% endif %}" required>
+            </div>
+            <div class="form-group">
+                <label for="password">Password</label>
+                <input type="text" name="password" id="password"
+                       value="{% if node %}{{ node.password }}{% endif %}" required>
+            </div>
+        </fieldset>
+        <fieldset class="form-fieldset">
+            <legend>Inbound Auth (them calling our node)</legend>
+            <div class="form-group">
+                <label for="our_username">Their Username</label>
+                <input type="text" name="our_username" id="our_username"
+                       value="{% if node %}{{ node.our_username }}{% endif %}">
+            </div>
+            <div class="form-group">
+                <label for="our_password">Their Password</label>
+                <input type="text" name="our_password" id="our_password"
+                       value="{% if node %}{{ node.our_password }}{% endif %}">
+            </div>
+        </fieldset>
+        {% if is_edit %}
+        <div class="form-group">
+            <label class="checkbox-label">
+                <input type="checkbox" name="is_active" {% if node.is_active %}checked{% endif %}>
+                Active
+            </label>
+        </div>
+        {% endif %}
+        <div class="form-actions">
+            <button type="submit" class="btn">{% if is_edit %}Save Changes{% else %}Add Node{% endif %}</button>
+            {% if is_edit %}
+            <button type="submit" name="action" value="delete" class="btn btn-danger"
+                    onclick="return confirm('Delete this node? This cannot be undone.')">Delete Node</button>
+            {% endif %}
+        </div>
+    </form>
+</section>
+{% endblock %}

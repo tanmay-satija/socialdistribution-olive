@@ -22,7 +22,7 @@ from django.db.models import Count, Q
 
 from functools import wraps
 
-from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, Node, are_friends
 
 User = get_user_model()
 
@@ -136,6 +136,49 @@ def profile_view(request, author_serial):
     author = get_object_or_404(Author, id=author_serial)
     me = _get_author_for_user(request.user) if request.user.is_authenticated else None
     can_edit = me is not None and me.pk == author.pk
+
+    if author.is_remote:
+        is_following = False
+        has_pending_request = False
+        if me and me.pk != author.pk:
+            is_following = Follow.objects.filter(follower=me, following=author).exists()
+            if not is_following:
+                has_pending_request = FollowRequest.objects.filter(
+                    actor=me, object=author, status=FollowRequest.STATUS_PENDING,
+                ).exists()
+
+        remote_entries = []
+        from .remote import fetch_remote_author_entries
+        try:
+            entries_data = fetch_remote_author_entries(author, page=1, size=20)
+            for ed in entries_data:
+                remote_entries.append({
+                    "title": ed.get("title", "(no title)"),
+                    "content": ed.get("content", ""),
+                    "contentType": ed.get("contentType", "text/plain"),
+                    "published": ed.get("published", ""),
+                    "visibility": ed.get("visibility", "PUBLIC"),
+                    "entry_url": ed.get("web", ed.get("id", "")),
+                })
+        except Exception:
+            pass
+
+        return render(request, "profile.html", {
+            "profile_author": author,
+            "entries": [],
+            "remote_entries": remote_entries,
+            "can_edit": False,
+            "is_following": is_following,
+            "has_pending_request": has_pending_request,
+            "is_friend": False,
+            "is_remote": True,
+            "show_follow_btn": me is not None and me.pk != author.pk,
+            "followers_count": 0,
+            "following_count": 0,
+            "friends_count": 0,
+            "pending_requests_count": 0,
+        })
+
     is_following = False
     has_pending_request = False
     is_friend = False
@@ -177,10 +220,12 @@ def profile_view(request, author_serial):
     return render(request, "profile.html", {
         "profile_author": author,
         "entries": entries,
+        "remote_entries": [],
         "can_edit": can_edit,
         "is_following": is_following,
         "has_pending_request": has_pending_request,
         "is_friend": is_friend,
+        "is_remote": False,
         "show_follow_btn": me is not None and me.pk != author.pk,
         "followers_count": followers_count,
         "following_count": following_count,
@@ -403,10 +448,13 @@ def entry_edit(request, author_serial, entry_serial):
 @require_http_methods(["POST"])
 def follow_toggle(request, author_serial):
     """
-    US 6.1 + 6.3 + 6.5: Toggle follow request / unfollow via POST.
+    US 6.1 + 6.2 + 6.3 + 6.5: Toggle follow request / unfollow via POST.
 
     POST param 'action' = 'follow' | 'unfollow' | 'cancel_request'.
     POST param 'next' = optional URL to redirect to after the action.
+
+    US 6.2: When the target is a remote author, we also POST a follow
+    request to the remote node's inbox.
     """
     target = get_object_or_404(Author, id=author_serial)
     me = _get_author_for_user(request.user)
@@ -422,6 +470,9 @@ def follow_toggle(request, author_serial):
             if not created and fr.status == FollowRequest.STATUS_DENIED:
                 fr.status = FollowRequest.STATUS_PENDING
                 fr.save()
+            if target.is_remote:
+                from .remote import send_follow_to_remote_inbox
+                send_follow_to_remote_inbox(me, target, request)
     elif action == "unfollow":
         Follow.objects.filter(follower=me, following=target).delete()
         FollowRequest.objects.filter(actor=me, object=target).delete()
@@ -579,12 +630,13 @@ def follow_requests_view(request):
 @login_required
 def my_stream(request):
     """
-    US 6.1 + 6.6 + US 4.2 + US 4.4 + US 4.6: Personal feed.
+    US 6.1 + 6.2 + 6.6 + US 4.2 + US 4.4 + US 4.6: Personal feed.
     US 3.1: Personal stream — all the entries I should know about.
 
     - Everyone sees PUBLIC entries in their stream (US 4.6).
     - Followers additionally see UNLISTED entries from authors they follow (US 4.2).
     - Friends additionally see FRIENDS entries from mutual followers (US 4.4).
+    - US 6.2: Entries from followed remote authors are fetched from their nodes.
     - (i)   All PUBLIC entries my node knows about.
     - (ii)  UNLISTED + FRIENDS-only entries from authors I follow / friends.
     - (iii) Shows the most recent version (queryset reads from DB directly).
@@ -611,11 +663,114 @@ def my_stream(request):
     size = max(1, min(50, int(request.GET.get("size", 10))))
     paginator = Paginator(qs, size)
     page = paginator.get_page(page_num)
+
+    remote_entries = _fetch_remote_stream_entries(me, following_ids)
+
     return render(request, "stream.html", {
         "entries": page.object_list,
+        "remote_entries": remote_entries,
         "page_obj": page,
         "paginator": paginator,
         "my_author": me,
+    })
+
+
+def _fetch_remote_stream_entries(me, following_ids):
+    """
+    US 6.2: Fetch entries from remote authors the user follows.
+    Returns a list of dicts with keys needed by the template.
+    """
+    remote_followed = Author.objects.filter(
+        id__in=following_ids,
+    ).exclude(remote_fqid="")
+
+    if not remote_followed.exists():
+        return []
+
+    from .remote import fetch_remote_author_entries
+    import logging
+    logger = logging.getLogger(__name__)
+
+    all_remote_entries = []
+    for remote_author in remote_followed[:10]:
+        try:
+            entries = fetch_remote_author_entries(remote_author, page=1, size=5)
+            for entry_data in entries:
+                all_remote_entries.append({
+                    "title": entry_data.get("title", "(no title)"),
+                    "content": entry_data.get("content", ""),
+                    "contentType": entry_data.get("contentType", "text/plain"),
+                    "published": entry_data.get("published", ""),
+                    "visibility": entry_data.get("visibility", "PUBLIC"),
+                    "author_name": (entry_data.get("author", {}) or {}).get(
+                        "displayName", remote_author.displayName
+                    ),
+                    "author_id": str(remote_author.id),
+                    "author_profile_image": (entry_data.get("author", {}) or {}).get(
+                        "profileImage", ""
+                    ),
+                    "entry_url": entry_data.get("web", entry_data.get("id", "")),
+                    "is_remote": True,
+                    "remote_host": remote_author.host,
+                })
+        except Exception as exc:
+            logger.warning("Failed to fetch remote entries for %s: %s", remote_author, exc)
+
+    all_remote_entries.sort(key=lambda e: e.get("published", ""), reverse=True)
+    return all_remote_entries[:20]
+
+
+# ========== Remote Authors Discovery (US 6.2) ==========
+
+
+@login_required
+def remote_authors_view(request):
+    """
+    US 6.2: Browse authors from connected remote nodes.
+
+    Fetches authors from all active remote nodes and displays them
+    alongside the user's current follow status.
+    """
+    me = _get_author_for_user(request.user)
+    if me is None:
+        return render(request, "no_profile.html")
+
+    from .remote import fetch_remote_authors, get_or_create_remote_author
+
+    selected_node_id = request.GET.get("node", "")
+    nodes = Node.objects.filter(is_active=True)
+    remote_authors_list = []
+
+    target_nodes = nodes
+    if selected_node_id:
+        target_nodes = nodes.filter(id=selected_node_id)
+
+    for node in target_nodes:
+        try:
+            authors_data = fetch_remote_authors(node)
+            for ad in authors_data:
+                author_obj = get_or_create_remote_author(ad)
+                if author_obj:
+                    remote_authors_list.append(author_obj)
+        except Exception:
+            pass
+
+    my_following_ids = set(
+        Follow.objects.filter(follower=me).values_list("following_id", flat=True)
+    )
+    my_pending_ids = set(
+        FollowRequest.objects.filter(
+            actor=me, status=FollowRequest.STATUS_PENDING,
+        ).values_list("object_id", flat=True)
+    )
+    for a in remote_authors_list:
+        a.viewer_follows = a.pk in my_following_ids
+        a.viewer_pending = a.pk in my_pending_ids
+
+    return render(request, "remote_authors.html", {
+        "remote_authors": remote_authors_list,
+        "nodes": nodes,
+        "selected_node_id": selected_node_id,
     })
 
 
@@ -638,11 +793,13 @@ def admin_dashboard(request):
     total_authors = Author.objects.count()
     total_entries = Entry.objects.exclude(visibility=Entry.VISIBILITY_DELETED).count()
     total_users = User.objects.count()
+    total_nodes = Node.objects.filter(is_active=True).count()
     return render(request, "admin/dashboard.html", {
         "pending_signups": pending_signups,
         "total_authors": total_authors,
         "total_entries": total_entries,
         "total_users": total_users,
+        "total_nodes": total_nodes,
     })
 
 
@@ -701,3 +858,91 @@ def admin_toggle_active(request, author_serial):
     if next_url and next_url.startswith("/"):
         return redirect(next_url)
     return redirect("admin_authors_list")
+
+
+# ========== Admin Node Management (US 6.2) ==========
+
+
+@staff_required
+def admin_nodes_list(request):
+    """List all remote nodes."""
+    nodes = Node.objects.all()
+    return render(request, "admin/nodes_list.html", {"nodes": nodes})
+
+
+@staff_required
+@require_http_methods(["GET", "POST"])
+def admin_node_add(request):
+    """Add a new remote node."""
+    if request.method == "POST":
+        host = request.POST.get("host", "").strip()
+        display_name = request.POST.get("display_name", "").strip()
+        username = request.POST.get("username", "").strip()
+        password = request.POST.get("password", "").strip()
+        our_username = request.POST.get("our_username", "").strip()
+        our_password = request.POST.get("our_password", "").strip()
+
+        if not host or not username or not password:
+            messages.error(request, "Host, username, and password are required.")
+            return render(request, "admin/node_form.html", {
+                "node": None,
+                "is_edit": False,
+            })
+
+        if not host.endswith("/"):
+            host += "/"
+
+        if Node.objects.filter(host=host).exists():
+            messages.error(request, f"A node with host '{host}' already exists.")
+            return render(request, "admin/node_form.html", {
+                "node": None,
+                "is_edit": False,
+            })
+
+        Node.objects.create(
+            host=host,
+            display_name=display_name,
+            username=username,
+            password=password,
+            our_username=our_username,
+            our_password=our_password,
+        )
+        messages.success(request, f"Node '{display_name or host}' added.")
+        return redirect("admin_nodes_list")
+
+    return render(request, "admin/node_form.html", {
+        "node": None,
+        "is_edit": False,
+    })
+
+
+@staff_required
+@require_http_methods(["GET", "POST"])
+def admin_node_edit(request, node_id):
+    """Edit an existing remote node."""
+    node = get_object_or_404(Node, id=node_id)
+    if request.method == "POST":
+        action = request.POST.get("action", "")
+        if action == "delete":
+            name = node.display_name or node.host
+            node.delete()
+            messages.success(request, f"Node '{name}' deleted.")
+            return redirect("admin_nodes_list")
+
+        node.host = request.POST.get("host", node.host).strip()
+        if not node.host.endswith("/"):
+            node.host += "/"
+        node.display_name = request.POST.get("display_name", node.display_name).strip()
+        node.username = request.POST.get("username", node.username).strip()
+        node.password = request.POST.get("password", node.password).strip()
+        node.our_username = request.POST.get("our_username", node.our_username).strip()
+        node.our_password = request.POST.get("our_password", node.our_password).strip()
+        node.is_active = "is_active" in request.POST
+        node.save()
+        messages.success(request, f"Node '{node.display_name or node.host}' updated.")
+        return redirect("admin_nodes_list")
+
+    return render(request, "admin/node_form.html", {
+        "node": node,
+        "is_edit": True,
+    })
