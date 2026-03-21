@@ -8054,3 +8054,225 @@ class UserStory8_8NodeAuthenticationTests(TestCase):
         auth = NodeBasicAuthentication()
         result = auth.authenticate(request)
         self.assertIsNone(result)
+
+
+class UserStory8_9HTTPBasicAuthNodeConnectionTests(TestCase):
+    """
+    US 8.9: As a node admin, node to node connections can be authenticated
+    with HTTP Basic Auth, so that I don't have to deal with tokens.
+
+    Tests verify:
+    - Outbound requests use HTTP Basic Auth (node.username / node.password)
+    - Each remote utility function passes auth credentials correctly
+    - No token-based auth is used anywhere in node-to-node communication
+    - Admin UI exposes Basic Auth credential fields for both directions
+    """
+
+    def setUp(self):
+        self.node = Node.objects.create(
+            host="https://remote.example.com/api/",
+            display_name="Remote Node",
+            username="outbound_user",
+            password="outbound_pass",
+            our_username="inbound_user",
+            our_password="inbound_pass",
+            is_active=True,
+        )
+        self.local_user = User.objects.create_user(username="alice", password="pass123")
+        self.local_author = Author.objects.create(
+            user=self.local_user,
+            displayName="Alice",
+            host="http://testserver/api/",
+        )
+        self.remote_author = Author.objects.create(
+            displayName="Remote Bob",
+            remote_fqid="https://remote.example.com/api/authors/remote-bob-uuid",
+            host="https://remote.example.com/api/",
+            user=None,
+        )
+
+    # ---- Outbound: _make_request uses Basic Auth ----
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_make_request_sends_basic_auth(self, mock_request):
+        """_make_request passes (username, password) as auth= to requests."""
+        from api.remote import _make_request
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"ok": True}
+        mock_resp.raise_for_status = unittest.mock.MagicMock()
+        mock_request.return_value = mock_resp
+
+        _make_request("GET", "https://remote.example.com/api/authors/", self.node)
+
+        mock_request.assert_called_once()
+        call_kwargs = mock_request.call_args
+        self.assertEqual(call_kwargs[1]["auth"], ("outbound_user", "outbound_pass"))
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_make_request_does_not_use_token_auth(self, mock_request):
+        """_make_request does not send Bearer/Token headers (Basic Auth only)."""
+        from api.remote import _make_request
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {}
+        mock_resp.raise_for_status = unittest.mock.MagicMock()
+        mock_request.return_value = mock_resp
+
+        _make_request("GET", "https://remote.example.com/api/authors/", self.node)
+
+        headers = mock_request.call_args[1].get("headers", {})
+        auth_header = headers.get("Authorization", "")
+        self.assertNotIn("Bearer", auth_header)
+        self.assertNotIn("Token", auth_header)
+
+    # ---- Outbound: fetch_remote_authors uses Basic Auth ----
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_fetch_remote_authors_uses_basic_auth(self, mock_request):
+        """fetch_remote_authors authenticates with the node's outbound credentials."""
+        from api.remote import fetch_remote_authors
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"authors": []}
+        mock_resp.raise_for_status = unittest.mock.MagicMock()
+        mock_request.return_value = mock_resp
+
+        fetch_remote_authors(self.node)
+
+        self.assertEqual(mock_request.call_args[1]["auth"], ("outbound_user", "outbound_pass"))
+
+    # ---- Outbound: send_follow_to_remote_inbox uses Basic Auth ----
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_send_follow_uses_basic_auth(self, mock_request):
+        """send_follow_to_remote_inbox authenticates with Basic Auth."""
+        from api.remote import send_follow_to_remote_inbox
+        from django.test import RequestFactory
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 201
+        mock_resp.json.return_value = {"type": "follow"}
+        mock_resp.raise_for_status = unittest.mock.MagicMock()
+        mock_request.return_value = mock_resp
+
+        factory = RequestFactory()
+        request = factory.get("/fake/")
+
+        send_follow_to_remote_inbox(self.local_author, self.remote_author, request)
+
+        self.assertEqual(mock_request.call_args[1]["auth"], ("outbound_user", "outbound_pass"))
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_send_follow_posts_to_remote_inbox(self, mock_request):
+        """send_follow_to_remote_inbox POSTs to the remote author's inbox URL."""
+        from api.remote import send_follow_to_remote_inbox
+        from django.test import RequestFactory
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 201
+        mock_resp.json.return_value = {"type": "follow"}
+        mock_resp.raise_for_status = unittest.mock.MagicMock()
+        mock_request.return_value = mock_resp
+
+        factory = RequestFactory()
+        request = factory.get("/fake/")
+
+        send_follow_to_remote_inbox(self.local_author, self.remote_author, request)
+
+        call_args = mock_request.call_args[0]
+        self.assertEqual(call_args[0], "POST")
+        self.assertIn("/inbox/", call_args[1])
+
+    # ---- Outbound: fetch_remote_author_entries uses Basic Auth ----
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_fetch_entries_uses_basic_auth(self, mock_request):
+        """fetch_remote_author_entries authenticates with Basic Auth."""
+        from api.remote import fetch_remote_author_entries
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"src": []}
+        mock_resp.raise_for_status = unittest.mock.MagicMock()
+        mock_request.return_value = mock_resp
+
+        fetch_remote_author_entries(self.remote_author)
+
+        self.assertEqual(mock_request.call_args[1]["auth"], ("outbound_user", "outbound_pass"))
+
+    # ---- Outbound: fetch_single_remote_author uses Basic Auth ----
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_fetch_single_author_uses_basic_auth(self, mock_request):
+        """fetch_single_remote_author authenticates with Basic Auth."""
+        from api.remote import fetch_single_remote_author
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"type": "author", "displayName": "Bob"}
+        mock_resp.raise_for_status = unittest.mock.MagicMock()
+        mock_request.return_value = mock_resp
+
+        fetch_single_remote_author(self.remote_author.remote_fqid)
+
+        self.assertEqual(mock_request.call_args[1]["auth"], ("outbound_user", "outbound_pass"))
+
+    # ---- Node resolution ----
+
+    def test_get_node_for_author_returns_correct_node(self):
+        """get_node_for_author resolves the correct active Node."""
+        from api.remote import get_node_for_author
+        node = get_node_for_author(self.remote_author)
+        self.assertIsNotNone(node)
+        self.assertEqual(node.pk, self.node.pk)
+
+    def test_get_node_for_author_returns_none_for_local(self):
+        """get_node_for_author returns None for local authors."""
+        from api.remote import get_node_for_author
+        node = get_node_for_author(self.local_author)
+        self.assertIsNone(node)
+
+    def test_get_node_for_author_returns_none_for_inactive(self):
+        """get_node_for_author returns None when node is inactive."""
+        from api.remote import get_node_for_author
+        self.node.is_active = False
+        self.node.save()
+        node = get_node_for_author(self.remote_author)
+        self.assertIsNone(node)
+
+    # ---- Admin UI exposes Basic Auth fields ----
+
+    def test_node_form_has_outbound_auth_fields(self):
+        """Node add form has username/password fields for outbound Basic Auth."""
+        admin_user = User.objects.create_user(
+            username="admin89", password="admin123", is_staff=True,
+        )
+        Author.objects.create(user=admin_user, displayName="Admin")
+        client = Client()
+        client.login(username="admin89", password="admin123")
+        resp = client.get(reverse("admin_node_add"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'name="username"')
+        self.assertContains(resp, 'name="password"')
+
+    def test_node_form_has_inbound_auth_fields(self):
+        """Node add form has our_username/our_password fields for inbound Basic Auth."""
+        admin_user = User.objects.create_user(
+            username="admin89b", password="admin123", is_staff=True,
+        )
+        Author.objects.create(user=admin_user, displayName="Admin B")
+        client = Client()
+        client.login(username="admin89b", password="admin123")
+        resp = client.get(reverse("admin_node_add"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'name="our_username"')
+        self.assertContains(resp, 'name="our_password"')
+
+    # ---- Node model stores Basic Auth credentials ----
+
+    def test_node_model_has_outbound_credentials(self):
+        """Node model stores outbound HTTP Basic Auth username and password."""
+        self.assertEqual(self.node.username, "outbound_user")
+        self.assertEqual(self.node.password, "outbound_pass")
+
+    def test_node_model_has_inbound_credentials(self):
+        """Node model stores inbound HTTP Basic Auth our_username and our_password."""
+        self.assertEqual(self.node.our_username, "inbound_user")
+        self.assertEqual(self.node.our_password, "inbound_pass")
