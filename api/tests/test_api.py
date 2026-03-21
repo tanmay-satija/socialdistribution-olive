@@ -7351,3 +7351,439 @@ class UserStory6_2AdminNodeManagementTests(TestCase):
         resp = self.client.get(reverse("admin_dashboard"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Connected Nodes")
+
+
+class UserStory8_4ConnectRemoteNodeTests(TestCase):
+    """
+    US 8.4: As a node admin, I want to be able to connect to remote nodes
+    by entering only the URL of the remote node, a username, and a password,
+    so that I don't have to edit code.
+
+    Tests cover:
+    - _test_remote_connection helper (success, auth fail, non-200, timeout,
+      connection error, non-JSON, display-name auto-discovery)
+    - admin_node_test AJAX endpoint (auth, missing fields, success, failure)
+    - admin_node_add integration with connection test (auto-discover display
+      name, warning on failed connection, form_data preserved on errors)
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.admin_user = User.objects.create_user(
+            username="nodeadmin", password="admin123", is_staff=True,
+        )
+        self.regular_user = User.objects.create_user(
+            username="regular", password="pass123",
+        )
+        Author.objects.create(user=self.admin_user, displayName="Node Admin")
+        Author.objects.create(user=self.regular_user, displayName="Regular")
+
+    # ================================================================
+    # _test_remote_connection helper tests
+    # ================================================================
+
+    @unittest.mock.patch("api.views_web.http_requests.get")
+    def test_connection_success_with_display_hint(self, mock_get):
+        """Successful connection extracts hostname from author host field."""
+        from api.views_web import _test_remote_connection
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "authors": [{"host": "https://remote-node.example.com/"}],
+        }
+        mock_get.return_value = mock_resp
+
+        ok, info = _test_remote_connection(
+            "https://remote-node.example.com/api/", "user", "pass",
+        )
+        self.assertTrue(ok)
+        self.assertEqual(info, "remote-node.example.com")
+        mock_get.assert_called_once()
+        call_args = mock_get.call_args
+        self.assertIn("authors/", call_args[0][0])
+        self.assertEqual(call_args[1]["auth"], ("user", "pass"))
+
+    @unittest.mock.patch("api.views_web.http_requests.get")
+    def test_connection_success_no_authors(self, mock_get):
+        """Successful connection with empty authors list returns empty hint."""
+        from api.views_web import _test_remote_connection
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"authors": []}
+        mock_get.return_value = mock_resp
+
+        ok, info = _test_remote_connection(
+            "https://empty.example.com/api/", "u", "p",
+        )
+        self.assertTrue(ok)
+        self.assertEqual(info, "")
+
+    @unittest.mock.patch("api.views_web.http_requests.get")
+    def test_connection_success_non_json_body(self, mock_get):
+        """200 response with invalid JSON still counts as success."""
+        from api.views_web import _test_remote_connection
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.side_effect = ValueError("No JSON")
+        mock_get.return_value = mock_resp
+
+        ok, info = _test_remote_connection(
+            "https://nojson.example.com/api/", "u", "p",
+        )
+        self.assertTrue(ok)
+        self.assertEqual(info, "")
+
+    @unittest.mock.patch("api.views_web.http_requests.get")
+    def test_connection_auth_failure_401(self, mock_get):
+        """401 response reports authentication failure."""
+        from api.views_web import _test_remote_connection
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 401
+        mock_get.return_value = mock_resp
+
+        ok, info = _test_remote_connection(
+            "https://auth.example.com/api/", "bad", "creds",
+        )
+        self.assertFalse(ok)
+        self.assertIn("Authentication failed", info)
+        self.assertIn("401", info)
+
+    @unittest.mock.patch("api.views_web.http_requests.get")
+    def test_connection_auth_failure_403(self, mock_get):
+        """403 response reports authentication failure."""
+        from api.views_web import _test_remote_connection
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 403
+        mock_get.return_value = mock_resp
+
+        ok, info = _test_remote_connection(
+            "https://forbidden.example.com/api/", "u", "p",
+        )
+        self.assertFalse(ok)
+        self.assertIn("Authentication failed", info)
+        self.assertIn("403", info)
+
+    @unittest.mock.patch("api.views_web.http_requests.get")
+    def test_connection_server_error(self, mock_get):
+        """500 response reports the HTTP status code."""
+        from api.views_web import _test_remote_connection
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 500
+        mock_get.return_value = mock_resp
+
+        ok, info = _test_remote_connection(
+            "https://error.example.com/api/", "u", "p",
+        )
+        self.assertFalse(ok)
+        self.assertIn("500", info)
+
+    @unittest.mock.patch("api.views_web.http_requests.get")
+    def test_connection_timeout(self, mock_get):
+        """Timeout is caught and reported."""
+        import requests as http_lib
+        from api.views_web import _test_remote_connection
+        mock_get.side_effect = http_lib.Timeout("timed out")
+
+        ok, info = _test_remote_connection(
+            "https://slow.example.com/api/", "u", "p",
+        )
+        self.assertFalse(ok)
+        self.assertIn("timed out", info.lower())
+
+    @unittest.mock.patch("api.views_web.http_requests.get")
+    def test_connection_error(self, mock_get):
+        """ConnectionError is caught and reported."""
+        import requests as http_lib
+        from api.views_web import _test_remote_connection
+        mock_get.side_effect = http_lib.ConnectionError("refused")
+
+        ok, info = _test_remote_connection(
+            "https://down.example.com/api/", "u", "p",
+        )
+        self.assertFalse(ok)
+        self.assertIn("Could not connect", info)
+
+    @unittest.mock.patch("api.views_web.http_requests.get")
+    def test_connection_generic_request_exception(self, mock_get):
+        """Generic RequestException is caught and reported."""
+        import requests as http_lib
+        from api.views_web import _test_remote_connection
+        mock_get.side_effect = http_lib.RequestException("something broke")
+
+        ok, info = _test_remote_connection(
+            "https://broken.example.com/api/", "u", "p",
+        )
+        self.assertFalse(ok)
+        self.assertIn("something broke", info)
+
+    @unittest.mock.patch("api.views_web.http_requests.get")
+    def test_connection_host_trailing_slash_normalised(self, mock_get):
+        """Host URL is normalised so double slashes are avoided."""
+        from api.views_web import _test_remote_connection
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"authors": []}
+        mock_get.return_value = mock_resp
+
+        _test_remote_connection("https://node.example.com/api/", "u", "p")
+        url_called = mock_get.call_args[0][0]
+        self.assertNotIn("//authors", url_called)
+        self.assertIn("/authors/", url_called)
+
+    # ================================================================
+    # admin_node_test AJAX endpoint tests
+    # ================================================================
+
+    def test_test_endpoint_requires_staff(self):
+        """Non-staff users are rejected from the test endpoint."""
+        self.client.login(username="regular", password="pass123")
+        resp = self.client.post(reverse("admin_node_test"), {
+            "host": "https://x.example.com/api/",
+            "username": "u",
+            "password": "p",
+        })
+        self.assertEqual(resp.status_code, 403)
+
+    def test_test_endpoint_requires_login(self):
+        """Anonymous users are redirected to login."""
+        resp = self.client.post(reverse("admin_node_test"), {
+            "host": "https://x.example.com/api/",
+            "username": "u",
+            "password": "p",
+        })
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("login", resp.url)
+
+    def test_test_endpoint_rejects_get(self):
+        """GET method is not allowed on the test endpoint."""
+        self.client.login(username="nodeadmin", password="admin123")
+        resp = self.client.get(reverse("admin_node_test"))
+        self.assertEqual(resp.status_code, 405)
+
+    def test_test_endpoint_missing_fields(self):
+        """Missing required fields return ok=False with a message."""
+        self.client.login(username="nodeadmin", password="admin123")
+        resp = self.client.post(reverse("admin_node_test"), {
+            "host": "https://x.example.com/api/",
+            "username": "",
+            "password": "",
+        })
+        self.assertEqual(resp.status_code, 200)
+        data = json.loads(resp.content)
+        self.assertFalse(data["ok"])
+        self.assertIn("required", data["detail"].lower())
+
+    def test_test_endpoint_missing_host(self):
+        """Missing host returns ok=False."""
+        self.client.login(username="nodeadmin", password="admin123")
+        resp = self.client.post(reverse("admin_node_test"), {
+            "host": "",
+            "username": "u",
+            "password": "p",
+        })
+        data = json.loads(resp.content)
+        self.assertFalse(data["ok"])
+
+    @unittest.mock.patch("api.views_web._test_remote_connection")
+    def test_test_endpoint_success(self, mock_conn):
+        """Successful connection returns ok=True and display_name_hint."""
+        mock_conn.return_value = (True, "remote.example.com")
+        self.client.login(username="nodeadmin", password="admin123")
+        resp = self.client.post(reverse("admin_node_test"), {
+            "host": "https://remote.example.com/api/",
+            "username": "user",
+            "password": "pass",
+        })
+        self.assertEqual(resp.status_code, 200)
+        data = json.loads(resp.content)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["display_name_hint"], "remote.example.com")
+        self.assertIn("successful", data["detail"].lower())
+
+    @unittest.mock.patch("api.views_web._test_remote_connection")
+    def test_test_endpoint_failure(self, mock_conn):
+        """Failed connection returns ok=False with error detail."""
+        mock_conn.return_value = (False, "Authentication failed (HTTP 401)")
+        self.client.login(username="nodeadmin", password="admin123")
+        resp = self.client.post(reverse("admin_node_test"), {
+            "host": "https://fail.example.com/api/",
+            "username": "bad",
+            "password": "bad",
+        })
+        data = json.loads(resp.content)
+        self.assertFalse(data["ok"])
+        self.assertIn("Authentication failed", data["detail"])
+        self.assertEqual(data["display_name_hint"], "")
+
+    @unittest.mock.patch("api.views_web._test_remote_connection")
+    def test_test_endpoint_appends_trailing_slash(self, mock_conn):
+        """Host without trailing slash gets one appended before testing."""
+        mock_conn.return_value = (True, "")
+        self.client.login(username="nodeadmin", password="admin123")
+        self.client.post(reverse("admin_node_test"), {
+            "host": "https://noslash.example.com/api",
+            "username": "u",
+            "password": "p",
+        })
+        called_host = mock_conn.call_args[0][0]
+        self.assertTrue(called_host.endswith("/"))
+
+    # ================================================================
+    # admin_node_add integration with connection test
+    # ================================================================
+
+    @unittest.mock.patch("api.views_web._test_remote_connection")
+    def test_add_node_with_successful_connection(self, mock_conn):
+        """Node is added and success message shown when connection works."""
+        mock_conn.return_value = (True, "remote.example.com")
+        self.client.login(username="nodeadmin", password="admin123")
+        resp = self.client.post(reverse("admin_node_add"), {
+            "host": "https://remote.example.com/api/",
+            "display_name": "My Remote Node",
+            "username": "outuser",
+            "password": "outpass",
+            "our_username": "",
+            "our_password": "",
+        })
+        self.assertEqual(resp.status_code, 302)
+        node = Node.objects.get(host="https://remote.example.com/api/")
+        self.assertEqual(node.display_name, "My Remote Node")
+        self.assertEqual(node.username, "outuser")
+
+    @unittest.mock.patch("api.views_web._test_remote_connection")
+    def test_add_node_auto_discovers_display_name(self, mock_conn):
+        """Display name is auto-filled from connection test when left blank."""
+        mock_conn.return_value = (True, "discovered-host.example.com")
+        self.client.login(username="nodeadmin", password="admin123")
+        self.client.post(reverse("admin_node_add"), {
+            "host": "https://discovered-host.example.com/api/",
+            "display_name": "",
+            "username": "u",
+            "password": "p",
+            "our_username": "",
+            "our_password": "",
+        })
+        node = Node.objects.get(host="https://discovered-host.example.com/api/")
+        self.assertEqual(node.display_name, "discovered-host.example.com")
+
+    @unittest.mock.patch("api.views_web._test_remote_connection")
+    def test_add_node_keeps_explicit_display_name_over_auto(self, mock_conn):
+        """Explicit display name is kept even when auto-discovery succeeds."""
+        mock_conn.return_value = (True, "auto-name.example.com")
+        self.client.login(username="nodeadmin", password="admin123")
+        self.client.post(reverse("admin_node_add"), {
+            "host": "https://auto-name.example.com/api/",
+            "display_name": "Custom Name",
+            "username": "u",
+            "password": "p",
+            "our_username": "",
+            "our_password": "",
+        })
+        node = Node.objects.get(host="https://auto-name.example.com/api/")
+        self.assertEqual(node.display_name, "Custom Name")
+
+    @unittest.mock.patch("api.views_web._test_remote_connection")
+    def test_add_node_with_failed_connection_still_creates(self, mock_conn):
+        """Node is still created when connection test fails (with warning)."""
+        mock_conn.return_value = (False, "Connection timed out")
+        self.client.login(username="nodeadmin", password="admin123")
+        resp = self.client.post(reverse("admin_node_add"), {
+            "host": "https://unreachable.example.com/api/",
+            "display_name": "Unreachable",
+            "username": "u",
+            "password": "p",
+            "our_username": "",
+            "our_password": "",
+        }, follow=True)
+        self.assertTrue(Node.objects.filter(host="https://unreachable.example.com/api/").exists())
+        msgs = [str(m) for m in resp.context["messages"]]
+        warning_found = any("connection test failed" in m.lower() for m in msgs)
+        self.assertTrue(warning_found)
+
+    @unittest.mock.patch("api.views_web._test_remote_connection")
+    def test_add_node_failed_connection_no_auto_display_name(self, mock_conn):
+        """Auto-discovery does not set display name when connection fails."""
+        mock_conn.return_value = (False, "Could not connect to host")
+        self.client.login(username="nodeadmin", password="admin123")
+        self.client.post(reverse("admin_node_add"), {
+            "host": "https://noname.example.com/api/",
+            "display_name": "",
+            "username": "u",
+            "password": "p",
+            "our_username": "",
+            "our_password": "",
+        })
+        node = Node.objects.get(host="https://noname.example.com/api/")
+        self.assertEqual(node.display_name, "")
+
+    def test_add_node_missing_required_fields_shows_error(self):
+        """Missing host/username/password returns form with error message."""
+        self.client.login(username="nodeadmin", password="admin123")
+        resp = self.client.post(reverse("admin_node_add"), {
+            "host": "https://something.example.com/api/",
+            "display_name": "",
+            "username": "",
+            "password": "",
+            "our_username": "",
+            "our_password": "",
+        })
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "required", status_code=200)
+
+    def test_add_node_preserves_form_data_on_validation_error(self):
+        """Form values are preserved when validation fails."""
+        self.client.login(username="nodeadmin", password="admin123")
+        resp = self.client.post(reverse("admin_node_add"), {
+            "host": "https://preserved.example.com/api/",
+            "display_name": "Keep This",
+            "username": "",
+            "password": "",
+            "our_username": "inuser",
+            "our_password": "inpass",
+        })
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "https://preserved.example.com/api/")
+        self.assertContains(resp, "Keep This")
+
+    @unittest.mock.patch("api.views_web._test_remote_connection")
+    def test_add_node_only_needs_url_username_password(self, mock_conn):
+        """US 8.4 core: a node can be added with only URL + username + password."""
+        mock_conn.return_value = (True, "minimal.example.com")
+        self.client.login(username="nodeadmin", password="admin123")
+        resp = self.client.post(reverse("admin_node_add"), {
+            "host": "https://minimal.example.com/api/",
+            "display_name": "",
+            "username": "u",
+            "password": "p",
+            "our_username": "",
+            "our_password": "",
+        })
+        self.assertEqual(resp.status_code, 302)
+        node = Node.objects.get(host="https://minimal.example.com/api/")
+        self.assertTrue(node.is_active)
+        self.assertEqual(node.display_name, "minimal.example.com")
+
+    @unittest.mock.patch("api.views_web._test_remote_connection")
+    def test_add_node_success_message_contains_verified(self, mock_conn):
+        """Success message indicates the connection was verified."""
+        mock_conn.return_value = (True, "")
+        self.client.login(username="nodeadmin", password="admin123")
+        resp = self.client.post(reverse("admin_node_add"), {
+            "host": "https://verified.example.com/api/",
+            "display_name": "Verified Node",
+            "username": "u",
+            "password": "p",
+            "our_username": "",
+            "our_password": "",
+        }, follow=True)
+        msgs = [str(m) for m in resp.context["messages"]]
+        verified_found = any("verified" in m.lower() for m in msgs)
+        self.assertTrue(verified_found)
+
+    def test_add_node_get_renders_form(self):
+        """GET request renders the add-node form."""
+        self.client.login(username="nodeadmin", password="admin123")
+        resp = self.client.get(reverse("admin_node_add"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Remote Node URL")
+        self.assertContains(resp, "Test Connection")

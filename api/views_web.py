@@ -21,6 +21,9 @@ from django.views.decorators.http import require_http_methods
 from django.db.models import Count, Q
 
 from functools import wraps
+from urllib.parse import urlparse
+
+import requests as http_requests
 
 from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, Node, are_friends
 
@@ -870,10 +873,9 @@ def _test_remote_connection(host, username, password):
     Returns (ok: bool, info: str).  *info* is the auto-discovered node
     display name on success, or an error description on failure.
     """
-    import requests as http_lib
     url = host.rstrip("/") + "/authors/?size=1"
     try:
-        resp = http_lib.get(
+        resp = http_requests.get(
             url,
             auth=(username, password),
             headers={"Accept": "application/json"},
@@ -887,7 +889,6 @@ def _test_remote_connection(host, username, password):
                 if authors:
                     first_host = (authors[0].get("host") or "").rstrip("/")
                     if first_host:
-                        from urllib.parse import urlparse
                         display_hint = urlparse(first_host).hostname or ""
                 return True, display_hint
             except ValueError:
@@ -896,11 +897,11 @@ def _test_remote_connection(host, username, password):
             return False, "Authentication failed (HTTP {})".format(resp.status_code)
         else:
             return False, "Remote returned HTTP {}".format(resp.status_code)
-    except http_lib.ConnectionError:
+    except http_requests.ConnectionError:
         return False, "Could not connect to host"
-    except http_lib.Timeout:
+    except http_requests.Timeout:
         return False, "Connection timed out"
-    except http_lib.RequestException as exc:
+    except http_requests.RequestException as exc:
         return False, str(exc)
 
 
