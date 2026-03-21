@@ -18,6 +18,9 @@
                     <a href="{% url 'my_stream' %}">My Feed</a>
                     <a href="{% url 'web_follow_requests' %}" class="nav-requests{% if pending_follow_requests_count %} nav-requests-active{% endif %}">Requests{% if pending_follow_requests_count %} <span class="nav-badge">{{ pending_follow_requests_count }}</span>{% endif %}</a>
                     <a href="{% url 'my_profile' %}">My profile</a>
+                    {% if user.is_staff %}
+                    <a href="{% url 'admin_dashboard' %}" class="nav-admin">Admin</a>
+                    {% endif %}
                     <form method="post" action="{% url 'logout' %}" class="nav-logout-form">
                         {% csrf_token %}
                         <button type="submit">Logout</button>

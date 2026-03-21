@@ -7,6 +7,9 @@
     <img src="{{ profile_author.profileImage }}" alt="" class="profile-image" width="80" height="80">
     {% endif %}
     <h2>{{ profile_author.displayName|default:profile_author.id }}</h2>
+    {% if profile_author.description %}
+    <p class="profile-description">{{ profile_author.description }}</p>
+    {% endif %}
     {% if profile_author.github %}
     <p>GitHub: <a href="{{ profile_author.github }}" rel="noopener">{{ profile_author.github }}</a></p>
     {% endif %}
