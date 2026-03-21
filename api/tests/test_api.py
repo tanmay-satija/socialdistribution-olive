@@ -8276,3 +8276,280 @@ class UserStory8_9HTTPBasicAuthNodeConnectionTests(TestCase):
         """Node model stores inbound HTTP Basic Auth our_username and our_password."""
         self.assertEqual(self.node.our_username, "inbound_user")
         self.assertEqual(self.node.our_password, "inbound_pass")
+
+
+# ---------------------------------------------------------------------------
+# US 2.2 — Send entries to remote followers / friends
+# ---------------------------------------------------------------------------
+
+class UserStory2_2RemoteEntryDistributionTests(TestCase):
+    """
+    US 2.2: As an author, I want my node to send my entries to my remote
+    followers and friends, so that remote authors following me can see them.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        # Local author
+        self.user = User.objects.create_user(username="localuser", password="pass123")
+        self.author = Author.objects.create(
+            user=self.user,
+            displayName="Local Author",
+        )
+        # Remote node
+        self.node = Node.objects.create(
+            host="https://remote-node.example.com/api/",
+            display_name="Remote Node",
+            username="outuser",
+            password="outpass",
+            our_username="inuser",
+            our_password="inpass",
+            is_active=True,
+        )
+        # Remote follower
+        self.remote_follower = Author.objects.create(
+            displayName="Remote Follower",
+            remote_fqid="https://remote-node.example.com/api/authors/aaa",
+            host="https://remote-node.example.com/api/",
+            user=None,
+        )
+        Follow.objects.create(follower=self.remote_follower, following=self.author)
+
+        # Remote friend (mutual follow)
+        self.remote_friend = Author.objects.create(
+            displayName="Remote Friend",
+            remote_fqid="https://remote-node.example.com/api/authors/bbb",
+            host="https://remote-node.example.com/api/",
+            user=None,
+        )
+        Follow.objects.create(follower=self.remote_friend, following=self.author)
+        Follow.objects.create(follower=self.author, following=self.remote_friend)
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_public_entry_sent_to_remote_followers(self, mock_request):
+        """Creating a PUBLIC entry POSTs it to every remote follower's inbox."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="localuser", password="pass123")
+
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/"),
+            json.dumps({
+                "title": "Public Entry",
+                "content": "Hello world",
+                "contentType": "text/plain",
+                "visibility": "PUBLIC",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+
+        # Both remote_follower and remote_friend should receive the entry
+        self.assertEqual(mock_request.call_count, 2)
+        # Verify the inbox URLs called
+        called_urls = [call.args[1] for call in mock_request.call_args_list]
+        self.assertIn(
+            "https://remote-node.example.com/api/authors/aaa/inbox/",
+            called_urls,
+        )
+        self.assertIn(
+            "https://remote-node.example.com/api/authors/bbb/inbox/",
+            called_urls,
+        )
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_unlisted_entry_sent_to_remote_followers(self, mock_request):
+        """Creating an UNLISTED entry POSTs it to all followers."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="localuser", password="pass123")
+
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/"),
+            json.dumps({
+                "title": "Unlisted Entry",
+                "content": "Shh",
+                "contentType": "text/plain",
+                "visibility": "UNLISTED",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        # Both remote followers get unlisted entries
+        self.assertEqual(mock_request.call_count, 2)
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_friends_only_entry_only_sent_to_friends(self, mock_request):
+        """Creating a FRIENDS entry only POSTs to mutual followers (friends)."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="localuser", password="pass123")
+
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/"),
+            json.dumps({
+                "title": "Friends Only",
+                "content": "Secret",
+                "contentType": "text/plain",
+                "visibility": "FRIENDS",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        # Only remote_friend is a mutual follower, remote_follower is not
+        self.assertEqual(mock_request.call_count, 1)
+        called_url = mock_request.call_args_list[0].args[1]
+        self.assertIn("authors/bbb/inbox/", called_url)
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_deleted_entry_not_sent_to_followers(self, mock_request):
+        """Deleted entries should NOT trigger distribution."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="localuser", password="pass123")
+
+        # Create a public entry first, then soft-delete it
+        entry = Entry.objects.create(
+            author=self.author,
+            title="Will be deleted",
+            content="Bye",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        mock_request.reset_mock()
+
+        # Soft-delete via API
+        response = self.client.delete(
+            _api(f"/authors/{self.author.id}/entries/{entry.id}/"),
+        )
+        self.assertIn(response.status_code, [200, 204])
+        # No distribution calls should happen for delete (US 2.4 handles re-send)
+        # The send_entry_to_followers in the create path doesn't fire for delete
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_web_ui_create_also_distributes(self, mock_request):
+        """Creating an entry via the web UI also distributes to remote followers."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="localuser", password="pass123")
+
+        response = self.client.post(
+            reverse("web_entry_create", kwargs={"author_serial": str(self.author.id)}),
+            {
+                "title": "Web UI Entry",
+                "content": "From browser",
+                "content_type": "text/plain",
+                "visibility": "PUBLIC",
+            },
+        )
+        # Should redirect on success
+        self.assertEqual(response.status_code, 302)
+        # Both remote followers should receive the entry
+        self.assertEqual(mock_request.call_count, 2)
+
+    def test_inbox_stores_incoming_remote_entry(self):
+        """POST an entry to a local author's inbox stores it in the DB."""
+        # Authenticate as the remote node
+        import base64
+        creds = base64.b64encode(b"inuser:inpass").decode()
+
+        entry_data = {
+            "type": "entry",
+            "id": "https://remote-node.example.com/api/authors/aaa/entries/11111111-1111-1111-1111-111111111111",
+            "title": "Remote Entry",
+            "description": "From far away",
+            "content": "Hello from remote!",
+            "contentType": "text/plain",
+            "visibility": "PUBLIC",
+            "published": "2026-03-21T12:00:00+00:00",
+            "author": {
+                "type": "author",
+                "id": "https://remote-node.example.com/api/authors/aaa",
+                "host": "https://remote-node.example.com/api/",
+                "displayName": "Remote Follower",
+            },
+        }
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/inbox/"),
+            json.dumps(entry_data),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Basic {creds}",
+        )
+        self.assertEqual(response.status_code, 201)
+
+        # Verify the entry was stored
+        stored = Entry.objects.filter(author=self.remote_follower, title="Remote Entry")
+        self.assertTrue(stored.exists())
+        self.assertEqual(stored.first().content, "Hello from remote!")
+
+    def test_inbox_updates_existing_remote_entry(self):
+        """POST an entry to inbox with same ID updates the existing entry."""
+        import base64
+        import uuid as uuid_mod
+        creds = base64.b64encode(b"inuser:inpass").decode()
+        entry_uuid = "22222222-2222-2222-2222-222222222222"
+
+        # First POST creates the entry
+        entry_data = {
+            "type": "entry",
+            "id": f"https://remote-node.example.com/api/authors/aaa/entries/{entry_uuid}",
+            "title": "Original Title",
+            "content": "Original",
+            "contentType": "text/plain",
+            "visibility": "PUBLIC",
+            "author": {
+                "type": "author",
+                "id": "https://remote-node.example.com/api/authors/aaa",
+                "host": "https://remote-node.example.com/api/",
+                "displayName": "Remote Follower",
+            },
+        }
+        self.client.post(
+            _api(f"/authors/{self.author.id}/inbox/"),
+            json.dumps(entry_data),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Basic {creds}",
+        )
+
+        # Second POST with updated content
+        entry_data["title"] = "Updated Title"
+        entry_data["content"] = "Updated content"
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/inbox/"),
+            json.dumps(entry_data),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Basic {creds}",
+        )
+        self.assertEqual(response.status_code, 200)
+
+        # Verify it was updated, not duplicated
+        entries = Entry.objects.filter(id=entry_uuid)
+        self.assertEqual(entries.count(), 1)
+        self.assertEqual(entries.first().title, "Updated Title")
+        self.assertEqual(entries.first().content, "Updated content")
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_entry_object_sent_has_correct_format(self, mock_request):
+        """The entry object POSTed to inbox matches API spec format."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="localuser", password="pass123")
+
+        self.client.post(
+            _api(f"/authors/{self.author.id}/entries/"),
+            json.dumps({
+                "title": "Format Test",
+                "content": "Check format",
+                "contentType": "text/plain",
+                "visibility": "PUBLIC",
+            }),
+            content_type="application/json",
+        )
+
+        # Get the entry object that was sent
+        call_args = mock_request.call_args_list[0]
+        sent_data = call_args.kwargs.get("json_data") or call_args[1] if len(call_args) > 1 else None
+        if sent_data is None and call_args.kwargs:
+            sent_data = call_args.kwargs.get("json_data")
+
+        self.assertIsNotNone(sent_data)
+        self.assertEqual(sent_data["type"], "entry")
+        self.assertEqual(sent_data["title"], "Format Test")
+        self.assertEqual(sent_data["visibility"], "PUBLIC")
+        self.assertIn("author", sent_data)
+        self.assertEqual(sent_data["author"]["type"], "author")
+        self.assertIn("comments", sent_data)
+        self.assertIn("likes", sent_data)

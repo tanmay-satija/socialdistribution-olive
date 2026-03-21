@@ -290,7 +290,7 @@ def entry_create(request, author_serial):
         visibility = request.POST.get("visibility", Entry.VISIBILITY_PUBLIC)
         if visibility not in dict(Entry.VISIBILITY_CHOICES):
             visibility = Entry.VISIBILITY_PUBLIC
-        Entry.objects.create(
+        entry = Entry.objects.create(
             author=author,
             title=title,
             description=description,
@@ -298,6 +298,9 @@ def entry_create(request, author_serial):
             contentType=content_type[:50],
             visibility=visibility,
         )
+        # US 2.2: distribute entry to remote followers/friends
+        from .remote import send_entry_to_followers
+        send_entry_to_followers(entry, request)
         return redirect("web_profile", author_serial=str(author.id))
     return render(request, "entry_form.html", {
         "profile_author": author,
