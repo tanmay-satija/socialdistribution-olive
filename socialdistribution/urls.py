@@ -34,6 +34,7 @@ from api.views_web import (
     admin_nodes_list,
     admin_node_add,
     admin_node_edit,
+    admin_node_test,
 )
 from django.contrib.auth.views import LogoutView
 
@@ -65,6 +66,7 @@ urlpatterns = [
     path("admin-panel/authors/<str:author_serial>/toggle-active/", admin_toggle_active, name="admin_toggle_active"),
     path("admin-panel/nodes/", admin_nodes_list, name="admin_nodes_list"),
     path("admin-panel/nodes/add/", admin_node_add, name="admin_node_add"),
+    path("admin-panel/nodes/test/", admin_node_test, name="admin_node_test"),
     path("admin-panel/nodes/<int:node_id>/edit/", admin_node_edit, name="admin_node_edit"),
     path("api-auth/", include("rest_framework.urls")),
     path("api/", include("api.urls")),

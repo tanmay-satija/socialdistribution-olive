@@ -2,32 +2,29 @@
 {% block title %}{% if is_edit %}Edit Node{% else %}Add Node{% endif %} - Admin{% endblock %}
 {% block content %}
 <section class="admin-panel">
-    <h2>{% if is_edit %}Edit Node: {{ node.display_name|default:node.host }}{% else %}Add Remote Node{% endif %}</h2>
+    <h2>{% if is_edit %}Edit Node: {{ node.display_name|default:node.host }}{% else %}Connect to Remote Node{% endif %}</h2>
+    <p class="muted">{% if is_edit %}Update the connection settings for this remote node.{% else %}Enter the remote node's API URL and the credentials your node will use to authenticate. That's all you need to get connected.{% endif %}</p>
     <nav class="admin-nav">
         <a href="{% url 'admin_dashboard' %}" class="btn btn-sm">Dashboard</a>
         <a href="{% url 'admin_nodes_list' %}" class="btn btn-sm">Back to Nodes</a>
     </nav>
 
-    <form method="post" class="admin-form">
+    <form method="post" class="admin-form" id="node-form">
         {% csrf_token %}
+
         <div class="form-group">
-            <label for="host">Host API URL</label>
-            <input type="url" name="host" id="host" value="{% if node %}{{ node.host }}{% endif %}"
+            <label for="host">Remote Node URL</label>
+            <input type="url" name="host" id="host"
+                   value="{% if node %}{{ node.host }}{% elif form_data.host %}{{ form_data.host }}{% endif %}"
                    placeholder="https://other-node.herokuapp.com/api/" required>
             <small>The base API URL of the remote node (must end with /)</small>
-        </div>
-        <div class="form-group">
-            <label for="display_name">Display Name</label>
-            <input type="text" name="display_name" id="display_name"
-                   value="{% if node %}{{ node.display_name }}{% endif %}"
-                   placeholder="Team X Node">
         </div>
         <fieldset class="form-fieldset">
             <legend>Outbound Auth (our node calling them)</legend>
             <div class="form-group">
                 <label for="username">Username</label>
                 <input type="text" name="username" id="username"
-                       value="{% if node %}{{ node.username }}{% endif %}" required>
+                       value="{% if node %}{{ node.username }}{% elif form_data.username %}{{ form_data.username }}{% endif %}" required>
             </div>
             <div class="form-group">
                 <label for="password">Password</label>
@@ -35,19 +32,38 @@
                        value="{% if node %}{{ node.password }}{% endif %}" required>
             </div>
         </fieldset>
-        <fieldset class="form-fieldset">
-            <legend>Inbound Auth (them calling our node)</legend>
-            <div class="form-group">
-                <label for="our_username">Their Username</label>
-                <input type="text" name="our_username" id="our_username"
-                       value="{% if node %}{{ node.our_username }}{% endif %}">
+
+        <div class="form-actions" style="margin-bottom: 1.25rem;">
+            <button type="button" id="test-connection-btn" class="btn btn-secondary">Test Connection</button>
+        </div>
+        <div id="connection-result" class="connection-result" style="display:none;"></div>
+
+        <details class="node-advanced-settings"{% if is_edit or form_data.display_name or form_data.our_username or form_data.our_password %} open{% endif %}>
+            <summary>Optional settings</summary>
+            <div class="node-advanced-inner">
+                <div class="form-group">
+                    <label for="display_name">Display Name</label>
+                    <input type="text" name="display_name" id="display_name"
+                           value="{% if node %}{{ node.display_name }}{% elif form_data.display_name %}{{ form_data.display_name }}{% endif %}"
+                           placeholder="Auto-detected if left blank">
+                    <small>A friendly label for this node. If left blank, it will be auto-detected on save.</small>
+                </div>
+                <fieldset class="form-fieldset">
+                    <legend>Inbound Auth (them calling our node)</legend>
+                    <div class="form-group">
+                        <label for="our_username">Their Username</label>
+                        <input type="text" name="our_username" id="our_username"
+                               value="{% if node %}{{ node.our_username }}{% elif form_data.our_username %}{{ form_data.our_username }}{% endif %}">
+                    </div>
+                    <div class="form-group">
+                        <label for="our_password">Their Password</label>
+                        <input type="text" name="our_password" id="our_password"
+                               value="{% if node %}{{ node.our_password }}{% elif form_data.our_password %}{{ form_data.our_password }}{% endif %}">
+                    </div>
+                </fieldset>
             </div>
-            <div class="form-group">
-                <label for="our_password">Their Password</label>
-                <input type="text" name="our_password" id="our_password"
-                       value="{% if node %}{{ node.our_password }}{% endif %}">
-            </div>
-        </fieldset>
+        </details>
+
         {% if is_edit %}
         <div class="form-group">
             <label class="checkbox-label">
@@ -65,4 +81,64 @@
         </div>
     </form>
 </section>
+
+<script>
+(function () {
+    var testBtn = document.getElementById('test-connection-btn');
+    var resultDiv = document.getElementById('connection-result');
+    var csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+
+    testBtn.addEventListener('click', function () {
+        var host = document.getElementById('host').value.trim();
+        var username = document.getElementById('username').value.trim();
+        var password = document.getElementById('password').value.trim();
+
+        if (!host || !username || !password) {
+            resultDiv.style.display = 'block';
+            resultDiv.className = 'connection-result connection-fail';
+            resultDiv.textContent = 'Please fill in the URL, username, and password first.';
+            return;
+        }
+
+        testBtn.disabled = true;
+        testBtn.textContent = 'Testing\u2026';
+        resultDiv.style.display = 'block';
+        resultDiv.className = 'connection-result connection-pending';
+        resultDiv.textContent = 'Connecting to remote node\u2026';
+
+        var formData = new FormData();
+        formData.append('host', host);
+        formData.append('username', username);
+        formData.append('password', password);
+
+        fetch('{% url "admin_node_test" %}', {
+            method: 'POST',
+            headers: {'X-CSRFToken': csrfToken},
+            body: formData,
+        })
+        .then(function (resp) { return resp.json(); })
+        .then(function (data) {
+            testBtn.disabled = false;
+            testBtn.textContent = 'Test Connection';
+            if (data.ok) {
+                resultDiv.className = 'connection-result connection-ok';
+                resultDiv.textContent = 'Connection successful!';
+                var nameField = document.getElementById('display_name');
+                if (data.display_name_hint && !nameField.value.trim()) {
+                    nameField.value = data.display_name_hint;
+                }
+            } else {
+                resultDiv.className = 'connection-result connection-fail';
+                resultDiv.textContent = 'Connection failed: ' + (data.detail || 'Unknown error');
+            }
+        })
+        .catch(function () {
+            testBtn.disabled = false;
+            testBtn.textContent = 'Test Connection';
+            resultDiv.className = 'connection-result connection-fail';
+            resultDiv.textContent = 'Could not reach the test endpoint. Please try again.';
+        });
+    });
+})();
+</script>
 {% endblock %}

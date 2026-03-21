@@ -860,7 +860,78 @@ def admin_toggle_active(request, author_serial):
     return redirect("admin_authors_list")
 
 
-# ========== Admin Node Management (US 6.2) ==========
+# ========== Admin Node Management (US 6.2 / US 8.4) ==========
+
+
+def _test_remote_connection(host, username, password):
+    """
+    US 8.4 helper: attempt a GET to the remote node's authors endpoint.
+
+    Returns (ok: bool, info: str).  *info* is the auto-discovered node
+    display name on success, or an error description on failure.
+    """
+    import requests as http_lib
+    url = host.rstrip("/") + "/authors/?size=1"
+    try:
+        resp = http_lib.get(
+            url,
+            auth=(username, password),
+            headers={"Accept": "application/json"},
+            timeout=10,
+        )
+        if resp.status_code == 200:
+            try:
+                data = resp.json()
+                display_hint = ""
+                authors = data.get("authors", [])
+                if authors:
+                    first_host = (authors[0].get("host") or "").rstrip("/")
+                    if first_host:
+                        from urllib.parse import urlparse
+                        display_hint = urlparse(first_host).hostname or ""
+                return True, display_hint
+            except ValueError:
+                return True, ""
+        elif resp.status_code in (401, 403):
+            return False, "Authentication failed (HTTP {})".format(resp.status_code)
+        else:
+            return False, "Remote returned HTTP {}".format(resp.status_code)
+    except http_lib.ConnectionError:
+        return False, "Could not connect to host"
+    except http_lib.Timeout:
+        return False, "Connection timed out"
+    except http_lib.RequestException as exc:
+        return False, str(exc)
+
+
+@staff_required
+@require_http_methods(["POST"])
+def admin_node_test(request):
+    """
+    US 8.4: AJAX endpoint to test a remote node connection.
+
+    Accepts host, username, password via POST and returns a JSON
+    response indicating success/failure so the admin gets immediate
+    feedback without leaving the page.
+    """
+    from django.http import JsonResponse
+
+    host = request.POST.get("host", "").strip()
+    username = request.POST.get("username", "").strip()
+    password = request.POST.get("password", "").strip()
+
+    if not host or not username or not password:
+        return JsonResponse({"ok": False, "detail": "Host, username, and password are required."})
+
+    if not host.endswith("/"):
+        host += "/"
+
+    ok, info = _test_remote_connection(host, username, password)
+    return JsonResponse({
+        "ok": ok,
+        "detail": info if not ok else "Connection successful.",
+        "display_name_hint": info if ok else "",
+    })
 
 
 @staff_required
@@ -873,7 +944,13 @@ def admin_nodes_list(request):
 @staff_required
 @require_http_methods(["GET", "POST"])
 def admin_node_add(request):
-    """Add a new remote node."""
+    """
+    Add a new remote node.
+
+    US 8.4: Connect to remote nodes by entering only URL, username, and
+    password.  If display_name is left blank the view attempts to
+    auto-discover it from the remote node's API.
+    """
     if request.method == "POST":
         host = request.POST.get("host", "").strip()
         display_name = request.POST.get("display_name", "").strip()
@@ -883,10 +960,13 @@ def admin_node_add(request):
         our_password = request.POST.get("our_password", "").strip()
 
         if not host or not username or not password:
-            messages.error(request, "Host, username, and password are required.")
+            messages.error(request, "Host URL, username, and password are required.")
             return render(request, "admin/node_form.html", {
                 "node": None,
                 "is_edit": False,
+                "form_data": {"host": host, "display_name": display_name,
+                              "username": username, "our_username": our_username,
+                              "our_password": our_password},
             })
 
         if not host.endswith("/"):
@@ -897,7 +977,21 @@ def admin_node_add(request):
             return render(request, "admin/node_form.html", {
                 "node": None,
                 "is_edit": False,
+                "form_data": {"host": host, "display_name": display_name,
+                              "username": username, "our_username": our_username,
+                              "our_password": our_password},
             })
+
+        ok, info = _test_remote_connection(host, username, password)
+        if not ok:
+            messages.warning(
+                request,
+                f"Node added but connection test failed: {info}. "
+                "Please verify the URL and credentials.",
+            )
+        else:
+            if not display_name and info:
+                display_name = info
 
         Node.objects.create(
             host=host,
@@ -907,12 +1001,14 @@ def admin_node_add(request):
             our_username=our_username,
             our_password=our_password,
         )
-        messages.success(request, f"Node '{display_name or host}' added.")
+        if ok:
+            messages.success(request, f"Node '{display_name or host}' added and connection verified.")
         return redirect("admin_nodes_list")
 
     return render(request, "admin/node_form.html", {
         "node": None,
         "is_edit": False,
+        "form_data": {},
     })
 
 
