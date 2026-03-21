@@ -15,10 +15,23 @@ from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view as require_http_methods
 from rest_framework.response import Response
 
-from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
+from .authentication import _NodeUser
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, Node, are_friends
 from .utils import build_author_obj, build_entry_obj, build_comment_obj, build_like_obj, build_comment_like_obj
 
 User = get_user_model()
+
+
+def _is_authenticated_node(request):
+    """Return True if the request was authenticated via NodeBasicAuthentication."""
+    return isinstance(getattr(request, "user", None), _NodeUser)
+
+
+def _get_authenticated_node(request):
+    """Return the Node instance if authenticated via node auth, else None."""
+    if _is_authenticated_node(request):
+        return request.auth
+    return None
 
 
 def JsonResponse(data, status=200, **kwargs):
@@ -561,6 +574,7 @@ def inbox_post(request, author_serial):
     GET: list inbox items (placeholder — returns empty for now).
 
     US 8.5: RESTful interface for inter-node and alternate-client operations.
+    US 8.8: Reject requests from nodes without valid credentials.
     """
     author = get_object_or_404(Author, id=author_serial)
 
@@ -572,6 +586,19 @@ def inbox_post(request, author_serial):
             "author": build_author_obj(author, request),
             "items": [],
         })
+
+    # US 8.8: POST requires either a logged-in local user, staff, or valid node auth.
+    is_local_user = (
+        getattr(request, "user", None)
+        and hasattr(request.user, "is_authenticated")
+        and request.user.is_authenticated
+        and not _is_authenticated_node(request)
+    )
+    if not is_local_user and not _is_authenticated_node(request):
+        return JsonResponse(
+            {"detail": "Authentication required. Provide valid HTTP Basic Auth node credentials."},
+            status=401,
+        )
 
     try:
         body = json.loads(request.body or "{}")
