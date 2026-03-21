@@ -161,3 +161,91 @@ def fetch_single_remote_author(fqid):
         return None
     url = fqid.rstrip("/") + "/"
     return _make_request("GET", url, node)
+
+
+def send_entry_to_remote_inbox(entry_obj, remote_author):
+    """
+    POST a serialized entry object to a remote author's inbox.
+
+    US 2.2: When an author creates an entry, the node sends it to
+    remote followers/friends via their inbox endpoint.
+
+    Args:
+        entry_obj: dict — the fully serialized entry object (from build_entry_obj).
+        remote_author: Author model instance with remote_fqid set.
+
+    Returns:
+        True if the POST succeeded, False otherwise.
+    """
+    node = get_node_for_author(remote_author)
+    if node is None:
+        logger.warning(
+            "No active node for remote author %s — cannot deliver entry.",
+            remote_author.remote_fqid,
+        )
+        return False
+
+    inbox_url = remote_author.remote_fqid.rstrip("/") + "/inbox/"
+    result = _make_request("POST", inbox_url, node, json_data=entry_obj)
+    if result is not None:
+        logger.info("Delivered entry to %s", inbox_url)
+        return True
+    return False
+
+
+def send_entry_to_followers(entry, request):
+    """
+    Distribute an entry to the inboxes of all remote followers (or friends).
+
+    US 2.2: Public/Unlisted entries go to ALL followers.
+             Friends-only entries go to FRIENDS only (mutual follow).
+
+    This function is called after an entry is created or edited.
+    It only sends to *remote* followers — local followers already see
+    entries via their stream query.
+    """
+    from .models import Entry as EntryModel, Follow
+    from .utils import build_entry_obj
+
+    author = entry.author
+    visibility = entry.visibility
+
+    # Don't distribute deleted entries via this path
+    if visibility == EntryModel.VISIBILITY_DELETED:
+        return
+
+    # Build the full entry object once
+    entry_obj = build_entry_obj(entry, request, include_comments_likes=True)
+
+    # Determine which followers should receive this entry
+    if visibility in (EntryModel.VISIBILITY_PUBLIC, EntryModel.VISIBILITY_UNLISTED):
+        # All followers get public and unlisted entries
+        follower_ids = Follow.objects.filter(
+            following=author
+        ).values_list("follower_id", flat=True)
+    elif visibility == EntryModel.VISIBILITY_FRIENDS:
+        # Only mutual followers (friends) get friends-only entries
+        following_ids = set(
+            Follow.objects.filter(follower=author).values_list("following_id", flat=True)
+        )
+        follower_ids = (
+            Follow.objects.filter(following=author, follower_id__in=following_ids)
+            .values_list("follower_id", flat=True)
+        )
+    else:
+        return
+
+    # Fetch the remote followers and send to each
+    remote_followers = Author.objects.filter(
+        id__in=follower_ids,
+        remote_fqid__gt="",  # only remote authors (non-empty remote_fqid)
+    )
+
+    for follower in remote_followers:
+        try:
+            send_entry_to_remote_inbox(entry_obj, follower)
+        except Exception as exc:
+            logger.error(
+                "Failed to send entry %s to %s: %s",
+                entry.id, follower.remote_fqid, exc,
+            )

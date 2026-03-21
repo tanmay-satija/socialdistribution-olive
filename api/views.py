@@ -193,6 +193,9 @@ def author_entries_list(request, author_serial):
             contentType=content_type[:50],
             visibility=visibility,
         )
+        # US 2.2: distribute entry to remote followers/friends
+        from .remote import send_entry_to_followers
+        send_entry_to_followers(entry, request)
         return JsonResponse(build_entry_obj(entry, request), status=201)
 
 
@@ -239,6 +242,9 @@ def author_entry_detail(request, author_serial, entry_serial):
         if "visibility" in body and body["visibility"] in dict(Entry.VISIBILITY_CHOICES):
             entry.visibility = body["visibility"]
         entry.save()
+        # US 2.4: re-send edited entry to remote followers/friends
+        from .remote import send_entry_to_followers
+        send_entry_to_followers(entry, request)
         return JsonResponse(build_entry_obj(entry, request, include_comments_likes=True))
     if request.method == "DELETE":
         rejection = _reject_non_author_modification(request, author, "delete")
@@ -670,6 +676,58 @@ def inbox_post(request, author_serial):
         return JsonResponse(build_comment_obj(comment, request), status=201)
 
     if obj_type == "entry":
+        # US 2.2: store the incoming remote entry so the local author's
+        # stream can display it.
+        author_obj = body.get("author", {})
+        if isinstance(author_obj, dict) and author_obj.get("id"):
+            from .remote import get_or_create_remote_author
+            remote_author = get_or_create_remote_author(author_obj)
+        else:
+            remote_author = None
+
+        if remote_author is None:
+            return JsonResponse({"detail": "Entry author not resolvable."}, status=400)
+
+        # Extract entry fields from the incoming object
+        entry_fqid = body.get("id", "")
+        title = str(body.get("title", ""))[:255]
+        description = str(body.get("description", ""))[:500]
+        content = str(body.get("content", ""))
+        content_type = str(body.get("contentType", Entry.CONTENT_PLAIN))[:50]
+        visibility = str(body.get("visibility", Entry.VISIBILITY_PUBLIC))
+        if visibility not in dict(Entry.VISIBILITY_CHOICES):
+            visibility = Entry.VISIBILITY_PUBLIC
+
+        # Try to find an existing entry by FQID (for edits/updates)
+        # We store the remote FQID in the entry's title+author combo
+        # or use a dedicated lookup. For simplicity, use UUID from the
+        # remote FQID or generate a new one.
+        import uuid as uuid_mod
+        entry_serial = entry_fqid.rstrip("/").split("/")[-1] if entry_fqid else ""
+        try:
+            entry_uuid = uuid_mod.UUID(entry_serial)
+            # Try to update if it already exists
+            existing = Entry.objects.filter(id=entry_uuid, author=remote_author).first()
+            if existing:
+                existing.title = title
+                existing.description = description
+                existing.content = content
+                existing.contentType = content_type
+                existing.visibility = visibility
+                existing.save()
+                return JsonResponse({"detail": "Entry updated."}, status=200)
+        except (ValueError, AttributeError):
+            entry_uuid = uuid_mod.uuid4()
+
+        Entry.objects.create(
+            id=entry_uuid,
+            author=remote_author,
+            title=title,
+            description=description,
+            content=content,
+            contentType=content_type,
+            visibility=visibility,
+        )
         return JsonResponse({"detail": "Entry received."}, status=201)
 
     return JsonResponse({"detail": f"Unknown type: {obj_type}"}, status=400)
