@@ -439,6 +439,9 @@ def entry_edit(request, author_serial, entry_serial):
         if vis in dict(Entry.VISIBILITY_CHOICES):
             entry.visibility = vis
         entry.save()
+        # US 2.4: re-send edited entry to remote followers/friends
+        from .remote import send_entry_to_followers
+        send_entry_to_followers(entry, request)
         return redirect("web_profile", author_serial=str(author.id))
     return render(request, "entry_form.html", {
         "profile_author": author,

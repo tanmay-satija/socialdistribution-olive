@@ -8553,3 +8553,106 @@ class UserStory2_2RemoteEntryDistributionTests(TestCase):
         self.assertEqual(sent_data["author"]["type"], "author")
         self.assertIn("comments", sent_data)
         self.assertIn("likes", sent_data)
+
+
+# ---------------------------------------------------------------------------
+# US 2.4 — Re-send edited entries
+# ---------------------------------------------------------------------------
+
+class UserStory2_4ResendEditedEntryTests(TestCase):
+    """
+    US 2.4: As an author, I want my node to re-send entries I've edited to
+    everywhere they were already sent, so that people don't keep seeing the
+    old version.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(username="localuser", password="pass123")
+        self.author = Author.objects.create(
+            user=self.user,
+            displayName="Local Author",
+        )
+        self.node = Node.objects.create(
+            host="https://remote-node.example.com/api/",
+            display_name="Remote Node",
+            username="outuser",
+            password="outpass",
+            our_username="inuser",
+            our_password="inpass",
+            is_active=True,
+        )
+        self.remote_follower = Author.objects.create(
+            displayName="Remote Follower",
+            remote_fqid="https://remote-node.example.com/api/authors/aaa",
+            host="https://remote-node.example.com/api/",
+            user=None,
+        )
+        Follow.objects.create(follower=self.remote_follower, following=self.author)
+        # Create an entry to edit
+        self.entry = Entry.objects.create(
+            author=self.author,
+            title="Original Title",
+            content="Original content",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_api_put_resends_edited_entry(self, mock_request):
+        """Editing via API PUT re-sends the entry to remote followers."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="localuser", password="pass123")
+
+        response = self.client.put(
+            _api(f"/authors/{self.author.id}/entries/{self.entry.id}/"),
+            json.dumps({"title": "Updated Title", "content": "Updated content"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        # Should have sent the updated entry to the remote follower
+        self.assertEqual(mock_request.call_count, 1)
+        sent_data = mock_request.call_args.kwargs.get("json_data")
+        self.assertEqual(sent_data["title"], "Updated Title")
+        self.assertEqual(sent_data["content"], "Updated content")
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_web_ui_edit_resends_entry(self, mock_request):
+        """Editing via the web UI re-sends the entry to remote followers."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="localuser", password="pass123")
+
+        response = self.client.post(
+            reverse("web_entry_edit", kwargs={
+                "author_serial": str(self.author.id),
+                "entry_serial": str(self.entry.id),
+            }),
+            {
+                "title": "Web Updated",
+                "content": "Updated via browser",
+                "content_type": "text/plain",
+                "visibility": "PUBLIC",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(mock_request.call_count, 1)
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_resent_entry_contains_updated_fields(self, mock_request):
+        """The re-sent entry object contains the updated fields, not the old ones."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="localuser", password="pass123")
+
+        self.client.put(
+            _api(f"/authors/{self.author.id}/entries/{self.entry.id}/"),
+            json.dumps({
+                "title": "New Title",
+                "description": "New desc",
+                "content": "New content",
+            }),
+            content_type="application/json",
+        )
+        sent_data = mock_request.call_args.kwargs.get("json_data")
+        self.assertEqual(sent_data["title"], "New Title")
+        self.assertEqual(sent_data["description"], "New desc")
+        self.assertEqual(sent_data["content"], "New content")
+        self.assertEqual(sent_data["type"], "entry")

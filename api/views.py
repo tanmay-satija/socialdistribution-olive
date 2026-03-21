@@ -242,6 +242,9 @@ def author_entry_detail(request, author_serial, entry_serial):
         if "visibility" in body and body["visibility"] in dict(Entry.VISIBILITY_CHOICES):
             entry.visibility = body["visibility"]
         entry.save()
+        # US 2.4: re-send edited entry to remote followers/friends
+        from .remote import send_entry_to_followers
+        send_entry_to_followers(entry, request)
         return JsonResponse(build_entry_obj(entry, request, include_comments_likes=True))
     if request.method == "DELETE":
         rejection = _reject_non_author_modification(request, author, "delete")
