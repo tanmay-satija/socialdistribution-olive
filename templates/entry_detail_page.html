@@ -69,10 +69,15 @@
     {% if comments %}
       {% for c in comments %}
       <article class="comment">
-        <p class="meta">
-          {{ c.author.displayName|default:c.author.id }}
-          · {{ c.published|date:"Y-m-d H:i" }}
-        </p>
+        <div class="comment-header">
+          {% if c.author.profileImage %}
+          <img src="{{ c.author.profileImage }}" alt="" class="comment-avatar">
+          {% endif %}
+          <p class="meta" style="margin:0">
+            <a href="{% url 'web_profile' author_serial=c.author.id %}">{{ c.author.displayName|default:c.author.id }}</a>
+            · {{ c.published|date:"Y-m-d H:i" }}
+          </p>
+        </div>
         <div class="comment-body">
           {{ c.comment|linebreaks }}
         </div>

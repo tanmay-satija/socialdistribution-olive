@@ -14,10 +14,13 @@ from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
 from django.core.paginator import Paginator
+from django.http import HttpResponseForbidden
 from django.shortcuts import render, redirect, get_object_or_404
 from django.views.decorators.http import require_http_methods
 
 from django.db.models import Count, Q
+
+from functools import wraps
 
 from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
 
@@ -546,8 +549,30 @@ def follow_requests_view(request):
     pending = FollowRequest.objects.filter(
         object=me, status=FollowRequest.STATUS_PENDING,
     ).select_related("actor")
+
+    suggested = []
+    if not pending.exists():
+        following_ids = set(
+            Follow.objects.filter(follower=me).values_list("following_id", flat=True)
+        )
+        suggested = Author.objects.exclude(
+            pk=me.pk,
+        ).exclude(
+            pk__in=following_ids,
+        ).filter(
+            user__is_active=True,
+        ).order_by("?")[:5]
+        my_pending_ids = set(
+            FollowRequest.objects.filter(
+                actor=me, status=FollowRequest.STATUS_PENDING,
+            ).values_list("object_id", flat=True)
+        )
+        for a in suggested:
+            a.has_pending_request = a.pk in my_pending_ids
+
     return render(request, "follow_requests.html", {
         "pending_requests": pending,
+        "suggested_authors": suggested,
     })
 
 
@@ -592,3 +617,87 @@ def my_stream(request):
         "paginator": paginator,
         "my_author": me,
     })
+
+
+# ========== Custom Admin Panel ==========
+
+
+def staff_required(view_func):
+    @wraps(view_func)
+    @login_required
+    def _wrapped(request, *args, **kwargs):
+        if not request.user.is_staff:
+            return HttpResponseForbidden("Staff access required.")
+        return view_func(request, *args, **kwargs)
+    return _wrapped
+
+
+@staff_required
+def admin_dashboard(request):
+    pending_signups = User.objects.filter(is_active=False, is_staff=False).count()
+    total_authors = Author.objects.count()
+    total_entries = Entry.objects.exclude(visibility=Entry.VISIBILITY_DELETED).count()
+    total_users = User.objects.count()
+    return render(request, "admin/dashboard.html", {
+        "pending_signups": pending_signups,
+        "total_authors": total_authors,
+        "total_entries": total_entries,
+        "total_users": total_users,
+    })
+
+
+@staff_required
+def admin_authors_list(request):
+    search = request.GET.get("q", "").strip()
+    qs = Author.objects.select_related("user").all()
+    if search:
+        qs = qs.filter(
+            Q(displayName__icontains=search)
+            | Q(user__username__icontains=search)
+        )
+    authors = qs.order_by("displayName")
+    return render(request, "admin/authors_list.html", {
+        "authors": authors,
+        "search": search,
+    })
+
+
+@staff_required
+@require_http_methods(["GET", "POST"])
+def admin_author_edit(request, author_serial):
+    author = get_object_or_404(Author, id=author_serial)
+    if request.method == "POST":
+        action = request.POST.get("action", "")
+        if action == "delete":
+            name = author.displayName
+            if author.user:
+                author.user.delete()
+            author.delete()
+            messages.success(request, f"Author \"{name}\" deleted.")
+            return redirect("admin_authors_list")
+
+        author.displayName = request.POST.get("display_name", author.displayName)[:255]
+        author.description = request.POST.get("description", author.description)
+        author.github = request.POST.get("github", author.github)[:255]
+        author.profileImage = request.POST.get("profile_image", author.profileImage)[:512]
+        author.save()
+        messages.success(request, f"Author \"{author.displayName}\" updated.")
+        return redirect("admin_author_edit", author_serial=str(author.id))
+    return render(request, "admin/author_edit.html", {"author": author})
+
+
+@staff_required
+@require_http_methods(["POST"])
+def admin_toggle_active(request, author_serial):
+    author = get_object_or_404(Author, id=author_serial)
+    if author.user:
+        author.user.is_active = not author.user.is_active
+        author.user.save(update_fields=["is_active"])
+        status = "activated" if author.user.is_active else "deactivated"
+        messages.success(request, f"Author \"{author.displayName}\" {status}.")
+    else:
+        messages.error(request, "This author has no linked user account.")
+    next_url = request.POST.get("next", "")
+    if next_url and next_url.startswith("/"):
+        return redirect(next_url)
+    return redirect("admin_authors_list")

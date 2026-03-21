@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Manage Authors{% endblock %}
+{% block content %}
+<section class="admin-panel">
+    <h2>Manage Authors</h2>
+    <nav class="admin-nav">
+        <a href="{% url 'admin_dashboard' %}" class="btn btn-sm">Dashboard</a>
+        <a href="{% url 'admin_authors_list' %}" class="btn btn-sm active">Manage Authors</a>
+    </nav>
+
+    <form method="get" class="admin-search">
+        <input type="text" name="q" value="{{ search }}" placeholder="Search by name or username&hellip;">
+        <button type="submit" class="btn btn-sm">Search</button>
+        {% if search %}
+        <a href="{% url 'admin_authors_list' %}" class="btn btn-sm btn-secondary">Clear</a>
+        {% endif %}
+    </form>
+
+    {% if authors %}
+    <table class="admin-table">
+        <thead>
+            <tr>
+                <th>Author</th>
+                <th>Username</th>
+                <th>Status</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for author in authors %}
+            <tr>
+                <td class="author-cell">
+                    {% if author.profileImage %}
+                    <img src="{{ author.profileImage }}" alt="" class="admin-avatar">
+                    {% endif %}
+                    <a href="{% url 'web_profile' author_serial=author.id %}">{{ author.displayName }}</a>
+                </td>
+                <td>{{ author.user.username|default:"—" }}</td>
+                <td>
+                    {% if author.user %}
+                        {% if author.user.is_active %}
+                        <span class="badge badge-active">Active</span>
+                        {% else %}
+                        <span class="badge badge-inactive">Inactive</span>
+                        {% endif %}
+                        {% if author.user.is_staff %}
+                        <span class="badge badge-staff">Staff</span>
+                        {% endif %}
+                    {% else %}
+                        <span class="badge badge-inactive">No user</span>
+                    {% endif %}
+                </td>
+                <td class="actions-cell">
+                    <a href="{% url 'admin_author_edit' author_serial=author.id %}" class="btn btn-sm">Edit</a>
+                    {% if author.user and not author.user.is_staff %}
+                    <form method="post" action="{% url 'admin_toggle_active' author_serial=author.id %}" style="display:inline">
+                        {% csrf_token %}
+                        <input type="hidden" name="next" value="{% url 'admin_authors_list' %}{% if search %}?q={{ search }}{% endif %}">
+                        {% if author.user.is_active %}
+                        <button type="submit" class="btn btn-sm btn-danger">Deactivate</button>
+                        {% else %}
+                        <button type="submit" class="btn btn-sm btn-success">Activate</button>
+                        {% endif %}
+                    </form>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-state">No authors found{% if search %} matching "{{ search }}"{% endif %}.</p>
+    {% endif %}
+</section>
+{% endblock %}

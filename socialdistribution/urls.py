@@ -26,6 +26,10 @@ from api.views_web import (
     my_stream,
     signup,
     SocialLoginView,
+    admin_dashboard,
+    admin_authors_list,
+    admin_author_edit,
+    admin_toggle_active,
 )
 from django.contrib.auth.views import LogoutView
 
@@ -50,6 +54,10 @@ urlpatterns = [
     path("authors/<str:author_serial>/entries/<str:entry_serial>/edit/", entry_edit, name="web_entry_edit"),
     path("authors/<str:author_serial>/entries/<str:entry_serial>/delete/", entry_delete, name="web_entry_delete"),
     path("admin/", admin.site.urls),
+    path("admin-panel/", admin_dashboard, name="admin_dashboard"),
+    path("admin-panel/authors/", admin_authors_list, name="admin_authors_list"),
+    path("admin-panel/authors/<str:author_serial>/edit/", admin_author_edit, name="admin_author_edit"),
+    path("admin-panel/authors/<str:author_serial>/toggle-active/", admin_toggle_active, name="admin_toggle_active"),
     path("api-auth/", include("rest_framework.urls")),
     path("api/", include("api.urls")),
 ]
