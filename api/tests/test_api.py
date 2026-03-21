@@ -6648,7 +6648,11 @@ class UserStory6_2InboxRemoteFollowTests(TestCase):
             display_name="Remote",
             username="u",
             password="p",
+            our_username="remote_node",
+            our_password="remote_pass",
         )
+        creds = base64.b64encode(b"remote_node:remote_pass").decode()
+        self._node_auth = f"Basic {creds}"
 
     def _inbox_url(self):
         return _api(f"/authors/{self.local_author.id}/inbox/")
@@ -6674,6 +6678,7 @@ class UserStory6_2InboxRemoteFollowTests(TestCase):
             self._inbox_url(),
             data=json.dumps(payload),
             content_type="application/json",
+            HTTP_AUTHORIZATION=self._node_auth,
         )
         self.assertEqual(resp.status_code, 201)
         data = resp.json()
@@ -6719,6 +6724,7 @@ class UserStory6_2InboxRemoteFollowTests(TestCase):
             self._inbox_url(),
             data=json.dumps(payload),
             content_type="application/json",
+            HTTP_AUTHORIZATION=self._node_auth,
         )
         self.assertEqual(resp.status_code, 201)
 
@@ -6763,6 +6769,7 @@ class UserStory6_2InboxRemoteFollowTests(TestCase):
             self._inbox_url(),
             data=json.dumps(payload),
             content_type="application/json",
+            HTTP_AUTHORIZATION=self._node_auth,
         )
         self.assertEqual(resp.status_code, 201)
         fr = FollowRequest.objects.get(actor=remote, object=self.local_author)
@@ -6772,6 +6779,7 @@ class UserStory6_2InboxRemoteFollowTests(TestCase):
         """POST follow to inbox from a local actor still resolves correctly."""
         other_user = User.objects.create_user(username="other", password="pass123")
         other_author = Author.objects.create(user=other_user, displayName="Other")
+        self.client.login(username="other", password="pass123")
         payload = {
             "type": "follow",
             "actor": {
@@ -7787,3 +7795,262 @@ class UserStory8_4ConnectRemoteNodeTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Remote Node URL")
         self.assertContains(resp, "Test Connection")
+
+
+class UserStory8_8NodeAuthenticationTests(TestCase):
+    """
+    US 8.8: As a node admin, I can prevent nodes from connecting to my node
+    if they don't have a valid username and password.
+
+    Tests verify:
+    - Inbox POST with valid node Basic Auth succeeds.
+    - Inbox POST without credentials returns 401.
+    - Inbox POST with wrong credentials returns 401.
+    - Inbox POST with credentials for an inactive node returns 401.
+    - Inbox GET still works for logged-in local users (session auth).
+    - Inbox POST from logged-in local users still works (session auth).
+    - NodeBasicAuthentication class behaves correctly in isolation.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.local_user = User.objects.create_user(username="alice", password="pass123")
+        self.local_author = Author.objects.create(
+            user=self.local_user,
+            displayName="Alice",
+            host="http://testserver/api/",
+        )
+        self.other_user = User.objects.create_user(username="bob", password="pass123")
+        self.other_author = Author.objects.create(
+            user=self.other_user,
+            displayName="Bob",
+            host="http://testserver/api/",
+        )
+        self.node = Node.objects.create(
+            host="https://remote.example.com/api/",
+            display_name="Remote Node",
+            username="outbound_user",
+            password="outbound_pass",
+            our_username="inbound_user",
+            our_password="inbound_pass",
+            is_active=True,
+        )
+
+    def _inbox_url(self, author=None):
+        author = author or self.local_author
+        return _api(f"/authors/{author.id}/inbox/")
+
+    def _basic_auth_header(self, username, password):
+        creds = base64.b64encode(f"{username}:{password}".encode()).decode()
+        return f"Basic {creds}"
+
+    def _follow_payload(self, actor_author=None):
+        actor = actor_author or self.other_author
+        return json.dumps({
+            "type": "follow",
+            "actor": {
+                "type": "author",
+                "id": f"http://testserver/api/authors/{actor.id}/",
+                "displayName": actor.displayName,
+                "host": "http://testserver/api/",
+            },
+            "object": {
+                "type": "author",
+                "id": f"http://testserver/api/authors/{self.local_author.id}/",
+            },
+        })
+
+    # --- Authentication enforcement ---
+
+    def test_inbox_post_without_auth_returns_401(self):
+        """Inbox POST without any authentication is rejected with 401."""
+        self.client.logout()
+        resp = self.client.post(
+            self._inbox_url(),
+            data=self._follow_payload(),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 401)
+
+    def test_inbox_post_with_wrong_credentials_rejected(self):
+        """Inbox POST with invalid Basic Auth credentials is rejected (401 or 403)."""
+        self.client.logout()
+        resp = self.client.post(
+            self._inbox_url(),
+            data=self._follow_payload(),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self._basic_auth_header("wrong", "creds"),
+        )
+        self.assertIn(resp.status_code, [401, 403])
+
+    def test_inbox_post_with_valid_node_auth_succeeds(self):
+        """Inbox POST with correct node credentials succeeds."""
+        self.client.logout()
+        resp = self.client.post(
+            self._inbox_url(),
+            data=self._follow_payload(),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self._basic_auth_header("inbound_user", "inbound_pass"),
+        )
+        self.assertIn(resp.status_code, [200, 201])
+
+    def test_inbox_post_with_inactive_node_rejected(self):
+        """Inbox POST with credentials for an inactive node is rejected (401 or 403)."""
+        self.node.is_active = False
+        self.node.save()
+        self.client.logout()
+        resp = self.client.post(
+            self._inbox_url(),
+            data=self._follow_payload(),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self._basic_auth_header("inbound_user", "inbound_pass"),
+        )
+        self.assertIn(resp.status_code, [401, 403])
+
+    def test_inbox_post_with_outbound_creds_rejected(self):
+        """Using the outbound credentials (username/password) for inbound auth fails (401 or 403)."""
+        self.client.logout()
+        resp = self.client.post(
+            self._inbox_url(),
+            data=self._follow_payload(),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self._basic_auth_header("outbound_user", "outbound_pass"),
+        )
+        self.assertIn(resp.status_code, [401, 403])
+
+    # --- Local session auth still works ---
+
+    def test_inbox_get_with_session_auth_succeeds(self):
+        """Logged-in local user can still GET their inbox."""
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(self._inbox_url())
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["type"], "inbox")
+
+    def test_inbox_post_with_session_auth_succeeds(self):
+        """Logged-in local user can still POST to inbox."""
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.post(
+            self._inbox_url(),
+            data=self._follow_payload(),
+            content_type="application/json",
+        )
+        self.assertIn(resp.status_code, [200, 201])
+
+    # --- Node admin deactivation prevents access ---
+
+    def test_admin_can_deactivate_node_to_block_access(self):
+        """Admin deactivates a node; its credentials no longer work for inbox POST."""
+        self.node.is_active = True
+        self.node.save()
+        self.client.logout()
+        resp = self.client.post(
+            self._inbox_url(),
+            data=self._follow_payload(),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self._basic_auth_header("inbound_user", "inbound_pass"),
+        )
+        self.assertIn(resp.status_code, [200, 201])
+
+        self.node.is_active = False
+        self.node.save()
+        resp = self.client.post(
+            self._inbox_url(),
+            data=self._follow_payload(),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self._basic_auth_header("inbound_user", "inbound_pass"),
+        )
+        self.assertIn(resp.status_code, [401, 403])
+
+    # --- Multiple nodes with different credentials ---
+
+    def test_second_node_with_different_creds_works(self):
+        """A second node with its own credentials can authenticate."""
+        Node.objects.create(
+            host="https://other-remote.example.com/api/",
+            display_name="Other Remote",
+            username="ou",
+            password="op",
+            our_username="other_inbound",
+            our_password="other_pass",
+            is_active=True,
+        )
+        self.client.logout()
+        resp = self.client.post(
+            self._inbox_url(),
+            data=self._follow_payload(),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self._basic_auth_header("other_inbound", "other_pass"),
+        )
+        self.assertIn(resp.status_code, [200, 201])
+
+    # --- Django User Basic Auth still works ---
+
+    def test_inbox_post_with_django_user_basic_auth(self):
+        """Inbox POST with Django user's Basic Auth credentials works."""
+        self.client.logout()
+        resp = self.client.post(
+            self._inbox_url(),
+            data=self._follow_payload(),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self._basic_auth_header("alice", "pass123"),
+        )
+        self.assertIn(resp.status_code, [200, 201])
+
+    # --- NodeBasicAuthentication unit tests ---
+
+    def test_auth_class_returns_none_without_header(self):
+        """NodeBasicAuthentication returns None when no Authorization header present."""
+        from api.authentication import NodeBasicAuthentication
+        from django.test import RequestFactory
+        factory = RequestFactory()
+        request = factory.get("/fake/")
+        auth = NodeBasicAuthentication()
+        result = auth.authenticate(request)
+        self.assertIsNone(result)
+
+    def test_auth_class_returns_none_for_bearer_token(self):
+        """NodeBasicAuthentication ignores non-Basic auth headers."""
+        from api.authentication import NodeBasicAuthentication
+        from django.test import RequestFactory
+        factory = RequestFactory()
+        request = factory.get("/fake/", HTTP_AUTHORIZATION="Bearer sometoken")
+        auth = NodeBasicAuthentication()
+        result = auth.authenticate(request)
+        self.assertIsNone(result)
+
+    def test_auth_class_returns_node_user_for_valid_creds(self):
+        """NodeBasicAuthentication returns (_NodeUser, node) for valid node creds."""
+        from api.authentication import NodeBasicAuthentication, _NodeUser
+        from django.test import RequestFactory
+        factory = RequestFactory()
+        creds = base64.b64encode(b"inbound_user:inbound_pass").decode()
+        request = factory.get("/fake/", HTTP_AUTHORIZATION=f"Basic {creds}")
+        auth = NodeBasicAuthentication()
+        result = auth.authenticate(request)
+        self.assertIsNotNone(result)
+        user, node = result
+        self.assertIsInstance(user, _NodeUser)
+        self.assertEqual(node.pk, self.node.pk)
+        self.assertTrue(user.is_authenticated)
+
+    def test_auth_class_returns_none_for_invalid_creds(self):
+        """NodeBasicAuthentication returns None for invalid creds."""
+        from api.authentication import NodeBasicAuthentication
+        from django.test import RequestFactory
+        factory = RequestFactory()
+        creds = base64.b64encode(b"wrong:wrong").decode()
+        request = factory.get("/fake/", HTTP_AUTHORIZATION=f"Basic {creds}")
+        auth = NodeBasicAuthentication()
+        result = auth.authenticate(request)
+        self.assertIsNone(result)
+
+    def test_auth_class_returns_none_for_malformed_header(self):
+        """NodeBasicAuthentication returns None for malformed Basic header."""
+        from api.authentication import NodeBasicAuthentication
+        from django.test import RequestFactory
+        factory = RequestFactory()
+        request = factory.get("/fake/", HTTP_AUTHORIZATION="Basic notbase64!!!!")
+        auth = NodeBasicAuthentication()
+        result = auth.authenticate(request)
+        self.assertIsNone(result)
