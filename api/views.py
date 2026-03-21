@@ -330,10 +330,11 @@ def _extract_author_serial_from_fqid(fqid):
 
 def _resolve_local_author_from_fqid(fqid):
     """Return local Author for the given FQID, or None."""
+    from django.core.exceptions import ValidationError
     serial = _extract_author_serial_from_fqid(fqid)
     try:
         return Author.objects.get(id=serial)
-    except (Author.DoesNotExist, ValueError):
+    except (Author.DoesNotExist, ValueError, ValidationError):
         return None
 
 
