@@ -9,6 +9,17 @@ from .models import Comment, Follow, Like, CommentLike
 
 def build_author_obj(author, request):
     """Build author dict for API (id, host, displayName, github, profileImage, web)."""
+    if author.remote_fqid:
+        remote_web = author.remote_fqid.replace("/api/", "/").rstrip("/") + "/"
+        return {
+            "type": "author",
+            "id": author.remote_fqid,
+            "host": author.host or "",
+            "displayName": author.displayName or str(author.id),
+            "github": author.github or "",
+            "profileImage": author.profileImage or "",
+            "web": remote_web,
+        }
     base = request.build_absolute_uri("/").rstrip("/")
     api_base = request.build_absolute_uri("/api/").rstrip("/")
     author_serial = str(author.id)

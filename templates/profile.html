@@ -7,12 +7,17 @@
     <img src="{{ profile_author.profileImage }}" alt="" class="profile-image" width="80" height="80">
     {% endif %}
     <h2>{{ profile_author.displayName|default:profile_author.id }}</h2>
+    {% if is_remote %}
+    <span class="badge badge-remote">Remote Author</span>
+    <p class="meta">Host: <code>{{ profile_author.host }}</code></p>
+    {% endif %}
     {% if profile_author.description %}
     <p class="profile-description">{{ profile_author.description }}</p>
     {% endif %}
     {% if profile_author.github %}
     <p>GitHub: <a href="{{ profile_author.github }}" rel="noopener">{{ profile_author.github }}</a></p>
     {% endif %}
+    {% if not is_remote %}
     <p class="meta">Author ID: <code>{{ profile_author.id }}</code></p>
     <p class="follow-stats">
         <a href="{% url 'web_followers_list' author_serial=profile_author.id %}">{{ followers_count }} follower{{ followers_count|pluralize }}</a>
@@ -21,6 +26,7 @@
         &middot;
         <a href="{% url 'web_friends_list' author_serial=profile_author.id %}" class="friends-count">{{ friends_count }} friend{{ friends_count|pluralize }}</a>
     </p>
+    {% endif %}
     {% if is_friend %}
     <p class="friends-badge">Friends</p>
     {% endif %}
@@ -60,6 +66,30 @@
     {% endif %}
 </div>
 <section class="entries">
+    {% if is_remote and remote_entries %}
+    <h3>Entries from this remote author</h3>
+    {% for re in remote_entries %}
+    <article class="entry remote-entry">
+        <div class="entry-header">
+            <h4>
+                {% if re.entry_url %}
+                <a href="{{ re.entry_url }}" target="_blank" rel="noopener">{{ re.title|default:"(no title)" }}</a>
+                {% else %}
+                {{ re.title|default:"(no title)" }}
+                {% endif %}
+            </h4>
+        </div>
+        <p class="meta">{{ re.contentType }} · {{ re.published|truncatechars:19 }} · {{ re.visibility }}</p>
+        {% if re.contentType == "text/markdown" %}
+        <div class="entry-content markdown">{{ re.content|markdown_to_html }}</div>
+        {% else %}
+        <div class="entry-content">{{ re.content|linebreaks }}</div>
+        {% endif %}
+    </article>
+    {% endfor %}
+    {% elif is_remote %}
+    <p class="entries-empty">No entries available from this remote author.</p>
+    {% else %}
     <h3>{% if can_edit %}Your entries{% elif is_friend %}Entries{% else %}Public entries{% endif %}</h3>
     {% for entry in entries %}
     <article class="entry">
@@ -98,6 +128,7 @@
         {% endif %}
     </p>
     {% endfor %}
+    {% endif %}
 </section>
 <script>
 (function () {

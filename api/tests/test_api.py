@@ -12,7 +12,7 @@ from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from ..models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
+from ..models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, Node, are_friends
 
 User = get_user_model()
 
@@ -6253,3 +6253,1101 @@ class UserStory8_5RESTfulInterfaceTests(TestCase):
         """Inbox does not return 501."""
         resp = self.client.get(_api(f"/authors/{self.author_a.id}/inbox/"))
         self.assertNotEqual(resp.status_code, 501)
+
+
+# ===========================================================================
+# US 6.2: Follow Remote Authors
+# ===========================================================================
+
+
+class UserStory6_2FollowRemoteAuthorsModelTests(TestCase):
+    """
+    US 6.2: Model-level tests for Node, remote Author stubs, and the
+    remote utility functions.
+
+    Tests cover:
+    - Node model CRUD and uniqueness constraint
+    - Author.is_remote property
+    - get_or_create_remote_author (create, update, empty id)
+    - _get_node_for_host matching
+    - get_node_for_author for local vs remote authors
+    """
+
+    def setUp(self):
+        self.node = Node.objects.create(
+            host="https://remote-node.example.com/api/",
+            display_name="Remote Node",
+            username="outuser",
+            password="outpass",
+            our_username="inuser",
+            our_password="inpass",
+        )
+        self.local_user = User.objects.create_user(username="localuser", password="pass123")
+        self.local_author = Author.objects.create(
+            user=self.local_user,
+            displayName="Local Author",
+            host="http://testserver/api/",
+        )
+
+    # --- Node model ---
+
+    def test_node_creation(self):
+        """Node is created with all expected fields."""
+        self.assertEqual(self.node.host, "https://remote-node.example.com/api/")
+        self.assertEqual(self.node.display_name, "Remote Node")
+        self.assertEqual(self.node.username, "outuser")
+        self.assertEqual(self.node.password, "outpass")
+        self.assertTrue(self.node.is_active)
+
+    def test_node_str(self):
+        """Node __str__ returns display_name when set, else host."""
+        self.assertEqual(str(self.node), "Remote Node")
+        self.node.display_name = ""
+        self.node.save()
+        self.assertEqual(str(self.node), "https://remote-node.example.com/api/")
+
+    def test_node_host_unique(self):
+        """Cannot create two nodes with the same host."""
+        from django.db import IntegrityError
+        with self.assertRaises(IntegrityError):
+            Node.objects.create(
+                host="https://remote-node.example.com/api/",
+                username="x",
+                password="y",
+            )
+
+    def test_node_inactive_not_matched(self):
+        """Inactive node is not returned by _get_node_for_host."""
+        from api.remote import _get_node_for_host
+        self.node.is_active = False
+        self.node.save()
+        result = _get_node_for_host("https://remote-node.example.com/api/authors/abc/")
+        self.assertIsNone(result)
+
+    # --- Author.is_remote ---
+
+    def test_local_author_is_not_remote(self):
+        """Local author (with user, no remote_fqid) is_remote == False."""
+        self.assertFalse(self.local_author.is_remote)
+
+    def test_remote_author_is_remote(self):
+        """Author with remote_fqid set is_remote == True."""
+        remote = Author.objects.create(
+            displayName="Remote Guy",
+            remote_fqid="https://remote-node.example.com/api/authors/aaaa-bbbb/",
+            host="https://remote-node.example.com/api/",
+        )
+        self.assertTrue(remote.is_remote)
+
+    # --- get_or_create_remote_author ---
+
+    def test_get_or_create_remote_author_creates_new(self):
+        """Creates a new Author stub for a previously unseen remote author."""
+        from api.remote import get_or_create_remote_author
+        author_data = {
+            "id": "https://remote-node.example.com/api/authors/new-uuid/",
+            "displayName": "New Remote",
+            "github": "https://github.com/newremote",
+            "profileImage": "https://example.com/pic.png",
+            "host": "https://remote-node.example.com/api/",
+        }
+        author = get_or_create_remote_author(author_data)
+        self.assertIsNotNone(author)
+        self.assertEqual(author.displayName, "New Remote")
+        self.assertEqual(author.remote_fqid, "https://remote-node.example.com/api/authors/new-uuid")
+        self.assertTrue(author.is_remote)
+        self.assertIsNone(author.user)
+
+    def test_get_or_create_remote_author_updates_existing(self):
+        """Updates an existing remote Author stub if FQID matches."""
+        from api.remote import get_or_create_remote_author
+        existing = Author.objects.create(
+            displayName="Old Name",
+            remote_fqid="https://remote-node.example.com/api/authors/existing-uuid",
+            host="https://remote-node.example.com/api/",
+        )
+        author_data = {
+            "id": "https://remote-node.example.com/api/authors/existing-uuid/",
+            "displayName": "Updated Name",
+            "github": "",
+            "profileImage": "",
+            "host": "https://remote-node.example.com/api/",
+        }
+        author = get_or_create_remote_author(author_data)
+        self.assertEqual(author.pk, existing.pk)
+        self.assertEqual(author.displayName, "Updated Name")
+
+    def test_get_or_create_remote_author_empty_id_returns_none(self):
+        """Returns None when author data has no id."""
+        from api.remote import get_or_create_remote_author
+        self.assertIsNone(get_or_create_remote_author({"id": ""}))
+        self.assertIsNone(get_or_create_remote_author({}))
+
+    # --- _get_node_for_host ---
+
+    def test_get_node_for_host_matches(self):
+        """Matches a Node when the URL starts with the node host."""
+        from api.remote import _get_node_for_host
+        result = _get_node_for_host("https://remote-node.example.com/api/authors/abc/")
+        self.assertEqual(result, self.node)
+
+    def test_get_node_for_host_no_match(self):
+        """Returns None when no node matches the URL."""
+        from api.remote import _get_node_for_host
+        result = _get_node_for_host("https://other-node.example.com/api/authors/abc/")
+        self.assertIsNone(result)
+
+    def test_get_node_for_host_empty(self):
+        """Returns None for empty input."""
+        from api.remote import _get_node_for_host
+        self.assertIsNone(_get_node_for_host(""))
+        self.assertIsNone(_get_node_for_host(None))
+
+    # --- get_node_for_author ---
+
+    def test_get_node_for_author_local_returns_none(self):
+        """Local author (no remote_fqid) returns None."""
+        from api.remote import get_node_for_author
+        self.assertIsNone(get_node_for_author(self.local_author))
+
+    def test_get_node_for_author_remote_returns_node(self):
+        """Remote author with matching node returns the Node."""
+        from api.remote import get_node_for_author
+        remote = Author.objects.create(
+            displayName="R",
+            remote_fqid="https://remote-node.example.com/api/authors/xyz/",
+            host="https://remote-node.example.com/api/",
+        )
+        self.assertEqual(get_node_for_author(remote), self.node)
+
+
+class UserStory6_2RemoteUtilityTests(TestCase):
+    """
+    US 6.2: Tests for the remote HTTP utility functions using mocked requests.
+
+    Tests cover:
+    - fetch_remote_authors success and failure
+    - fetch_remote_author_entries success, failure, no node
+    - send_follow_to_remote_inbox success and failure
+    - fetch_single_remote_author success and no node
+    - _make_request error handling (HTTP error, non-JSON, timeout)
+    """
+
+    def setUp(self):
+        self.node = Node.objects.create(
+            host="https://remote.example.com/api/",
+            display_name="Test Remote",
+            username="user",
+            password="pass",
+        )
+        self.remote_author = Author.objects.create(
+            displayName="Remote Bob",
+            remote_fqid="https://remote.example.com/api/authors/bob-uuid",
+            host="https://remote.example.com/api/",
+        )
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_fetch_remote_authors_success(self, mock_req):
+        """fetch_remote_authors returns list of authors on success."""
+        mock_resp = unittest.mock.Mock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "type": "authors",
+            "authors": [
+                {"id": "https://remote.example.com/api/authors/a1/", "displayName": "Author 1"},
+                {"id": "https://remote.example.com/api/authors/a2/", "displayName": "Author 2"},
+            ],
+        }
+        mock_resp.raise_for_status = unittest.mock.Mock()
+        mock_req.return_value = mock_resp
+
+        from api.remote import fetch_remote_authors
+        authors = fetch_remote_authors(self.node)
+        self.assertEqual(len(authors), 2)
+        self.assertEqual(authors[0]["displayName"], "Author 1")
+        mock_req.assert_called_once()
+        call_args = mock_req.call_args
+        self.assertIn("authors/?size=100", call_args[0][1])
+        self.assertEqual(call_args[1]["auth"], ("user", "pass"))
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_fetch_remote_authors_failure_returns_empty(self, mock_req):
+        """fetch_remote_authors returns [] on network failure."""
+        import requests as req_lib
+        mock_req.side_effect = req_lib.ConnectionError("refused")
+
+        from api.remote import fetch_remote_authors
+        authors = fetch_remote_authors(self.node)
+        self.assertEqual(authors, [])
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_fetch_remote_author_entries_success(self, mock_req):
+        """fetch_remote_author_entries returns entry list on success."""
+        mock_resp = unittest.mock.Mock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "type": "entries",
+            "src": [
+                {"title": "Hello World", "content": "test", "visibility": "PUBLIC"},
+            ],
+        }
+        mock_resp.raise_for_status = unittest.mock.Mock()
+        mock_req.return_value = mock_resp
+
+        from api.remote import fetch_remote_author_entries
+        entries = fetch_remote_author_entries(self.remote_author, page=1, size=5)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["title"], "Hello World")
+
+    def test_fetch_remote_author_entries_no_node(self):
+        """fetch_remote_author_entries returns [] when no node matches."""
+        orphan = Author.objects.create(
+            displayName="Orphan",
+            remote_fqid="https://unknown-node.example.com/api/authors/x/",
+            host="https://unknown-node.example.com/api/",
+        )
+        from api.remote import fetch_remote_author_entries
+        self.assertEqual(fetch_remote_author_entries(orphan), [])
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_send_follow_to_remote_inbox_success(self, mock_req):
+        """send_follow_to_remote_inbox returns True on success."""
+        mock_resp = unittest.mock.Mock()
+        mock_resp.status_code = 201
+        mock_resp.json.return_value = {"type": "follow", "summary": "ok"}
+        mock_resp.raise_for_status = unittest.mock.Mock()
+        mock_req.return_value = mock_resp
+
+        local_user = User.objects.create_user(username="sender", password="pass123")
+        local_author = Author.objects.create(
+            user=local_user,
+            displayName="Sender",
+            host="http://testserver/api/",
+        )
+
+        from api.remote import send_follow_to_remote_inbox
+        from django.test import RequestFactory
+        factory = RequestFactory()
+        request = factory.get("/")
+        result = send_follow_to_remote_inbox(local_author, self.remote_author, request)
+        self.assertTrue(result)
+        call_args = mock_req.call_args
+        self.assertEqual(call_args[0][0], "POST")
+        self.assertIn("/inbox/", call_args[0][1])
+        sent_json = call_args[1]["json"]
+        self.assertEqual(sent_json["type"], "follow")
+        self.assertEqual(sent_json["actor"]["displayName"], "Sender")
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_send_follow_to_remote_inbox_failure(self, mock_req):
+        """send_follow_to_remote_inbox returns False on HTTP failure."""
+        import requests as req_lib
+        mock_req.side_effect = req_lib.ConnectionError("refused")
+
+        local_user = User.objects.create_user(username="sender2", password="pass123")
+        local_author = Author.objects.create(
+            user=local_user,
+            displayName="Sender2",
+            host="http://testserver/api/",
+        )
+
+        from api.remote import send_follow_to_remote_inbox
+        from django.test import RequestFactory
+        factory = RequestFactory()
+        request = factory.get("/")
+        result = send_follow_to_remote_inbox(local_author, self.remote_author, request)
+        self.assertFalse(result)
+
+    def test_send_follow_to_remote_inbox_no_node(self):
+        """send_follow_to_remote_inbox returns False when no node matches."""
+        orphan = Author.objects.create(
+            displayName="Orphan",
+            remote_fqid="https://unknown.example.com/api/authors/x/",
+        )
+        local_user = User.objects.create_user(username="sender3", password="pass123")
+        local_author = Author.objects.create(
+            user=local_user,
+            displayName="Sender3",
+        )
+        from api.remote import send_follow_to_remote_inbox
+        from django.test import RequestFactory
+        factory = RequestFactory()
+        request = factory.get("/")
+        result = send_follow_to_remote_inbox(local_author, orphan, request)
+        self.assertFalse(result)
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_fetch_single_remote_author_success(self, mock_req):
+        """fetch_single_remote_author returns author dict on success."""
+        mock_resp = unittest.mock.Mock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "type": "author",
+            "id": "https://remote.example.com/api/authors/bob-uuid/",
+            "displayName": "Remote Bob",
+        }
+        mock_resp.raise_for_status = unittest.mock.Mock()
+        mock_req.return_value = mock_resp
+
+        from api.remote import fetch_single_remote_author
+        data = fetch_single_remote_author("https://remote.example.com/api/authors/bob-uuid/")
+        self.assertIsNotNone(data)
+        self.assertEqual(data["displayName"], "Remote Bob")
+
+    def test_fetch_single_remote_author_no_node(self):
+        """fetch_single_remote_author returns None when no node matches."""
+        from api.remote import fetch_single_remote_author
+        self.assertIsNone(fetch_single_remote_author("https://unknown.example.com/api/authors/x/"))
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_make_request_http_error(self, mock_req):
+        """_make_request returns None on HTTP error status."""
+        import requests as req_lib
+        mock_resp = unittest.mock.Mock()
+        mock_resp.raise_for_status.side_effect = req_lib.HTTPError("500")
+        mock_req.return_value = mock_resp
+
+        from api.remote import _make_request
+        result = _make_request("GET", "https://remote.example.com/api/test/", self.node)
+        self.assertIsNone(result)
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_make_request_non_json_response(self, mock_req):
+        """_make_request returns None when response is not valid JSON."""
+        mock_resp = unittest.mock.Mock()
+        mock_resp.raise_for_status = unittest.mock.Mock()
+        mock_resp.json.side_effect = ValueError("not json")
+        mock_req.return_value = mock_resp
+
+        from api.remote import _make_request
+        result = _make_request("GET", "https://remote.example.com/api/test/", self.node)
+        self.assertIsNone(result)
+
+
+class UserStory6_2InboxRemoteFollowTests(TestCase):
+    """
+    US 6.2: Inbox POST handling for follow requests from remote actors.
+
+    Tests cover:
+    - Inbox creates a remote Author stub when actor FQID is unknown
+    - Inbox creates a FollowRequest for the remote actor
+    - Inbox re-uses an existing remote Author stub
+    - Inbox resets a DENIED follow request back to PENDING
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.local_user = User.objects.create_user(username="localauthor", password="pass123")
+        self.local_author = Author.objects.create(
+            user=self.local_user,
+            displayName="Local Author",
+            host="http://testserver/api/",
+        )
+        self.node = Node.objects.create(
+            host="https://remote.example.com/api/",
+            display_name="Remote",
+            username="u",
+            password="p",
+        )
+
+    def _inbox_url(self):
+        return _api(f"/authors/{self.local_author.id}/inbox/")
+
+    def test_inbox_follow_from_remote_actor_creates_stub(self):
+        """POST follow to inbox creates a remote Author stub when actor is unknown."""
+        payload = {
+            "type": "follow",
+            "actor": {
+                "type": "author",
+                "id": "https://remote.example.com/api/authors/remote-uuid-1/",
+                "displayName": "Remote Actor",
+                "host": "https://remote.example.com/api/",
+                "github": "",
+                "profileImage": "",
+            },
+            "object": {
+                "type": "author",
+                "id": f"http://testserver/api/authors/{self.local_author.id}/",
+            },
+        }
+        resp = self.client.post(
+            self._inbox_url(),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+        data = resp.json()
+        self.assertEqual(data["type"], "follow")
+
+        remote_author = Author.objects.filter(
+            remote_fqid="https://remote.example.com/api/authors/remote-uuid-1"
+        ).first()
+        self.assertIsNotNone(remote_author)
+        self.assertEqual(remote_author.displayName, "Remote Actor")
+        self.assertIsNone(remote_author.user)
+        self.assertTrue(remote_author.is_remote)
+
+        fr = FollowRequest.objects.filter(
+            actor=remote_author, object=self.local_author
+        ).first()
+        self.assertIsNotNone(fr)
+        self.assertEqual(fr.status, FollowRequest.STATUS_PENDING)
+
+    def test_inbox_follow_from_remote_reuses_existing_stub(self):
+        """POST follow to inbox reuses an existing remote Author stub."""
+        existing = Author.objects.create(
+            displayName="Old Name",
+            remote_fqid="https://remote.example.com/api/authors/existing-remote",
+            host="https://remote.example.com/api/",
+        )
+        payload = {
+            "type": "follow",
+            "actor": {
+                "type": "author",
+                "id": "https://remote.example.com/api/authors/existing-remote/",
+                "displayName": "Updated Name",
+                "host": "https://remote.example.com/api/",
+                "github": "",
+                "profileImage": "",
+            },
+            "object": {
+                "type": "author",
+                "id": f"http://testserver/api/authors/{self.local_author.id}/",
+            },
+        }
+        resp = self.client.post(
+            self._inbox_url(),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+
+        remote_author = Author.objects.get(pk=existing.pk)
+        self.assertEqual(remote_author.displayName, "Updated Name")
+
+        self.assertEqual(
+            FollowRequest.objects.filter(
+                actor=remote_author, object=self.local_author
+            ).count(),
+            1,
+        )
+
+    def test_inbox_follow_resets_denied_to_pending(self):
+        """POST follow to inbox resets a previously DENIED request to PENDING."""
+        remote = Author.objects.create(
+            displayName="Re-Requester",
+            remote_fqid="https://remote.example.com/api/authors/re-req",
+            host="https://remote.example.com/api/",
+        )
+        FollowRequest.objects.create(
+            actor=remote,
+            object=self.local_author,
+            status=FollowRequest.STATUS_DENIED,
+        )
+        payload = {
+            "type": "follow",
+            "actor": {
+                "type": "author",
+                "id": "https://remote.example.com/api/authors/re-req/",
+                "displayName": "Re-Requester",
+                "host": "https://remote.example.com/api/",
+                "github": "",
+                "profileImage": "",
+            },
+            "object": {
+                "type": "author",
+                "id": f"http://testserver/api/authors/{self.local_author.id}/",
+            },
+        }
+        resp = self.client.post(
+            self._inbox_url(),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+        fr = FollowRequest.objects.get(actor=remote, object=self.local_author)
+        self.assertEqual(fr.status, FollowRequest.STATUS_PENDING)
+
+    def test_inbox_follow_from_local_still_works(self):
+        """POST follow to inbox from a local actor still resolves correctly."""
+        other_user = User.objects.create_user(username="other", password="pass123")
+        other_author = Author.objects.create(user=other_user, displayName="Other")
+        payload = {
+            "type": "follow",
+            "actor": {
+                "type": "author",
+                "id": f"http://testserver/api/authors/{other_author.id}/",
+                "displayName": "Other",
+            },
+            "object": {
+                "type": "author",
+                "id": f"http://testserver/api/authors/{self.local_author.id}/",
+            },
+        }
+        resp = self.client.post(
+            self._inbox_url(),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+        self.assertTrue(
+            FollowRequest.objects.filter(
+                actor=other_author, object=self.local_author,
+                status=FollowRequest.STATUS_PENDING,
+            ).exists()
+        )
+
+
+class UserStory6_2APIRemoteAuthorResolutionTests(TestCase):
+    """
+    US 6.2: API endpoints (following_detail, follower_detail, friend_detail)
+    resolve remote authors by remote_fqid as a fallback.
+
+    Tests cover:
+    - following_detail GET resolves remote author by FQID
+    - follower_detail GET resolves remote author by FQID
+    - friend_detail GET resolves remote author by FQID
+    - following_detail DELETE unfollow works for remote authors
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(
+            user=self.user_a,
+            displayName="Alice",
+            host="http://testserver/api/",
+        )
+        self.remote_author = Author.objects.create(
+            displayName="Remote Bob",
+            remote_fqid="https://remote.example.com/api/authors/bob-uuid",
+            host="https://remote.example.com/api/",
+        )
+
+    def test_following_detail_get_resolves_remote_fqid(self):
+        """GET following detail resolves remote author via remote_fqid."""
+        Follow.objects.create(follower=self.author_a, following=self.remote_author)
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/following/"
+                 f"https://remote.example.com/api/authors/bob-uuid/")
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["displayName"], "Remote Bob")
+
+    def test_following_detail_get_404_when_not_following_remote(self):
+        """GET following detail returns 404 when not following a remote author."""
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/following/"
+                 f"https://remote.example.com/api/authors/bob-uuid/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_follower_detail_get_resolves_remote_fqid(self):
+        """GET follower detail resolves remote author via remote_fqid."""
+        Follow.objects.create(follower=self.remote_author, following=self.author_a)
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/followers/"
+                 f"https://remote.example.com/api/authors/bob-uuid/")
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["displayName"], "Remote Bob")
+
+    def test_friend_detail_get_resolves_remote_fqid(self):
+        """GET friend detail resolves remote author via remote_fqid."""
+        Follow.objects.create(follower=self.author_a, following=self.remote_author)
+        Follow.objects.create(follower=self.remote_author, following=self.author_a)
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/friends/"
+                 f"https://remote.example.com/api/authors/bob-uuid/")
+        )
+        self.assertEqual(resp.status_code, 200)
+
+    def test_friend_detail_404_not_mutual(self):
+        """GET friend detail returns 404 when remote follow is one-way."""
+        Follow.objects.create(follower=self.author_a, following=self.remote_author)
+        resp = self.client.get(
+            _api(f"/authors/{self.author_a.id}/friends/"
+                 f"https://remote.example.com/api/authors/bob-uuid/")
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_following_detail_delete_unfollows_remote_author(self):
+        """DELETE following detail unfollows a remote author."""
+        Follow.objects.create(follower=self.author_a, following=self.remote_author)
+        FollowRequest.objects.create(
+            actor=self.author_a, object=self.remote_author,
+            status=FollowRequest.STATUS_ACCEPTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.delete(
+            _api(f"/authors/{self.author_a.id}/following/"
+                 f"https://remote.example.com/api/authors/bob-uuid/")
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(
+            Follow.objects.filter(
+                follower=self.author_a, following=self.remote_author
+            ).exists()
+        )
+
+    def test_following_list_includes_remote_authors(self):
+        """GET following list includes remote authors the user follows."""
+        Follow.objects.create(follower=self.author_a, following=self.remote_author)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/following/"))
+        data = resp.json()
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["following"][0]["displayName"], "Remote Bob")
+
+    def test_followers_list_includes_remote_authors(self):
+        """GET followers list includes remote authors who follow the local user."""
+        Follow.objects.create(follower=self.remote_author, following=self.author_a)
+        resp = self.client.get(_api(f"/authors/{self.author_a.id}/followers/"))
+        data = resp.json()
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["followers"][0]["displayName"], "Remote Bob")
+
+
+class UserStory6_2BuildAuthorObjTests(TestCase):
+    """
+    US 6.2: build_author_obj serializes remote authors using their
+    canonical FQID instead of generating a local URL.
+    """
+
+    def setUp(self):
+        self.local_user = User.objects.create_user(username="local", password="pass123")
+        self.local_author = Author.objects.create(
+            user=self.local_user,
+            displayName="Local",
+            host="http://testserver/api/",
+        )
+        self.remote_author = Author.objects.create(
+            displayName="Remote",
+            remote_fqid="https://remote.example.com/api/authors/abc-123",
+            host="https://remote.example.com/api/",
+        )
+
+    def test_local_author_uses_local_url(self):
+        """build_author_obj for local author uses testserver-based URL."""
+        from api.utils import build_author_obj
+        from django.test import RequestFactory
+        factory = RequestFactory()
+        request = factory.get("/")
+        data = build_author_obj(self.local_author, request)
+        self.assertIn("testserver", data["id"])
+        self.assertNotIn("remote.example.com", data["id"])
+
+    def test_remote_author_uses_fqid(self):
+        """build_author_obj for remote author uses the remote_fqid as id."""
+        from api.utils import build_author_obj
+        from django.test import RequestFactory
+        factory = RequestFactory()
+        request = factory.get("/")
+        data = build_author_obj(self.remote_author, request)
+        self.assertEqual(data["id"], "https://remote.example.com/api/authors/abc-123")
+        self.assertEqual(data["host"], "https://remote.example.com/api/")
+        self.assertEqual(data["displayName"], "Remote")
+
+
+class UserStory6_2WebFollowRemoteAuthorTests(TestCase):
+    """
+    US 6.2: Web UI follow toggle sends a follow request to the remote
+    node's inbox when the target is a remote author.
+
+    Tests cover:
+    - follow_toggle creates FollowRequest for remote author
+    - follow_toggle calls send_follow_to_remote_inbox for remote author
+    - follow_toggle does NOT call remote inbox for local authors
+    - unfollow remote author works
+    - cancel_request for remote author works
+    - remote author profile page loads (200)
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(
+            user=self.user_a,
+            displayName="Alice",
+            host="http://testserver/api/",
+        )
+        self.node = Node.objects.create(
+            host="https://remote.example.com/api/",
+            display_name="Remote",
+            username="u",
+            password="p",
+        )
+        self.remote_author = Author.objects.create(
+            displayName="Remote Bob",
+            remote_fqid="https://remote.example.com/api/authors/bob-uuid",
+            host="https://remote.example.com/api/",
+        )
+
+    @unittest.mock.patch("api.remote.send_follow_to_remote_inbox")
+    def test_follow_toggle_sends_to_remote_inbox(self, mock_send):
+        """follow_toggle POSTs to remote inbox when following a remote author."""
+        mock_send.return_value = True
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": str(self.remote_author.id)}),
+            {"action": "follow"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(
+            FollowRequest.objects.filter(
+                actor=self.author_a, object=self.remote_author,
+                status=FollowRequest.STATUS_PENDING,
+            ).exists()
+        )
+        mock_send.assert_called_once()
+        call_args = mock_send.call_args[0]
+        self.assertEqual(call_args[0], self.author_a)
+        self.assertEqual(call_args[1], self.remote_author)
+
+    @unittest.mock.patch("api.remote.send_follow_to_remote_inbox")
+    def test_follow_toggle_does_not_call_remote_for_local(self, mock_send):
+        """follow_toggle does NOT call remote inbox for local authors."""
+        local_user_b = User.objects.create_user(username="bob", password="pass123")
+        local_author_b = Author.objects.create(user=local_user_b, displayName="Bob")
+        self.client.login(username="alice", password="pass123")
+        self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": str(local_author_b.id)}),
+            {"action": "follow"},
+        )
+        mock_send.assert_not_called()
+
+    def test_unfollow_remote_author(self):
+        """Unfollowing a remote author removes Follow and FollowRequest."""
+        Follow.objects.create(follower=self.author_a, following=self.remote_author)
+        FollowRequest.objects.create(
+            actor=self.author_a, object=self.remote_author,
+            status=FollowRequest.STATUS_ACCEPTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": str(self.remote_author.id)}),
+            {"action": "unfollow"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertFalse(
+            Follow.objects.filter(
+                follower=self.author_a, following=self.remote_author
+            ).exists()
+        )
+        self.assertFalse(
+            FollowRequest.objects.filter(
+                actor=self.author_a, object=self.remote_author
+            ).exists()
+        )
+
+    def test_cancel_request_remote_author(self):
+        """Cancelling a pending follow request for a remote author works."""
+        FollowRequest.objects.create(
+            actor=self.author_a, object=self.remote_author,
+            status=FollowRequest.STATUS_PENDING,
+        )
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.post(
+            reverse("web_follow_toggle", kwargs={"author_serial": str(self.remote_author.id)}),
+            {"action": "cancel_request"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertFalse(
+            FollowRequest.objects.filter(
+                actor=self.author_a, object=self.remote_author,
+                status=FollowRequest.STATUS_PENDING,
+            ).exists()
+        )
+
+    @unittest.mock.patch("api.remote.fetch_remote_author_entries", return_value=[])
+    def test_remote_author_profile_page_loads(self, mock_fetch):
+        """Remote author profile page returns 200."""
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(
+            reverse("web_profile", kwargs={"author_serial": str(self.remote_author.id)})
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Remote Bob")
+        self.assertContains(resp, "Remote Author")
+
+
+class UserStory6_2WebRemoteAuthorsDiscoveryTests(TestCase):
+    """
+    US 6.2: Remote authors discovery page tests.
+
+    Tests cover:
+    - Page requires authentication (redirect to login)
+    - Page loads and shows fetched remote authors
+    - Node filter parameter works
+    - Follow status (following / pending) is correctly annotated
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(
+            user=self.user_a,
+            displayName="Alice",
+            host="http://testserver/api/",
+        )
+        self.node = Node.objects.create(
+            host="https://remote.example.com/api/",
+            display_name="Remote Node",
+            username="u",
+            password="p",
+        )
+
+    def test_requires_authentication(self):
+        """Remote authors page redirects to login when not authenticated."""
+        resp = self.client.get(reverse("web_remote_authors"))
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("login", resp.url)
+
+    @unittest.mock.patch("api.remote.fetch_remote_authors")
+    @unittest.mock.patch("api.remote.get_or_create_remote_author")
+    def test_page_loads_with_remote_authors(self, mock_create, mock_fetch):
+        """Discovery page renders fetched remote authors."""
+        remote = Author.objects.create(
+            displayName="Remote Dan",
+            remote_fqid="https://remote.example.com/api/authors/dan/",
+            host="https://remote.example.com/api/",
+        )
+        mock_fetch.return_value = [
+            {"id": "https://remote.example.com/api/authors/dan/", "displayName": "Remote Dan"},
+        ]
+        mock_create.return_value = remote
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(reverse("web_remote_authors"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Remote Dan")
+
+    @unittest.mock.patch("api.remote.fetch_remote_authors")
+    @unittest.mock.patch("api.remote.get_or_create_remote_author")
+    def test_node_filter(self, mock_create, mock_fetch):
+        """Discovery page accepts a node filter parameter."""
+        mock_fetch.return_value = []
+        mock_create.return_value = None
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(reverse("web_remote_authors") + f"?node={self.node.id}")
+        self.assertEqual(resp.status_code, 200)
+        mock_fetch.assert_called_once_with(self.node)
+
+
+class UserStory6_2WebStreamRemoteEntriesTests(TestCase):
+    """
+    US 6.2: Stream page includes entries from followed remote authors.
+
+    Tests cover:
+    - Stream fetches remote entries when user follows remote authors
+    - Stream does not fetch remote entries when user follows no remote authors
+    - Remote entries are passed to the template context
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user_a = User.objects.create_user(username="alice", password="pass123")
+        self.author_a = Author.objects.create(
+            user=self.user_a,
+            displayName="Alice",
+            host="http://testserver/api/",
+        )
+        self.node = Node.objects.create(
+            host="https://remote.example.com/api/",
+            display_name="Remote",
+            username="u",
+            password="p",
+        )
+        self.remote_author = Author.objects.create(
+            displayName="Remote Eve",
+            remote_fqid="https://remote.example.com/api/authors/eve",
+            host="https://remote.example.com/api/",
+        )
+
+    @unittest.mock.patch("api.remote.fetch_remote_author_entries")
+    def test_stream_fetches_remote_entries(self, mock_fetch):
+        """Stream page fetches entries from followed remote authors."""
+        Follow.objects.create(follower=self.author_a, following=self.remote_author)
+        mock_fetch.return_value = [
+            {
+                "title": "Remote Post",
+                "content": "Hello from remote",
+                "contentType": "text/plain",
+                "published": "2026-03-21T12:00:00+00:00",
+                "visibility": "PUBLIC",
+                "author": {"displayName": "Remote Eve", "profileImage": ""},
+                "web": "https://remote.example.com/authors/eve/entries/123/",
+            },
+        ]
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(reverse("my_stream"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Remote Post")
+        self.assertContains(resp, "Remote Eve")
+        mock_fetch.assert_called_once()
+
+    @unittest.mock.patch("api.remote.fetch_remote_author_entries")
+    def test_stream_no_remote_when_not_following(self, mock_fetch):
+        """Stream does not call fetch_remote_author_entries when not following remote authors."""
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(reverse("my_stream"))
+        self.assertEqual(resp.status_code, 200)
+        mock_fetch.assert_not_called()
+
+    @unittest.mock.patch("api.remote.fetch_remote_author_entries")
+    def test_stream_remote_entries_in_context(self, mock_fetch):
+        """Stream passes remote_entries list in template context."""
+        Follow.objects.create(follower=self.author_a, following=self.remote_author)
+        mock_fetch.return_value = [
+            {
+                "title": "Entry 1",
+                "content": "body",
+                "contentType": "text/plain",
+                "published": "2026-03-21T10:00:00+00:00",
+                "visibility": "PUBLIC",
+                "author": {"displayName": "Remote Eve", "profileImage": ""},
+                "web": "",
+            },
+        ]
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(reverse("my_stream"))
+        remote_entries = resp.context["remote_entries"]
+        self.assertEqual(len(remote_entries), 1)
+        self.assertEqual(remote_entries[0]["title"], "Entry 1")
+        self.assertTrue(remote_entries[0]["is_remote"])
+
+
+class UserStory6_2AdminNodeManagementTests(TestCase):
+    """
+    US 6.2: Admin panel node management (list, add, edit, delete).
+
+    Tests cover:
+    - Non-staff cannot access node pages
+    - Admin can list nodes
+    - Admin can add a node
+    - Admin can edit a node
+    - Admin can delete a node
+    - Duplicate host is rejected
+    - Dashboard shows node count
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.admin_user = User.objects.create_user(
+            username="admin", password="admin123", is_staff=True,
+        )
+        self.regular_user = User.objects.create_user(username="regular", password="pass123")
+        Author.objects.create(user=self.admin_user, displayName="Admin")
+        Author.objects.create(user=self.regular_user, displayName="Regular")
+
+    def test_non_staff_cannot_access_nodes_list(self):
+        """Non-staff user is denied access to node list."""
+        self.client.login(username="regular", password="pass123")
+        resp = self.client.get(reverse("admin_nodes_list"))
+        self.assertEqual(resp.status_code, 403)
+
+    def test_admin_can_list_nodes(self):
+        """Admin can see the nodes list page."""
+        Node.objects.create(
+            host="https://example.com/api/",
+            display_name="Example",
+            username="u",
+            password="p",
+        )
+        self.client.login(username="admin", password="admin123")
+        resp = self.client.get(reverse("admin_nodes_list"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Example")
+
+    def test_admin_can_add_node(self):
+        """Admin can add a new remote node."""
+        self.client.login(username="admin", password="admin123")
+        resp = self.client.post(reverse("admin_node_add"), {
+            "host": "https://newnode.example.com/api/",
+            "display_name": "New Node",
+            "username": "outuser",
+            "password": "outpass",
+            "our_username": "",
+            "our_password": "",
+        })
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(Node.objects.filter(host="https://newnode.example.com/api/").exists())
+
+    def test_admin_add_node_appends_slash(self):
+        """Adding a node without trailing slash auto-appends it."""
+        self.client.login(username="admin", password="admin123")
+        self.client.post(reverse("admin_node_add"), {
+            "host": "https://noslash.example.com/api",
+            "display_name": "No Slash",
+            "username": "u",
+            "password": "p",
+            "our_username": "",
+            "our_password": "",
+        })
+        self.assertTrue(Node.objects.filter(host="https://noslash.example.com/api/").exists())
+
+    def test_admin_add_duplicate_host_rejected(self):
+        """Adding a node with a duplicate host shows an error."""
+        Node.objects.create(
+            host="https://dup.example.com/api/",
+            username="u",
+            password="p",
+        )
+        self.client.login(username="admin", password="admin123")
+        resp = self.client.post(reverse("admin_node_add"), {
+            "host": "https://dup.example.com/api/",
+            "display_name": "Dup",
+            "username": "u2",
+            "password": "p2",
+            "our_username": "",
+            "our_password": "",
+        })
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(Node.objects.filter(host="https://dup.example.com/api/").count(), 1)
+
+    def test_admin_can_edit_node(self):
+        """Admin can edit an existing node."""
+        node = Node.objects.create(
+            host="https://edit.example.com/api/",
+            display_name="Old Name",
+            username="u",
+            password="p",
+        )
+        self.client.login(username="admin", password="admin123")
+        resp = self.client.post(reverse("admin_node_edit", kwargs={"node_id": node.id}), {
+            "host": "https://edit.example.com/api/",
+            "display_name": "New Name",
+            "username": "u",
+            "password": "p",
+            "our_username": "",
+            "our_password": "",
+            "is_active": "on",
+        })
+        self.assertEqual(resp.status_code, 302)
+        node.refresh_from_db()
+        self.assertEqual(node.display_name, "New Name")
+
+    def test_admin_can_delete_node(self):
+        """Admin can delete a node."""
+        node = Node.objects.create(
+            host="https://delete.example.com/api/",
+            display_name="To Delete",
+            username="u",
+            password="p",
+        )
+        self.client.login(username="admin", password="admin123")
+        resp = self.client.post(reverse("admin_node_edit", kwargs={"node_id": node.id}), {
+            "action": "delete",
+        })
+        self.assertEqual(resp.status_code, 302)
+        self.assertFalse(Node.objects.filter(pk=node.pk).exists())
+
+    def test_admin_dashboard_shows_node_count(self):
+        """Admin dashboard shows the number of active nodes."""
+        Node.objects.create(
+            host="https://counted.example.com/api/",
+            username="u",
+            password="p",
+        )
+        self.client.login(username="admin", password="admin123")
+        resp = self.client.get(reverse("admin_dashboard"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Connected Nodes")

@@ -24,12 +24,16 @@ from api.views_web import (
     friends_list_view,
     follow_requests_view,
     my_stream,
+    remote_authors_view,
     signup,
     SocialLoginView,
     admin_dashboard,
     admin_authors_list,
     admin_author_edit,
     admin_toggle_active,
+    admin_nodes_list,
+    admin_node_add,
+    admin_node_edit,
 )
 from django.contrib.auth.views import LogoutView
 
@@ -38,6 +42,7 @@ urlpatterns = [
     path("public/", public_timeline, name="public_timeline"),
     path("stream/", my_stream, name="my_stream"),
     path("follow-requests/", follow_requests_view, name="web_follow_requests"),
+    path("remote-authors/", remote_authors_view, name="web_remote_authors"),
     path("login/", SocialLoginView.as_view(), name="login"),
     path("signup/", signup, name="signup"),
     path("logout/", LogoutView.as_view(), name="logout"),
@@ -58,6 +63,9 @@ urlpatterns = [
     path("admin-panel/authors/", admin_authors_list, name="admin_authors_list"),
     path("admin-panel/authors/<str:author_serial>/edit/", admin_author_edit, name="admin_author_edit"),
     path("admin-panel/authors/<str:author_serial>/toggle-active/", admin_toggle_active, name="admin_toggle_active"),
+    path("admin-panel/nodes/", admin_nodes_list, name="admin_nodes_list"),
+    path("admin-panel/nodes/add/", admin_node_add, name="admin_node_add"),
+    path("admin-panel/nodes/<int:node_id>/edit/", admin_node_edit, name="admin_node_edit"),
     path("api-auth/", include("rest_framework.urls")),
     path("api/", include("api.urls")),
 ]
