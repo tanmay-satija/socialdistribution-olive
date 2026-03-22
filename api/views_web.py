@@ -513,8 +513,13 @@ def follow_toggle(request, author_serial):
                 fr.save()
             if target.is_remote:
                 from .remote import send_follow_to_remote_inbox
-                ok = send_follow_to_remote_inbox(me, target, request)
-                if ok:
+                result = send_follow_to_remote_inbox(me, target, request)
+                if result == "accepted":
+                    fr.status = FollowRequest.STATUS_ACCEPTED
+                    fr.save()
+                    Follow.objects.get_or_create(follower=me, following=target)
+                    messages.success(request, f"You are now following {target.displayName}.")
+                elif result:
                     messages.success(request, f"Follow request sent to {target.displayName}.")
                 else:
                     messages.warning(

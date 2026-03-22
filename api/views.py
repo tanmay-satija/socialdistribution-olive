@@ -913,6 +913,18 @@ def inbox_post(request, author_serial):
         if not created and fr.status == FollowRequest.STATUS_DENIED:
             fr.status = FollowRequest.STATUS_PENDING
             fr.save()
+        if not created and fr.status == FollowRequest.STATUS_ACCEPTED:
+            already_following = Follow.objects.filter(follower=actor, following=author).exists()
+            if actor.is_remote and already_following:
+                from .remote import send_follow_acceptance_to_remote
+                send_follow_acceptance_to_remote(author, actor, request)
+            return JsonResponse({
+                "type": "follow",
+                "summary": f"{author.displayName} already accepted {actor.displayName}'s follow request",
+                "actor": build_author_obj(actor, request),
+                "object": build_author_obj(author, request),
+                "accepted": True,
+            }, status=200)
         return JsonResponse({
             "type": "follow",
             "summary": f"{actor.displayName} wants to follow {author.displayName}",

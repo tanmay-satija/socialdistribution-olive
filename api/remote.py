@@ -134,7 +134,10 @@ def send_follow_to_remote_inbox(local_author, remote_author, request):
     result = _make_request("POST", inbox_url, node, json_data=follow_obj)
     if result is None:
         logger.warning("Failed to send follow request to %s", inbox_url)
-    return result is not None
+        return False
+    if isinstance(result, dict) and result.get("accepted") is True:
+        return "accepted"
+    return True
 
 
 def send_follow_acceptance_to_remote(local_author, remote_actor, request):
