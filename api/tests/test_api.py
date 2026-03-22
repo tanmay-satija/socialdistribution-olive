@@ -8656,3 +8656,180 @@ class UserStory2_4ResendEditedEntryTests(TestCase):
         self.assertEqual(sent_data["description"], "New desc")
         self.assertEqual(sent_data["content"], "New content")
         self.assertEqual(sent_data["type"], "entry")
+
+
+# ── US 2.10: Re-send deleted entries to remote inboxes ──
+
+
+class UserStory2_10DeletedEntryResendTests(TestCase):
+    """
+    US 2.10: When an author deletes an entry, the node re-sends the entry
+    with visibility=DELETED to every remote inbox that originally received it,
+    so remote nodes can stop showing it.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(username="localuser", password="pass123")
+        self.author = Author.objects.create(user=self.user, displayName="Local Author")
+        self.node = Node.objects.create(
+            host="https://remote-node.example.com/api/",
+            username="outuser",
+            password="outpass",
+            our_username="inuser",
+            our_password="inpass",
+            is_active=True,
+        )
+        self.remote_follower = Author.objects.create(
+            displayName="Remote Follower",
+            remote_fqid="https://remote-node.example.com/api/authors/aaa",
+            host="https://remote-node.example.com/api/",
+            user=None,
+        )
+        Follow.objects.create(follower=self.remote_follower, following=self.author)
+        self.entry = Entry.objects.create(
+            author=self.author,
+            title="Public Entry",
+            content="Hello world",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_api_delete_resends_to_remote_inboxes(self, mock_request):
+        """Deleting via API sends the deleted entry to remote followers."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="localuser", password="pass123")
+
+        resp = self.client.delete(
+            _api(f"/authors/{self.author.id}/entries/{self.entry.id}/"),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(mock_request.call_count, 1)
+        sent_data = mock_request.call_args.kwargs.get("json_data")
+        self.assertEqual(sent_data["visibility"], "DELETED")
+        self.assertEqual(sent_data["type"], "entry")
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_web_delete_resends_to_remote_inboxes(self, mock_request):
+        """Deleting via web UI sends the deleted entry to remote followers."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="localuser", password="pass123")
+
+        resp = self.client.post(
+            reverse("web_entry_delete", kwargs={
+                "author_serial": str(self.author.id),
+                "entry_serial": str(self.entry.id),
+            }),
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(mock_request.call_count, 1)
+        sent_data = mock_request.call_args.kwargs.get("json_data")
+        self.assertEqual(sent_data["visibility"], "DELETED")
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_already_deleted_entry_not_resent(self, mock_request):
+        """Deleting an already-deleted entry does not send to remote inboxes."""
+        self.entry.visibility = Entry.VISIBILITY_DELETED
+        self.entry.save()
+        self.client.login(username="localuser", password="pass123")
+
+        resp = self.client.delete(
+            _api(f"/authors/{self.author.id}/entries/{self.entry.id}/"),
+        )
+        self.assertEqual(resp.status_code, 404)
+        mock_request.assert_not_called()
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_inbox_handles_deleted_entry_update(self, mock_request):
+        """
+        When a remote node sends an entry with visibility=DELETED to our
+        inbox, the local copy gets updated to DELETED.
+        """
+        remote_author = Author.objects.create(
+            displayName="Sender",
+            remote_fqid="https://remote-node.example.com/api/authors/bbb",
+            host="https://remote-node.example.com/api/",
+            user=None,
+        )
+        incoming_entry = Entry.objects.create(
+            author=remote_author,
+            title="Remote Entry",
+            content="Some content",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+
+        admin_user = User.objects.create_user(
+            username="admin", password="adminpass", is_staff=True,
+        )
+        self.client.login(username="admin", password="adminpass")
+
+        payload = {
+            "type": "entry",
+            "id": f"https://remote-node.example.com/api/authors/bbb/entries/{incoming_entry.id}",
+            "author": {
+                "id": "https://remote-node.example.com/api/authors/bbb",
+                "displayName": "Sender",
+                "host": "https://remote-node.example.com/api/",
+            },
+            "title": "Remote Entry",
+            "content": "Some content",
+            "contentType": "text/plain",
+            "visibility": "DELETED",
+        }
+        local_author = Author.objects.create(
+            user=admin_user, displayName="Admin Author",
+        )
+        resp = self.client.post(
+            _api(f"/authors/{local_author.id}/inbox/"),
+            json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertIn(resp.status_code, [200, 201])
+        incoming_entry.refresh_from_db()
+        self.assertEqual(incoming_entry.visibility, Entry.VISIBILITY_DELETED)
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_no_remote_followers_means_no_requests(self, mock_request):
+        """If the author has no remote followers, no outbound requests are made."""
+        Follow.objects.all().delete()
+        self.client.login(username="localuser", password="pass123")
+
+        self.client.delete(
+            _api(f"/authors/{self.author.id}/entries/{self.entry.id}/"),
+        )
+        mock_request.assert_not_called()
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_friends_only_deletion_only_sent_to_friends(self, mock_request):
+        """
+        Deleting a friends-only entry only sends to friends (mutual
+        followers), not to all followers.
+        """
+        mock_request.return_value = {"detail": "ok"}
+        # Make the entry friends-only
+        self.entry.visibility = Entry.VISIBILITY_FRIENDS
+        self.entry.save()
+
+        # remote_follower follows author but author does NOT follow back
+        # → not friends, should NOT receive the deletion
+        non_friend_remote = Author.objects.create(
+            displayName="Non-Friend Remote",
+            remote_fqid="https://remote-node.example.com/api/authors/ccc",
+            host="https://remote-node.example.com/api/",
+            user=None,
+        )
+        Follow.objects.create(follower=non_friend_remote, following=self.author)
+
+        # Make remote_follower a friend by adding mutual follow
+        Follow.objects.create(follower=self.author, following=self.remote_follower)
+
+        self.client.login(username="localuser", password="pass123")
+        resp = self.client.delete(
+            _api(f"/authors/{self.author.id}/entries/{self.entry.id}/"),
+        )
+        self.assertEqual(resp.status_code, 200)
+        # Only the friend (remote_follower) should receive it, not non_friend_remote
+        self.assertEqual(mock_request.call_count, 1)
+        called_url = mock_request.call_args.args[1]
+        self.assertIn("aaa", called_url)
+        self.assertNotIn("ccc", called_url)
