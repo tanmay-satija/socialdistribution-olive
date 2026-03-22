@@ -9404,3 +9404,144 @@ class UserStory8_6AdminAddNodesToShareTests(TestCase):
         resp = self.client.get(reverse("admin:api_node_changelist"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Listed Node")
+
+
+class UserStory8_7AdminRemoveNodesTests(TestCase):
+    """
+    US 8.7: As a node admin, I want to be able to remove nodes and stop
+    sharing with them.
+
+    Tests verify that a node admin can delete nodes or deactivate them
+    to stop sharing, and that inactive/deleted nodes are no longer used.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.admin_user = User.objects.create_superuser(
+            username="admin", password="adminpass123",
+        )
+
+    # ---- Admin can DELETE nodes ----
+
+    def test_admin_delete_node_via_admin_panel(self):
+        """Node admin can delete a node through the Django admin panel."""
+        node = Node.objects.create(
+            host="https://remove-me.example.com/api/",
+            display_name="Remove Me",
+            username="u", password="p",
+        )
+        node_pk = node.pk
+        self.client.login(username="admin", password="adminpass123")
+        resp = self.client.post(
+            reverse("admin:api_node_delete", args=[node_pk]),
+            {"post": "yes"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertFalse(Node.objects.filter(pk=node_pk).exists())
+
+    def test_deleted_node_gone_from_database(self):
+        """Deleted node no longer exists in the database."""
+        node = Node.objects.create(
+            host="https://gone.example.com/api/",
+            display_name="Gone Node",
+            username="u", password="p",
+        )
+        node_pk = node.pk
+        self.client.login(username="admin", password="adminpass123")
+        self.client.post(
+            reverse("admin:api_node_delete", args=[node_pk]),
+            {"post": "yes"},
+        )
+        self.assertFalse(Node.objects.filter(pk=node_pk).exists())
+
+    # ---- Admin can DEACTIVATE nodes (stop sharing) ----
+
+    def test_admin_deactivate_node(self):
+        """Node admin can deactivate a node to stop sharing."""
+        node = Node.objects.create(
+            host="https://deactivate.example.com/api/",
+            display_name="Deactivate Me",
+            username="u", password="p", is_active=True,
+        )
+        self.client.login(username="admin", password="adminpass123")
+        self.client.post(reverse("admin:api_node_change", args=[node.pk]), {
+            "host": "https://deactivate.example.com/api/",
+            "display_name": "Deactivate Me",
+            "username": "u",
+            "password": "p",
+            "our_username": "",
+            "our_password": "",
+        })
+        node.refresh_from_db()
+        self.assertFalse(node.is_active)
+
+    def test_deactivated_node_not_used_for_sharing(self):
+        """Inactive nodes are not returned by the remote node lookup."""
+        from api.remote import _get_node_for_host
+        Node.objects.create(
+            host="https://inactive.example.com/api/",
+            username="u", password="p", is_active=False,
+        )
+        result = _get_node_for_host("https://inactive.example.com/api/authors/123")
+        self.assertIsNone(result)
+
+    def test_active_node_is_used_for_sharing(self):
+        """Active nodes are returned by the remote node lookup."""
+        from api.remote import _get_node_for_host
+        Node.objects.create(
+            host="https://active.example.com/api/",
+            username="u", password="p", is_active=True,
+        )
+        result = _get_node_for_host("https://active.example.com/api/authors/123")
+        self.assertIsNotNone(result)
+
+    def test_reactivate_node_resumes_sharing(self):
+        """Admin can reactivate a node to resume sharing."""
+        from api.remote import _get_node_for_host
+        node = Node.objects.create(
+            host="https://resume.example.com/api/",
+            username="u", password="p", is_active=False,
+        )
+        self.assertIsNone(_get_node_for_host("https://resume.example.com/api/authors/1"))
+        node.is_active = True
+        node.save()
+        self.assertIsNotNone(_get_node_for_host("https://resume.example.com/api/authors/1"))
+
+    def test_deleted_node_not_used_for_sharing(self):
+        """Deleted nodes are not returned by the remote node lookup."""
+        from api.remote import _get_node_for_host
+        node = Node.objects.create(
+            host="https://deleted.example.com/api/",
+            username="u", password="p", is_active=True,
+        )
+        self.assertIsNotNone(_get_node_for_host("https://deleted.example.com/api/authors/1"))
+        node.delete()
+        self.assertIsNone(_get_node_for_host("https://deleted.example.com/api/authors/1"))
+
+    # ---- Non-admin cannot remove nodes ----
+
+    def test_non_admin_cannot_delete_node(self):
+        """Regular user cannot delete a node — it still exists after attempt."""
+        node = Node.objects.create(
+            host="https://protected.example.com/api/",
+            username="u", password="p",
+        )
+        User.objects.create_user(username="regular", password="pass123")
+        self.client.login(username="regular", password="pass123")
+        self.client.post(
+            reverse("admin:api_node_delete", args=[node.pk]),
+            {"post": "yes"},
+        )
+        self.assertTrue(Node.objects.filter(pk=node.pk).exists())
+
+    def test_anonymous_cannot_delete_node(self):
+        """Anonymous user cannot delete a node."""
+        node = Node.objects.create(
+            host="https://anon.example.com/api/",
+            username="u", password="p",
+        )
+        resp = self.client.post(
+            reverse("admin:api_node_delete", args=[node.pk]),
+            {"post": "yes"},
+        )
+        self.assertTrue(Node.objects.filter(pk=node.pk).exists())
