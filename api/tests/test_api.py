@@ -6255,6 +6255,187 @@ class UserStory8_5RESTfulInterfaceTests(TestCase):
         self.assertNotEqual(resp.status_code, 501)
 
 
+class UserStory8_16FullUrlIdentityTests(TestCase):
+    """
+    US 8.16: Remote API objects must be identified and resolved by their
+    full URL, not only by the final path segment.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.local_user = User.objects.create_user(username="fqid-local", password="pass123")
+        self.local_author = Author.objects.create(
+            user=self.local_user,
+            displayName="Local Owner",
+            host="http://testserver/api/",
+        )
+        self.local_entry = Entry.objects.create(
+            author=self.local_author,
+            title="Local Entry",
+            content="hello",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.remote_author_a = Author.objects.create(
+            displayName="Remote A",
+            host="https://node-a.example/api/",
+            remote_fqid="https://node-a.example/api/authors/alice",
+        )
+        self.remote_author_b = Author.objects.create(
+            displayName="Remote B",
+            host="https://node-b.example/api/",
+            remote_fqid="https://node-b.example/api/authors/bob",
+        )
+        self.client.login(username="fqid-local", password="pass123")
+
+    def test_remote_entry_lookup_uses_exact_fqid_for_non_uuid_ids(self):
+        """Two remote entries with the same trailing id stay distinguishable by full URL."""
+        entry_a = Entry.objects.create(
+            author=self.remote_author_a,
+            title="Entry From Node A",
+            content="A",
+            visibility=Entry.VISIBILITY_PUBLIC,
+            remote_fqid="https://node-a.example/api/authors/alice/entries/249",
+        )
+        Entry.objects.create(
+            author=self.remote_author_b,
+            title="Entry From Node B",
+            content="B",
+            visibility=Entry.VISIBILITY_PUBLIC,
+            remote_fqid="https://node-b.example/api/authors/bob/entries/249",
+        )
+
+        resp = self.client.get(_api(f"/entries/{entry_a.remote_fqid}/"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["title"], "Entry From Node A")
+        self.assertEqual(resp.json()["id"], entry_a.remote_fqid)
+
+    def test_foreign_entry_fqid_does_not_resolve_local_entry_with_same_serial(self):
+        """A foreign entry URL must not fall through to a local entry with the same ids."""
+        foreign_fqid = (
+            f"https://node-z.example/api/authors/{self.local_author.id}/entries/{self.local_entry.id}"
+        )
+        resp = self.client.get(_api(f"/entries/{foreign_fqid}/"))
+        self.assertEqual(resp.status_code, 404)
+
+    def test_remote_comment_lookup_uses_exact_fqid_for_non_uuid_ids(self):
+        """Two remote comments with the same trailing id stay distinguishable by full URL."""
+        comment_a = Comment.objects.create(
+            author=self.remote_author_a,
+            entry=self.local_entry,
+            comment="Comment from node A",
+            contentType=Entry.CONTENT_PLAIN,
+            remote_fqid="https://node-a.example/api/authors/alice/commented/130",
+        )
+        Comment.objects.create(
+            author=self.remote_author_b,
+            entry=self.local_entry,
+            comment="Comment from node B",
+            contentType=Entry.CONTENT_PLAIN,
+            remote_fqid="https://node-b.example/api/authors/bob/commented/130",
+        )
+
+        resp = self.client.get(_api(f"/commented/{comment_a.remote_fqid}/"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["comment"], "Comment from node A")
+        self.assertEqual(resp.json()["id"], comment_a.remote_fqid)
+
+    def test_foreign_comment_fqid_does_not_resolve_local_comment_with_same_serial(self):
+        """A foreign comment URL must not fall through to a local comment with the same ids."""
+        comment = Comment.objects.create(
+            author=self.local_author,
+            entry=self.local_entry,
+            comment="Local comment collision target",
+            contentType=Entry.CONTENT_PLAIN,
+        )
+        foreign_fqid = f"https://node-z.example/api/authors/{self.local_author.id}/commented/{comment.id}"
+        resp = self.client.get(_api(f"/commented/{foreign_fqid}/"))
+        self.assertEqual(resp.status_code, 404)
+
+    def test_remote_like_lookup_uses_exact_fqid_for_non_uuid_ids(self):
+        """Two remote likes with the same trailing id stay distinguishable by full URL."""
+        like_a = Like.objects.create(
+            author=self.remote_author_a,
+            entry=self.local_entry,
+            remote_fqid="https://node-a.example/api/authors/alice/liked/166",
+        )
+        Like.objects.create(
+            author=self.remote_author_b,
+            entry=self.local_entry,
+            remote_fqid="https://node-b.example/api/authors/bob/liked/166",
+        )
+
+        resp = self.client.get(_api(f"/liked/{like_a.remote_fqid}/"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["id"], like_a.remote_fqid)
+        self.assertEqual(resp.json()["author"]["displayName"], "Remote A")
+
+    def test_foreign_like_fqid_does_not_resolve_local_like_with_same_serial(self):
+        """A foreign like URL must not fall through to a local like with the same ids."""
+        like = Like.objects.create(
+            author=self.local_author,
+            entry=self.local_entry,
+        )
+        foreign_fqid = f"https://node-z.example/api/authors/{self.local_author.id}/liked/{like.id}"
+        resp = self.client.get(_api(f"/liked/{foreign_fqid}/"))
+        self.assertEqual(resp.status_code, 404)
+
+    def test_inbox_post_comment_stores_remote_comment_fqid(self):
+        """Inbox comment POST preserves the sender's canonical comment URL."""
+        payload = {
+            "type": "comment",
+            "id": "https://node-a.example/api/authors/alice/commented/ext-comment-1",
+            "author": {
+                "id": self.remote_author_a.remote_fqid,
+                "host": self.remote_author_a.host,
+                "displayName": self.remote_author_a.displayName,
+            },
+            "entry": f"http://testserver/api/authors/{self.local_author.id}/entries/{self.local_entry.id}",
+            "comment": "Remote inbox comment",
+            "contentType": "text/plain",
+        }
+
+        resp = self.client.post(
+            _api(f"/authors/{self.local_author.id}/inbox/"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+        stored = Comment.objects.get(comment="Remote inbox comment")
+        self.assertEqual(stored.remote_fqid, payload["id"])
+        self.assertEqual(resp.json()["id"], payload["id"])
+
+    def test_inbox_post_comment_like_stores_remote_like_fqid(self):
+        """Inbox like POST against a comment preserves the sender's canonical like URL."""
+        comment = Comment.objects.create(
+            author=self.local_author,
+            entry=self.local_entry,
+            comment="Local comment",
+            contentType=Entry.CONTENT_PLAIN,
+        )
+        comment_fqid = f"http://testserver/api/authors/{self.local_author.id}/commented/{comment.id}"
+        payload = {
+            "type": "like",
+            "id": "https://node-a.example/api/authors/alice/liked/ext-like-1",
+            "author": {
+                "id": self.remote_author_a.remote_fqid,
+                "host": self.remote_author_a.host,
+                "displayName": self.remote_author_a.displayName,
+            },
+            "object": comment_fqid,
+        }
+
+        resp = self.client.post(
+            _api(f"/authors/{self.local_author.id}/inbox/"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+        stored = CommentLike.objects.get(author=self.remote_author_a, comment=comment)
+        self.assertEqual(stored.remote_fqid, payload["id"])
+        self.assertEqual(resp.json()["id"], payload["id"])
+        self.assertEqual(resp.json()["object"], comment_fqid)
+
+
 # ===========================================================================
 # US 6.2: Follow Remote Authors
 # ===========================================================================
