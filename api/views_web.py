@@ -501,19 +501,30 @@ def follow_toggle(request, author_serial):
     me = _get_author_for_user(request.user)
     if me is None or me.pk == target.pk:
         return redirect("web_profile", author_serial=author_serial)
+    import logging
+    _follow_logger = logging.getLogger("api.follow_toggle")
+
     action = request.POST.get("action", "")
     if action == "follow":
-        if not Follow.objects.filter(follower=me, following=target).exists():
+        already_following = Follow.objects.filter(follower=me, following=target).exists()
+        _follow_logger.info(
+            "follow_toggle: me=%s target=%s (remote_fqid=%r, is_remote=%s) already_following=%s",
+            me.id, target.id, target.remote_fqid, target.is_remote, already_following,
+        )
+        if not already_following:
             fr, created = FollowRequest.objects.get_or_create(
                 actor=me, object=target,
                 defaults={"status": FollowRequest.STATUS_PENDING},
             )
+            _follow_logger.info("follow_toggle: FollowRequest created=%s status=%s", created, fr.status)
             if not created and fr.status == FollowRequest.STATUS_DENIED:
                 fr.status = FollowRequest.STATUS_PENDING
                 fr.save()
             if target.is_remote:
                 from .remote import send_follow_to_remote_inbox
+                _follow_logger.info("follow_toggle: calling send_follow_to_remote_inbox for %s", target.remote_fqid)
                 ok = send_follow_to_remote_inbox(me, target, request)
+                _follow_logger.info("follow_toggle: send_follow_to_remote_inbox returned %s", ok)
                 if ok:
                     messages.success(request, f"Follow request sent to {target.displayName}.")
                 else:
@@ -523,6 +534,7 @@ def follow_toggle(request, author_serial):
                         "It may be delivered when the node is reachable.",
                     )
             else:
+                _follow_logger.info("follow_toggle: target is LOCAL, not sending remote request")
                 messages.success(request, f"Follow request sent to {target.displayName}.")
     elif action == "unfollow":
         Follow.objects.filter(follower=me, following=target).delete()
