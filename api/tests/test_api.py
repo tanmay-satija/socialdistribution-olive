@@ -9545,3 +9545,144 @@ class UserStory8_7AdminRemoveNodesTests(TestCase):
             {"post": "yes"},
         )
         self.assertTrue(Node.objects.filter(pk=node.pk).exists())
+
+
+# ── US 8.10: Disable node-to-node interfaces ──
+
+
+class UserStory8_10DisableNodeInterfacesTests(TestCase):
+    """
+    US 8.10: As a node admin, I can disable the node to node interfaces for
+    connections that I no longer want, in case another node goes bad.
+
+    Tests verify that deactivating a node via is_active=False blocks both
+    inbound authentication and outbound requests.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.admin_user = User.objects.create_superuser(
+            username="admin", password="adminpass123",
+        )
+        self.local_user = User.objects.create_user(
+            username="localuser", password="pass123",
+        )
+        self.local_author = Author.objects.create(
+            displayName="Local Author", user=self.local_user,
+        )
+        self.node = Node.objects.create(
+            host="https://bad-node.example.com/api/",
+            display_name="Bad Node",
+            username="outbound_user",
+            password="outbound_pass",
+            our_username="inbound_user",
+            our_password="inbound_pass",
+            is_active=True,
+        )
+
+    def _node_auth(self, username="inbound_user", password="inbound_pass"):
+        return "Basic " + base64.b64encode(
+            f"{username}:{password}".encode()
+        ).decode()
+
+    def test_active_node_can_authenticate_inbound(self):
+        """Active node can POST to inbox with valid credentials."""
+        resp = self.client.post(
+            _api(f"/authors/{self.local_author.id}/inbox/"),
+            data=json.dumps({
+                "type": "follow",
+                "actor": {"type": "author",
+                          "id": "https://bad-node.example.com/api/authors/999",
+                          "host": "https://bad-node.example.com/api/",
+                          "displayName": "Remote Author"},
+                "object": {"type": "author",
+                          "id": f"http://testserver/api/authors/{self.local_author.id}/"},
+            }),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self._node_auth(),
+        )
+        self.assertIn(resp.status_code, [200, 201])
+
+    def test_deactivated_node_cannot_authenticate_inbound(self):
+        """After deactivating, inbound auth with same credentials is rejected."""
+        self.node.is_active = False
+        self.node.save()
+        resp = self.client.post(
+            _api(f"/authors/{self.local_author.id}/inbox/"),
+            data=json.dumps({
+                "type": "follow",
+                "actor": {"type": "author",
+                          "id": "https://bad-node.example.com/api/authors/999",
+                          "host": "https://bad-node.example.com/api/",
+                          "displayName": "Remote Author"},
+                "object": {"type": "author",
+                          "id": f"http://testserver/api/authors/{self.local_author.id}/"},
+            }),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self._node_auth(),
+        )
+        self.assertIn(resp.status_code, [401, 403])
+
+    def test_deactivated_node_not_used_for_outbound(self):
+        """Deactivated node is not returned by _get_node_for_host."""
+        from api.remote import _get_node_for_host
+        self.assertIsNotNone(_get_node_for_host("https://bad-node.example.com/api/authors/1"))
+        self.node.is_active = False
+        self.node.save()
+        self.assertIsNone(_get_node_for_host("https://bad-node.example.com/api/authors/1"))
+
+    def test_deactivated_node_not_used_by_get_node_for_author(self):
+        """get_node_for_author returns None for a deactivated node."""
+        from api.remote import get_node_for_author
+        remote_author = Author.objects.create(
+            displayName="Remote",
+            remote_fqid="https://bad-node.example.com/api/authors/888/",
+            host="https://bad-node.example.com/api/",
+        )
+        self.assertIsNotNone(get_node_for_author(remote_author))
+        self.node.is_active = False
+        self.node.save()
+        self.assertIsNone(get_node_for_author(remote_author))
+
+    def test_reactivated_node_works_again(self):
+        """After reactivating, the node works for both inbound and outbound."""
+        from api.remote import _get_node_for_host
+        self.node.is_active = False
+        self.node.save()
+        self.assertIsNone(_get_node_for_host("https://bad-node.example.com/api/authors/1"))
+        self.node.is_active = True
+        self.node.save()
+        self.assertIsNotNone(_get_node_for_host("https://bad-node.example.com/api/authors/1"))
+
+    def test_admin_can_deactivate_via_edit_form(self):
+        """Admin can deactivate a node via the edit form."""
+        self.client.login(username="admin", password="adminpass123")
+        resp = self.client.post(
+            reverse("admin_node_edit", args=[self.node.pk]),
+            {"host": self.node.host, "username": "outbound_user",
+             "password": "outbound_pass", "display_name": "Bad Node"},
+        )
+        self.node.refresh_from_db()
+        self.assertFalse(self.node.is_active)
+
+    @unittest.mock.patch("api.remote.requests.request")
+    def test_deactivated_node_entries_not_sent(self, mock_request):
+        """Entries are not sent to followers on a deactivated node."""
+        from api.remote import send_entry_to_followers
+        remote_follower = Author.objects.create(
+            displayName="Remote Follower",
+            remote_fqid="https://bad-node.example.com/api/authors/777/",
+            host="https://bad-node.example.com/api/",
+        )
+        Follow.objects.create(follower=remote_follower, following=self.local_author)
+        entry = Entry.objects.create(
+            author=self.local_author, title="Test", content="Hello",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.node.is_active = False
+        self.node.save()
+        from django.test import RequestFactory
+        factory = RequestFactory()
+        request = factory.get("/", SERVER_NAME="testserver")
+        send_entry_to_followers(entry, request)
+        mock_request.assert_not_called()
