@@ -513,8 +513,17 @@ def follow_toggle(request, author_serial):
                 fr.save()
             if target.is_remote:
                 from .remote import send_follow_to_remote_inbox
-                send_follow_to_remote_inbox(me, target, request)
-            messages.success(request, f"Follow request sent to {target.displayName}.")
+                ok = send_follow_to_remote_inbox(me, target, request)
+                if ok:
+                    messages.success(request, f"Follow request sent to {target.displayName}.")
+                else:
+                    messages.warning(
+                        request,
+                        f"Follow request saved locally but could not reach {target.displayName}'s node. "
+                        "It may be delivered when the node is reachable.",
+                    )
+            else:
+                messages.success(request, f"Follow request sent to {target.displayName}.")
     elif action == "unfollow":
         Follow.objects.filter(follower=me, following=target).delete()
         FollowRequest.objects.filter(actor=me, object=target).delete()
@@ -637,6 +646,14 @@ def follow_requests_view(request):
                 fr.status = FollowRequest.STATUS_ACCEPTED
                 fr.save()
                 Follow.objects.get_or_create(follower=actor, following=me)
+                if actor.is_remote:
+                    from .remote import send_follow_acceptance_to_remote
+                    ok = send_follow_acceptance_to_remote(me, actor, request)
+                    if not ok:
+                        messages.warning(
+                            request,
+                            f"Approved locally but failed to notify {actor.displayName}'s node.",
+                        )
                 messages.success(request, f"Approved follow request from {actor.displayName}.")
             elif decision == "deny":
                 fr.status = FollowRequest.STATUS_DENIED

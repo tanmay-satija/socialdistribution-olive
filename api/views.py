@@ -738,6 +738,9 @@ def follower_detail(request, author_serial, foreign_author_id):
         fr.status = FollowRequest.STATUS_ACCEPTED
         fr.save()
         Follow.objects.get_or_create(follower=other, following=author)
+        if other.is_remote:
+            from .remote import send_follow_acceptance_to_remote
+            send_follow_acceptance_to_remote(author, other, request)
         return JsonResponse(build_author_obj(other, request))
 
     if request.method == "DELETE":
@@ -859,6 +862,39 @@ def inbox_post(request, author_serial):
     obj_type = str(body.get("type", "")).lower()
 
     if obj_type == "follow":
+        is_acceptance = body.get("accepted", False) is True
+
+        if is_acceptance:
+            object_obj = body.get("object", {})
+            object_fqid = object_obj.get("id", "") if isinstance(object_obj, dict) else ""
+            target = _resolve_author_from_fqid(object_fqid, request=request)
+            if target is None and isinstance(object_obj, dict) and object_obj.get("id"):
+                from .remote import get_or_create_remote_author
+                target = get_or_create_remote_author(object_obj)
+            if target is None:
+                return JsonResponse({"detail": "Object author not found."}, status=404)
+
+            fr = FollowRequest.objects.filter(
+                actor=author, object=target, status=FollowRequest.STATUS_PENDING,
+            ).first()
+            if fr:
+                fr.status = FollowRequest.STATUS_ACCEPTED
+                fr.save()
+                Follow.objects.get_or_create(follower=author, following=target)
+            elif not Follow.objects.filter(follower=author, following=target).exists():
+                FollowRequest.objects.update_or_create(
+                    actor=author, object=target,
+                    defaults={"status": FollowRequest.STATUS_ACCEPTED},
+                )
+                Follow.objects.get_or_create(follower=author, following=target)
+
+            return JsonResponse({
+                "type": "follow",
+                "summary": f"{target.displayName} accepted {author.displayName}'s follow request",
+                "actor": build_author_obj(author, request),
+                "object": build_author_obj(target, request),
+            }, status=200)
+
         actor_obj = body.get("actor", {})
         actor_id = actor_obj.get("id", "") if isinstance(actor_obj, dict) else ""
         actor = _resolve_author_from_fqid(actor_id, request=request)

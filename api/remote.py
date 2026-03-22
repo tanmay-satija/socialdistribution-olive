@@ -132,7 +132,52 @@ def send_follow_to_remote_inbox(local_author, remote_author, request):
         },
     }
     result = _make_request("POST", inbox_url, node, json_data=follow_obj)
+    if result is None:
+        logger.warning("Failed to send follow request to %s", inbox_url)
     return result is not None
+
+
+def send_follow_acceptance_to_remote(local_author, remote_actor, request):
+    """
+    Notify a remote node that we accepted their author's follow request.
+
+    When remote_actor sent a follow request to local_author and local_author
+    accepted, this POSTs the acceptance to remote_actor's inbox so the
+    remote node can update its own state (mark the follow as accepted and
+    create the Follow record on their side).
+    """
+    node = get_node_for_author(remote_actor)
+    if node is None:
+        logger.warning(
+            "No active node for remote author %s — cannot send follow acceptance.",
+            remote_actor.remote_fqid,
+        )
+        return False
+
+    inbox_url = remote_actor.remote_fqid.rstrip("/") + "/inbox/"
+    from .utils import build_author_obj
+    local_author_obj = build_author_obj(local_author, request)
+
+    follow_obj = {
+        "type": "follow",
+        "summary": f"{local_author.displayName} accepted {remote_actor.displayName}'s follow request",
+        "actor": {
+            "type": "author",
+            "id": remote_actor.remote_fqid,
+            "host": remote_actor.host,
+            "displayName": remote_actor.displayName,
+            "github": remote_actor.github or "",
+            "profileImage": remote_actor.profileImage or "",
+        },
+        "object": local_author_obj,
+        "accepted": True,
+    }
+    result = _make_request("POST", inbox_url, node, json_data=follow_obj)
+    if result is not None:
+        logger.info("Sent follow acceptance to %s", inbox_url)
+        return True
+    logger.warning("Failed to send follow acceptance to %s", inbox_url)
+    return False
 
 
 def fetch_remote_author_entries(remote_author, page=1, size=10):
