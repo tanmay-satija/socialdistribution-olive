@@ -9206,3 +9206,201 @@ class UserStory5_2PushImagesToRemoteNodesTests(TestCase):
         self.assertEqual(len(results), 1)
         self.assertFalse(results[0]["is_image"])
         self.assertEqual(results[0]["image_url"], "")
+
+
+class UserStory8_6AdminAddNodesToShareTests(TestCase):
+    """
+    US 8.6: As a node admin, I want to be able to add nodes to share with.
+
+    Tests verify that a node admin can add, modify, and delete remote nodes
+    via the Django admin panel.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.admin_user = User.objects.create_superuser(
+            username="admin", password="adminpass123",
+        )
+
+    # ---- Admin can ADD nodes ----
+
+    def test_admin_add_node_via_admin_panel(self):
+        """Node admin can add a remote node through the Django admin panel."""
+        self.client.login(username="admin", password="adminpass123")
+        resp = self.client.post(reverse("admin:api_node_add"), {
+            "host": "https://remote-node.example.com/api/",
+            "display_name": "Remote Node A",
+            "username": "outbound_user",
+            "password": "outbound_pass",
+            "our_username": "inbound_user",
+            "our_password": "inbound_pass",
+            "is_active": True,
+        })
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(Node.objects.filter(host="https://remote-node.example.com/api/").exists())
+
+    def test_admin_add_node_stores_credentials(self):
+        """Node stores outbound and inbound auth credentials."""
+        self.client.login(username="admin", password="adminpass123")
+        self.client.post(reverse("admin:api_node_add"), {
+            "host": "https://node-b.example.com/api/",
+            "display_name": "Node B",
+            "username": "our_outbound",
+            "password": "our_secret",
+            "our_username": "their_inbound",
+            "our_password": "their_secret",
+            "is_active": True,
+        })
+        node = Node.objects.get(host="https://node-b.example.com/api/")
+        self.assertEqual(node.username, "our_outbound")
+        self.assertEqual(node.password, "our_secret")
+        self.assertEqual(node.our_username, "their_inbound")
+        self.assertEqual(node.our_password, "their_secret")
+
+    def test_admin_add_node_default_active(self):
+        """Newly added node can be set as active."""
+        self.client.login(username="admin", password="adminpass123")
+        self.client.post(reverse("admin:api_node_add"), {
+            "host": "https://active-node.example.com/api/",
+            "display_name": "Active Node",
+            "username": "user",
+            "password": "pass",
+            "our_username": "",
+            "our_password": "",
+            "is_active": True,
+        })
+        node = Node.objects.get(host="https://active-node.example.com/api/")
+        self.assertTrue(node.is_active)
+
+    def test_admin_add_node_inactive(self):
+        """Admin can add a node as inactive (disabled)."""
+        self.client.login(username="admin", password="adminpass123")
+        self.client.post(reverse("admin:api_node_add"), {
+            "host": "https://inactive-node.example.com/api/",
+            "display_name": "Inactive Node",
+            "username": "user",
+            "password": "pass",
+            "our_username": "",
+            "our_password": "",
+        })
+        node = Node.objects.get(host="https://inactive-node.example.com/api/")
+        self.assertFalse(node.is_active)
+
+    def test_admin_add_duplicate_host_rejected(self):
+        """Adding a node with a duplicate host URL is rejected."""
+        Node.objects.create(
+            host="https://existing.example.com/api/",
+            username="u", password="p",
+        )
+        self.client.login(username="admin", password="adminpass123")
+        resp = self.client.post(reverse("admin:api_node_add"), {
+            "host": "https://existing.example.com/api/",
+            "display_name": "Duplicate",
+            "username": "u2",
+            "password": "p2",
+            "our_username": "",
+            "our_password": "",
+            "is_active": True,
+        })
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(Node.objects.filter(host="https://existing.example.com/api/").count(), 1)
+
+    # ---- Admin can MODIFY nodes ----
+
+    def test_admin_modify_node_display_name(self):
+        """Node admin can change a node's display name."""
+        node = Node.objects.create(
+            host="https://mod.example.com/api/",
+            display_name="Old Name",
+            username="u", password="p",
+        )
+        self.client.login(username="admin", password="adminpass123")
+        self.client.post(reverse("admin:api_node_change", args=[node.pk]), {
+            "host": "https://mod.example.com/api/",
+            "display_name": "New Name",
+            "username": "u",
+            "password": "p",
+            "our_username": "",
+            "our_password": "",
+            "is_active": True,
+        })
+        node.refresh_from_db()
+        self.assertEqual(node.display_name, "New Name")
+
+    def test_admin_deactivate_node(self):
+        """Node admin can deactivate a node."""
+        node = Node.objects.create(
+            host="https://deactivate.example.com/api/",
+            username="u", password="p", is_active=True,
+        )
+        self.client.login(username="admin", password="adminpass123")
+        self.client.post(reverse("admin:api_node_change", args=[node.pk]), {
+            "host": "https://deactivate.example.com/api/",
+            "display_name": "",
+            "username": "u",
+            "password": "p",
+            "our_username": "",
+            "our_password": "",
+        })
+        node.refresh_from_db()
+        self.assertFalse(node.is_active)
+
+    def test_admin_update_node_credentials(self):
+        """Node admin can update a node's auth credentials."""
+        node = Node.objects.create(
+            host="https://creds.example.com/api/",
+            username="old_user", password="old_pass",
+        )
+        self.client.login(username="admin", password="adminpass123")
+        self.client.post(reverse("admin:api_node_change", args=[node.pk]), {
+            "host": "https://creds.example.com/api/",
+            "display_name": "",
+            "username": "new_user",
+            "password": "new_pass",
+            "our_username": "",
+            "our_password": "",
+            "is_active": True,
+        })
+        node.refresh_from_db()
+        self.assertEqual(node.username, "new_user")
+        self.assertEqual(node.password, "new_pass")
+
+    # ---- Admin can DELETE nodes ----
+
+    def test_admin_delete_node(self):
+        """Node admin can delete a node through the admin panel."""
+        node = Node.objects.create(
+            host="https://delete-me.example.com/api/",
+            username="u", password="p",
+        )
+        node_pk = node.pk
+        self.client.login(username="admin", password="adminpass123")
+        resp = self.client.post(
+            reverse("admin:api_node_delete", args=[node_pk]),
+            {"post": "yes"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertFalse(Node.objects.filter(pk=node_pk).exists())
+
+    # ---- Non-admin cannot manage nodes ----
+
+    def test_non_admin_cannot_add_node(self):
+        """Regular user cannot access the node admin page."""
+        User.objects.create_user(username="regular", password="pass123")
+        self.client.login(username="regular", password="pass123")
+        resp = self.client.get(reverse("admin:api_node_changelist"))
+        self.assertNotEqual(resp.status_code, 200)
+
+    # ---- Admin can view node list ----
+
+    def test_admin_can_view_node_list(self):
+        """Node admin can view the node list in Django admin."""
+        Node.objects.create(
+            host="https://listed.example.com/api/",
+            display_name="Listed Node",
+            username="u", password="p",
+        )
+        self.client.login(username="admin", password="adminpass123")
+        resp = self.client.get(reverse("admin:api_node_changelist"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Listed Node")

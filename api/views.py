@@ -543,7 +543,11 @@ def _resolve_comment_from_fqid(comment_fqid, request=None):
         ).first()
     except ValueError:
         return None
-    return comment if comment is not None and _matches_local_comment_fqid(normalized, comment, request) else None
+    if comment is None:
+        return None
+    if normalized == serial or _matches_local_comment_fqid(normalized, comment, request):
+        return comment
+    return None
 
 
 def _resolve_like_from_fqid(like_fqid, request=None):
@@ -858,7 +862,7 @@ def inbox_post(request, author_serial):
         actor_obj = body.get("actor", {})
         actor_id = actor_obj.get("id", "") if isinstance(actor_obj, dict) else ""
         actor = _resolve_author_from_fqid(actor_id, request=request)
-        if actor is None:
+        if actor is None or (actor is not None and actor.is_remote):
             from .remote import get_or_create_remote_author
             if isinstance(actor_obj, dict) and actor_obj.get("id"):
                 actor = get_or_create_remote_author(actor_obj)
