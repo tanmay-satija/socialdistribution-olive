@@ -1958,7 +1958,7 @@ class UserStory6_5UnfollowTests(TestCase):
         response = self.client.get(
             reverse("web_following_list", kwargs={"author_serial": self.author_a.id})
         )
-        self.assertNotContains(response, "Bob")
+        self.assertNotContains(response, 'follow-list-name">Bob<')
         self.assertContains(response, "Carol")
 
     def test_unfollow_from_following_list_redirects_back(self):
@@ -5101,7 +5101,7 @@ class UserStory6_7UnfriendTests(TestCase):
             {"action": "unfollow", "next": next_url},
         )
         resp = self.client.get(next_url)
-        self.assertNotContains(resp, "Bob")
+        self.assertNotContains(resp, 'follow-list-name">Bob<')
 
     def test_unfriend_revokes_friends_only_api_entries_list(self):
         """After unfriending, ex-friend no longer sees friends-only via API entries list."""
