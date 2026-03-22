@@ -137,6 +137,13 @@ def send_follow_to_remote_inbox(local_author, remote_author, request):
         return False
     if isinstance(result, dict) and result.get("accepted") is True:
         return "accepted"
+    local_fqid = actor_obj["id"].rstrip("/")
+    followers_url = remote_author.remote_fqid.rstrip("/") + "/followers/?size=200"
+    followers_data = _make_request("GET", followers_url, node)
+    if followers_data and isinstance(followers_data.get("followers"), list):
+        for f in followers_data["followers"]:
+            if isinstance(f, dict) and f.get("id", "").rstrip("/") == local_fqid:
+                return "accepted"
     return True
 
 
