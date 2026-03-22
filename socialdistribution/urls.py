@@ -27,6 +27,7 @@ from api.views_web import (
     remote_authors_view,
     signup,
     SocialLoginView,
+    logout_view,
     admin_dashboard,
     admin_authors_list,
     admin_author_edit,
@@ -36,7 +37,6 @@ from api.views_web import (
     admin_node_edit,
     admin_node_test,
 )
-from django.contrib.auth.views import LogoutView
 
 urlpatterns = [
     path("", home, name="home"),
@@ -46,7 +46,7 @@ urlpatterns = [
     path("remote-authors/", remote_authors_view, name="web_remote_authors"),
     path("login/", SocialLoginView.as_view(), name="login"),
     path("signup/", signup, name="signup"),
-    path("logout/", LogoutView.as_view(), name="logout"),
+    path("logout/", logout_view, name="logout"),
     path("profile/", profile_redirect, name="my_profile"),
     path("authors/<str:author_serial>/", profile_view, name="web_profile"),
     path("authors/<str:author_serial>/edit/", profile_edit, name="web_profile_edit"),

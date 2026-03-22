@@ -10,12 +10,13 @@ US 5.3: browse public entries of everyone.
 """
 
 from django.contrib import messages
-from django.contrib.auth import get_user_model, login
+from django.contrib.auth import get_user_model, login, logout as auth_logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
 from django.core.paginator import Paginator
 from django.http import HttpResponseForbidden
 from django.shortcuts import render, redirect, get_object_or_404
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
 from django.db.models import Count, Q
@@ -45,6 +46,18 @@ def _is_entry_author(request, author):
 
 class SocialLoginView(LoginView):
     template_name = "registration/login.html"
+
+    def form_valid(self, form):
+        messages.success(self.request, f"Welcome back, {form.get_user().username}!")
+        return super().form_valid(form)
+
+
+@login_required
+@require_http_methods(["POST"])
+def logout_view(request):
+    auth_logout(request)
+    # Session is flushed on logout, so Django messages would not persist—use query param.
+    return redirect(f"{reverse('home')}?logged_out=1")
 
 
 def signup(request):
@@ -255,6 +268,7 @@ def profile_edit(request, author_serial):
         author.github = request.POST.get("github", author.github)[:255]
         author.profileImage = request.POST.get("profile_image", author.profileImage)[:512]
         author.save()
+        messages.success(request, "Profile updated successfully.")
         return redirect("web_profile", author_serial=author_serial)
     return render(request, "profile_edit.html", {"profile_author": author})
 
@@ -307,6 +321,7 @@ def entry_create(request, author_serial):
         # US 2.2: distribute entry to remote followers/friends
         from .remote import send_entry_to_followers
         send_entry_to_followers(entry, request)
+        messages.success(request, "Entry published successfully.")
         return redirect("web_profile", author_serial=str(author.id))
     return render(request, "entry_form.html", {
         "profile_author": author,
@@ -345,8 +360,10 @@ def entry_detail(request, author_serial, entry_serial):
         if like_action in ("like", "unlike"):
             if like_action == "like":
                 Like.objects.get_or_create(author=me, entry=entry)
+                messages.success(request, "You liked this entry.")
             else:
                 Like.objects.filter(author=me, entry=entry).delete()
+                messages.info(request, "Like removed.")
         elif comment_like_action in ("like", "unlike"):
             comment_id = request.POST.get("comment_id")
             try:
@@ -356,8 +373,10 @@ def entry_detail(request, author_serial, entry_serial):
             if comment is not None:
                 if comment_like_action == "like":
                     CommentLike.objects.get_or_create(author=me, comment=comment)
+                    messages.success(request, "You liked this comment.")
                 else:
                     CommentLike.objects.filter(author=me, comment=comment).delete()
+                    messages.info(request, "Comment like removed.")
         else:
             text = (request.POST.get("comment") or "").strip()
             if text:
@@ -367,6 +386,7 @@ def entry_detail(request, author_serial, entry_serial):
                     comment=text,
                     contentType=Entry.CONTENT_PLAIN,
                 )
+                messages.success(request, "Comment posted.")
         return redirect("web_entry_detail", author_serial=str(author.id), entry_serial=str(entry.id))
 
     can_edit = is_author
@@ -421,6 +441,7 @@ def entry_delete(request, author_serial, entry_serial):
         # US 2.10: re-send deleted entry to remote inboxes
         from .remote import send_deleted_entry_to_followers
         send_deleted_entry_to_followers(entry, request, original_visibility)
+        messages.success(request, "Entry deleted.")
     return redirect("web_profile", author_serial=str(author.id))
 
 
@@ -452,6 +473,7 @@ def entry_edit(request, author_serial, entry_serial):
         # US 2.4: re-send edited entry to remote followers/friends
         from .remote import send_entry_to_followers
         send_entry_to_followers(entry, request)
+        messages.success(request, "Entry updated successfully.")
         return redirect("web_profile", author_serial=str(author.id))
     return render(request, "entry_form.html", {
         "profile_author": author,
@@ -492,13 +514,16 @@ def follow_toggle(request, author_serial):
             if target.is_remote:
                 from .remote import send_follow_to_remote_inbox
                 send_follow_to_remote_inbox(me, target, request)
+            messages.success(request, f"Follow request sent to {target.displayName}.")
     elif action == "unfollow":
         Follow.objects.filter(follower=me, following=target).delete()
         FollowRequest.objects.filter(actor=me, object=target).delete()
+        messages.success(request, f"Unfollowed {target.displayName}.")
     elif action == "cancel_request":
         FollowRequest.objects.filter(
             actor=me, object=target, status=FollowRequest.STATUS_PENDING,
         ).delete()
+        messages.info(request, f"Follow request to {target.displayName} cancelled.")
     next_url = request.POST.get("next", "")
     if next_url and next_url.startswith("/"):
         return redirect(next_url)
@@ -612,9 +637,11 @@ def follow_requests_view(request):
                 fr.status = FollowRequest.STATUS_ACCEPTED
                 fr.save()
                 Follow.objects.get_or_create(follower=actor, following=me)
+                messages.success(request, f"Approved follow request from {actor.displayName}.")
             elif decision == "deny":
                 fr.status = FollowRequest.STATUS_DENIED
                 fr.save()
+                messages.info(request, f"Denied follow request from {actor.displayName}.")
         return redirect("web_follow_requests")
     pending = FollowRequest.objects.filter(
         object=me, status=FollowRequest.STATUS_PENDING,
