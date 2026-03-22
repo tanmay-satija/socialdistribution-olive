@@ -155,13 +155,19 @@ def profile_view(request, author_serial):
         try:
             entries_data = fetch_remote_author_entries(author, page=1, size=20)
             for ed in entries_data:
+                ct = ed.get("contentType", "text/plain")
+                entry_fqid = ed.get("id", "")
+                is_image = ct.startswith("image/") or ct == "application/base64"
+                image_url = (entry_fqid.rstrip("/") + "/image/") if is_image and entry_fqid else ""
                 remote_entries.append({
                     "title": ed.get("title", "(no title)"),
                     "content": ed.get("content", ""),
-                    "contentType": ed.get("contentType", "text/plain"),
+                    "contentType": ct,
                     "published": ed.get("published", ""),
                     "visibility": ed.get("visibility", "PUBLIC"),
                     "entry_url": ed.get("web", ed.get("id", "")),
+                    "is_image": is_image,
+                    "image_url": image_url,
                 })
         except Exception:
             pass
@@ -709,10 +715,14 @@ def _fetch_remote_stream_entries(me, following_ids):
         try:
             entries = fetch_remote_author_entries(remote_author, page=1, size=5)
             for entry_data in entries:
+                ct = entry_data.get("contentType", "text/plain")
+                entry_fqid = entry_data.get("id", "")
+                is_image = ct.startswith("image/") or ct == "application/base64"
+                image_url = (entry_fqid.rstrip("/") + "/image/") if is_image and entry_fqid else ""
                 all_remote_entries.append({
                     "title": entry_data.get("title", "(no title)"),
                     "content": entry_data.get("content", ""),
-                    "contentType": entry_data.get("contentType", "text/plain"),
+                    "contentType": ct,
                     "published": entry_data.get("published", ""),
                     "visibility": entry_data.get("visibility", "PUBLIC"),
                     "author_name": (entry_data.get("author", {}) or {}).get(
@@ -724,6 +734,8 @@ def _fetch_remote_stream_entries(me, following_ids):
                     ),
                     "entry_url": entry_data.get("web", entry_data.get("id", "")),
                     "is_remote": True,
+                    "is_image": is_image,
+                    "image_url": image_url,
                     "remote_host": remote_author.host,
                 })
         except Exception as exc:
