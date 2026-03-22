@@ -797,13 +797,26 @@ def remote_authors_view(request):
     if selected_node_id:
         target_nodes = nodes.filter(id=selected_node_id)
 
+    my_host = request.build_absolute_uri("/api/").rstrip("/")
+    seen_fqids = set()
+
     for node in target_nodes:
         try:
             authors_data = fetch_remote_authors(node)
             for ad in authors_data:
                 author_obj = get_or_create_remote_author(ad)
-                if author_obj:
-                    remote_authors_list.append(author_obj)
+                if not author_obj:
+                    continue
+                if author_obj.pk == me.pk:
+                    continue
+                fqid = (author_obj.remote_fqid or "").rstrip("/")
+                if fqid and fqid.startswith(my_host):
+                    continue
+                dedup_key = fqid or str(author_obj.pk)
+                if dedup_key in seen_fqids:
+                    continue
+                seen_fqids.add(dedup_key)
+                remote_authors_list.append(author_obj)
         except Exception:
             pass
 
