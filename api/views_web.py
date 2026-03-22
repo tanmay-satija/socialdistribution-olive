@@ -568,7 +568,7 @@ def followers_list_view(request, author_serial):
     is_own = me is not None and me.pk == author.pk
     my_following_ids = set()
     my_pending_ids = set()
-    if me and not is_own:
+    if me:
         my_following_ids = set(
             Follow.objects.filter(follower=me).values_list("following_id", flat=True)
         )
