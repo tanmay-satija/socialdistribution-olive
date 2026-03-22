@@ -174,6 +174,12 @@ class Entry(models.Model):
         unique=True,
         help_text="GitHub event ID for deduplication when importing from GitHub (US 1.4).",
     )
+    remote_fqid = models.URLField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Canonical fully-qualified ID on the remote node (null for local entries).",
+    )
 
     class Meta:
         ordering = ["-published"]
@@ -232,6 +238,12 @@ class Comment(models.Model):
         default=Entry.CONTENT_PLAIN,
     )
     published = models.DateTimeField(auto_now_add=True)
+    remote_fqid = models.URLField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Canonical fully-qualified ID on the remote node (null for local comments).",
+    )
 
     class Meta:
         ordering = ["-published"]
@@ -266,6 +278,12 @@ class Like(models.Model):
         related_name="likes",
     )
     published = models.DateTimeField(auto_now_add=True)
+    remote_fqid = models.URLField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Canonical fully-qualified ID on the remote node (null for local likes).",
+    )
 
     class Meta:
         unique_together = ("author", "entry")
@@ -301,6 +319,12 @@ class CommentLike(models.Model):
         related_name="likes",
     )
     published = models.DateTimeField(auto_now_add=True)
+    remote_fqid = models.URLField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Canonical fully-qualified ID on the remote node (null for local comment likes).",
+    )
 
     class Meta:
         unique_together = ("author", "comment")
