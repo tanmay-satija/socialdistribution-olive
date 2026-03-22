@@ -252,8 +252,12 @@ def author_entry_detail(request, author_serial, entry_serial):
             return rejection
         if entry.visibility == Entry.VISIBILITY_DELETED:
             return JsonResponse({"detail": "Entry already deleted."}, status=404)
+        original_visibility = entry.visibility
         entry.visibility = Entry.VISIBILITY_DELETED
         entry.save()
+        # US 2.10: re-send deleted entry to remote inboxes
+        from .remote import send_deleted_entry_to_followers
+        send_deleted_entry_to_followers(entry, request, original_visibility)
         return JsonResponse({"detail": "Entry deleted."}, status=200)
 
 

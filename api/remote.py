@@ -249,3 +249,57 @@ def send_entry_to_followers(entry, request):
                 "Failed to send entry %s to %s: %s",
                 entry.id, follower.remote_fqid, exc,
             )
+
+
+def send_deleted_entry_to_followers(entry, request, original_visibility):
+    """
+    US 2.10: Re-send a deleted entry to all remote inboxes it was
+    previously sent to, so remote nodes can mark their local copy as
+    deleted and stop showing it.
+
+    Public/Unlisted entries were sent to all followers, so the deletion
+    goes to all followers. Friends-only entries were sent to friends only,
+    so the deletion goes to friends only.
+
+    Args:
+        original_visibility: the entry's visibility before it was set to
+            DELETED, so we can determine who originally received it.
+    """
+    from .models import Entry as EntryModel, Follow
+    from .utils import build_entry_obj
+
+    author = entry.author
+
+    entry_obj = build_entry_obj(entry, request, include_comments_likes=False)
+    entry_obj["visibility"] = "DELETED"
+
+    if original_visibility in (EntryModel.VISIBILITY_PUBLIC, EntryModel.VISIBILITY_UNLISTED):
+        # Public/Unlisted entries were sent to all followers
+        follower_ids = Follow.objects.filter(
+            following=author
+        ).values_list("follower_id", flat=True)
+    elif original_visibility == EntryModel.VISIBILITY_FRIENDS:
+        # Friends-only entries were sent only to mutual followers (friends)
+        following_ids = set(
+            Follow.objects.filter(follower=author).values_list("following_id", flat=True)
+        )
+        follower_ids = (
+            Follow.objects.filter(following=author, follower_id__in=following_ids)
+            .values_list("follower_id", flat=True)
+        )
+    else:
+        return
+
+    remote_followers = Author.objects.filter(
+        id__in=follower_ids,
+        remote_fqid__gt="",
+    )
+
+    for follower in remote_followers:
+        try:
+            send_entry_to_remote_inbox(entry_obj, follower)
+        except Exception as exc:
+            logger.error(
+                "Failed to send deleted entry %s to %s: %s",
+                entry.id, follower.remote_fqid, exc,
+            )
