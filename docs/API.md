@@ -1,10 +1,8 @@
 # SocialDistribution API Documentation
 
-**CMPUT 404 - Project Part 2**
+**CMPUT 404 - Project Part 3 (Distributed)**
 
-This document describes the REST API for SocialDistribution, a distributed social networking platform. It covers the endpoints implemented for Part 1 (Halfway Prototype) and Part 2 (Centralized Prototype).
-
-**Validated on `main(2024)` branch:** All user stories listed in [Validation: User Stories vs Code](#validation-user-stories-vs-code) have been verified as implemented in code (not just closed as issues).
+This document describes the REST API for SocialDistribution, a distributed social networking platform. It covers all endpoints implemented across Part 1 (Halfway Prototype), Part 2 (Centralized Prototype), and Part 3 (Distributed / Connected Nodes).
 
 ---
 
@@ -12,9 +10,9 @@ This document describes the REST API for SocialDistribution, a distributed socia
 
 | Property | Value |
 |----------|-------|
-| **Base URL** | `http://localhost:8000` (local) or Heroku app URL (once deployed in part 3-5)|
+| **Base URL** | `http://localhost:8000` (local) / Heroku deployment URL (production) |
 | **API Prefix** | `/api/` |
-| **Authentication** | Session-based (Django auth). Log in via `POST /login/`; log out via `POST /logout/` (web UI provides forms). |
+| **Authentication** | **Session-based** (Django auth) for local users. **HTTP Basic Auth** for node-to-node communication (Part 3). Log in via `POST /login/`; log out via `POST /logout/` (web UI provides forms). |
 | **Content Type** | `application/json` for request/response bodies |
 
 ---
@@ -30,17 +28,22 @@ This document describes the REST API for SocialDistribution, a distributed socia
 7. [Following API](#following-api)
 8. [Followers API](#followers-api)
 9. [Follow Requests API](#follow-requests-api)
-10. [Friends API](#friends-api) *(Part 2)*
-11. [Comments API](#comments-api) *(Part 2)*
-12. [Commented API](#commented-api) *(Part 2)*
-13. [Likes API](#likes-api) *(Part 2)*
-14. [Liked API](#liked-api) *(Part 2)*
-15. [Inbox API](#inbox-api) *(Part 2)*
-16. [FQID-Based Lookups](#fqid-based-lookups) *(Part 2)*
-17. [Pagination](#pagination)
-18. [User Stories Covered](#user-stories-covered-part-1)
-19. [User Stories Covered (Part 2)](#user-stories-covered-part-2)
-20. [Validation: User Stories vs Code](#validation-user-stories-vs-code)
+10. [Friends API](#friends-api)
+11. [Comments API](#comments-api)
+12. [Commented API](#commented-api)
+13. [Likes API](#likes-api)
+14. [Liked API](#liked-api)
+15. [Inbox API](#inbox-api)
+16. [FQID-Based Lookups](#fqid-based-lookups)
+17. [Node-to-Node Authentication](#node-to-node-authentication) *(Part 3)*
+18. [Remote Node Communication](#remote-node-communication) *(Part 3)*
+19. [Entry Distribution](#entry-distribution) *(Part 3)*
+20. [Admin Node Management](#admin-node-management) *(Part 3)*
+21. [Pagination](#pagination)
+22. [User Stories Covered (Part 1)](#user-stories-covered-part-1)
+23. [User Stories Covered (Part 2)](#user-stories-covered-part-2)
+24. [User Stories Covered (Part 3)](#user-stories-covered-part-3)
+25. [Validation: User Stories vs Code](#validation-user-stories-vs-code)
 
 ---
 
@@ -1565,7 +1568,7 @@ Host: localhost:8000
 
 ## Inbox API
 
-*(New in Part 2 — User story #8.5)*
+*(Part 2 — User story #8.5; Part 3 — US 8.8 authentication)*
 
 ### `GET /api/authors/{AUTHOR_SERIAL}/inbox/`
 
@@ -1598,7 +1601,7 @@ Host: localhost:8000
 
 **When to use:** To send an object to an author's inbox. Accepts objects of type `follow`, `like`, `comment`, and `entry`.
 
-**How to use:** POST a JSON body with a `type` field. This is the primary mechanism for inter-node communication.
+**How to use:** POST a JSON body with a `type` field. This is the primary mechanism for inter-node communication. **Part 3 (US 8.8):** Remote nodes must provide valid HTTP Basic Auth credentials (see [Node-to-Node Authentication](#node-to-node-authentication)). Local logged-in users can also POST via session auth.
 
 **Why use it:** All actions from authors are routed through the inbox — follows, likes, comments, and entries are delivered this way.
 
@@ -1753,6 +1756,7 @@ Content-Type: application/json
 
 | Status | Condition |
 |--------|-----------|
+| 401 | No authentication provided, or invalid node credentials (US 8.8) |
 | 400 | Invalid JSON, unknown `type`, missing required fields, cannot follow yourself |
 | 404 | Referenced author or entry not found |
 
@@ -1917,6 +1921,176 @@ Returns a single like object (same format as `GET /api/authors/{id}/liked/{lid}/
 
 ---
 
+## Node-to-Node Authentication
+
+*(New in Part 3 — User Stories US 8.8, US 8.9)*
+
+SocialDistribution uses **HTTP Basic Auth** for all node-to-node communication. There are two directions of authentication:
+
+### Inbound Authentication (US 8.8)
+
+When a remote node calls **our** API (e.g. to POST to an inbox), it must provide HTTP Basic Auth credentials that match a registered `Node` record:
+
+| Field | Purpose |
+|-------|---------|
+| `Node.our_username` | Username the remote node uses when calling our API |
+| `Node.our_password` | Password the remote node uses when calling our API |
+| `Node.is_active` | Must be `True` — inactive nodes are rejected |
+
+The custom `NodeBasicAuthentication` class (`api/authentication.py`) intercepts the `Authorization: Basic ...` header, decodes the credentials, and looks up a matching active `Node`. If no match is found, the request falls through to other authenticators (session auth, standard Django Basic Auth).
+
+**Authentication chain** (configured in `settings.py`):
+
+1. `SessionAuthentication` — for logged-in local users (web UI, browsable API)
+2. `NodeBasicAuthentication` — for remote nodes (matches against `Node.our_username`/`our_password`)
+3. `BasicAuthentication` — for Django user accounts via HTTP Basic Auth (e.g. testing with `curl -u`)
+
+#### Example: Remote node calling our inbox
+
+```http
+POST /api/authors/222/inbox/
+Host: our-node.herokuapp.com
+Authorization: Basic bm9kZTI6c2VjcmV0cGFzcw==
+Content-Type: application/json
+
+{
+  "type": "follow",
+  "actor": { "type": "author", "id": "http://remote-node.com/api/authors/111/" },
+  "object": { "type": "author", "id": "http://our-node.herokuapp.com/api/authors/222/" }
+}
+```
+
+Where `bm9kZTI6c2VjcmV0cGFzcw==` is the Base64 encoding of `node2:secretpass` (the credentials we gave the remote node).
+
+#### Rejection Behavior
+
+| Scenario | HTTP Status |
+|----------|-------------|
+| No `Authorization` header, no session cookie | 401 |
+| Invalid Basic Auth credentials (no matching active Node) | 401 or 403 |
+| Credentials match an **inactive** node | 401 |
+| Valid node credentials | 200/201 (request proceeds) |
+
+### Outbound Authentication (US 8.9)
+
+When **our** node calls a remote node's API (e.g. to send a follow request or deliver an entry), we use HTTP Basic Auth with the credentials stored in the `Node` model:
+
+| Field | Purpose |
+|-------|---------|
+| `Node.username` | Username our node uses when calling the remote API |
+| `Node.password` | Password our node uses when calling the remote API |
+
+All outbound requests go through `_make_request()` in `api/remote.py`, which passes `auth=(node.username, node.password)` to the `requests` library. No Bearer tokens or custom headers are used — strictly HTTP Basic Auth per the spec.
+
+---
+
+## Remote Node Communication
+
+*(New in Part 3 — User Stories US 6.2, US 8.4)*
+
+### Node Model
+
+Each remote node is represented by a `Node` record in the database with the following fields:
+
+| Field | Type | Purpose |
+|-------|------|---------|
+| `host` | URL | Base API URL (e.g. `https://other-node.herokuapp.com/api/`) |
+| `display_name` | string | Human-readable name for the admin panel |
+| `username` | string | Outbound credentials — username for calling the remote API |
+| `password` | string | Outbound credentials — password for calling the remote API |
+| `our_username` | string | Inbound credentials — username the remote node uses to call us |
+| `our_password` | string | Inbound credentials — password the remote node uses to call us |
+| `is_active` | boolean | Whether the node connection is active |
+
+### Remote Author Discovery (US 6.2)
+
+Authors on connected remote nodes can be browsed at `/remote-authors/` in the web UI. This page:
+
+1. Fetches authors from all active remote nodes via `GET {node.host}/authors/?size=100`
+2. Creates/updates local `Author` stubs with `remote_fqid` pointing to the canonical ID on the remote node
+3. Shows follow status for each remote author
+
+### Follow Remote Authors (US 6.2)
+
+When a local user follows a remote author:
+
+1. A `FollowRequest` is created locally (actor = local author, object = remote author stub)
+2. A follow object is POSTed to the remote author's inbox: `POST {remote_author_fqid}/inbox/`
+3. The remote node's admin approves the follow request on their end
+
+### Remote Author Entries in Stream (US 6.2)
+
+When a local user's stream is loaded, entries from followed remote authors are fetched from their origin nodes via `GET {remote_author_fqid}/entries/`. Entries received via inbox POST are also stored locally with `remote_fqid` set.
+
+---
+
+## Entry Distribution
+
+*(New in Part 3 — User Stories US 2.2, US 2.4, US 2.10, US 5.2)*
+
+### Creating Entries (US 2.2)
+
+When a local author creates an entry, the node automatically distributes it to all **remote** followers (local followers already see it via their stream query):
+
+- **PUBLIC / UNLISTED entries** → sent to **all** remote followers' inboxes
+- **FRIENDS-only entries** → sent only to **mutual followers** (friends) who are remote
+- **DELETED entries** → not distributed via this path
+
+Distribution is implemented in `send_entry_to_followers()` in `api/remote.py`.
+
+### Editing Entries (US 2.4)
+
+When a local author edits an entry, the updated version is re-sent to all remote followers/friends (same distribution rules as creation).
+
+### Deleting Entries (US 2.10)
+
+When a local author deletes an entry, the node re-sends the entry with `visibility: "DELETED"` to all remote inboxes that originally received it, so remote nodes can remove it from their local copies.
+
+### Image Entry Distribution (US 5.2)
+
+Image entries (content types `image/png;base64`, `image/jpeg;base64`, `application/base64`) are distributed to remote followers the same way as text entries — the base64 content is included in the entry object POSTed to inboxes.
+
+---
+
+## Admin Node Management
+
+*(New in Part 3 — User Stories US 8.4, US 8.6, US 8.7)*
+
+The custom admin panel at `/admin-panel/` provides a web interface for managing remote node connections. Only staff users (node admins) can access these pages.
+
+### Admin Panel Endpoints (Web UI)
+
+| URL | Method | Description |
+|-----|--------|-------------|
+| `/admin-panel/` | GET | Dashboard with summary statistics |
+| `/admin-panel/nodes/` | GET | List all registered remote nodes |
+| `/admin-panel/nodes/add/` | GET, POST | Add a new remote node (US 8.6) |
+| `/admin-panel/nodes/{id}/edit/` | GET, POST | Edit or deactivate/delete a node (US 8.7) |
+| `/admin-panel/nodes/test/` | POST | AJAX endpoint to test remote node connectivity (US 8.4) |
+| `/admin-panel/authors/` | GET | List all authors with search |
+| `/admin-panel/authors/{id}/edit/` | GET, POST | Edit or delete an author (US 8.2) |
+| `/admin-panel/authors/{id}/toggle-active/` | POST | Activate/deactivate a user account (US 8.3) |
+
+### Adding a Node (US 8.4, US 8.6)
+
+To connect to a remote node:
+
+1. Go to `/admin-panel/nodes/add/`
+2. Enter the remote node's **host URL** (e.g. `https://other-node.herokuapp.com/api/`)
+3. Enter the **outbound credentials** (username/password our node uses to call them)
+4. Optionally enter **inbound credentials** (username/password they use to call us)
+5. The form auto-tests the connection before saving
+
+### Removing a Node (US 8.7)
+
+Node admins can deactivate or delete nodes from `/admin-panel/nodes/{id}/edit/`. Deactivating a node immediately prevents it from authenticating inbound requests and stops outbound communication.
+
+### FQID Resolution (US 8.16)
+
+Remote API objects are identified by their fully-qualified IDs (FQIDs). When receiving objects via inbox POST, the node resolves authors, entries, comments, and likes using their FQID to find or create local records. This ensures interoperability between nodes that may use different internal ID formats.
+
+---
+
 ## Pagination
 
 All paginated endpoints use 1-based indexing:
@@ -1996,9 +2170,29 @@ GET /api/authors/?page=4&size=40
 
 ---
 
+## User Stories Covered (Part 3)
+
+| ID | User Story | API / Code |
+|----|------------|------------|
+| US 2.2 | As an author, entries I create are sent to remote followers | `send_entry_to_followers()` in `api/remote.py`; inbox POST entry handling |
+| US 2.4 | As an author, entries I edit are re-sent to remote followers | `send_entry_to_followers()` called on PUT in `author_entry_detail` |
+| US 2.10 | As an author, deleted entries are re-sent so remote nodes remove them | `send_deleted_entry_to_followers()` in `api/remote.py` |
+| US 5.2 | As a node admin, I want to push images to users on other nodes | Image entries distributed via `send_entry_to_followers()` |
+| US 6.2 | As an author, I want to follow remote authors and see their entries | `api/remote.py`; remote author stubs; inbox follow delivery; stream fetch |
+| US 8.4 | As a node admin, I want to connect to remote nodes | Admin panel `/admin-panel/nodes/add/`; `_test_remote_connection()` |
+| US 8.5 | As a node admin, I want a RESTful interface for inter-node operations | `POST /api/authors/{id}/inbox/` accepts follow, like, comment, entry |
+| US 8.6 | As a node admin, I want to add nodes to share with | Admin panel node management; `Node` model |
+| US 8.7 | As a node admin, I want to remove nodes and stop sharing | Admin panel node edit/delete/deactivate |
+| US 8.8 | As a node admin, I can prevent unauthenticated nodes from connecting | `NodeBasicAuthentication`; inbox POST requires valid credentials |
+| US 8.9 | As a node admin, node-to-node connections use HTTP Basic Auth | `_make_request()` uses `auth=(username, password)`; no tokens |
+| US 8.10 | Disable node-to-node interfaces for bad connections | `Node.is_active` flag; admin panel toggle; blocks inbound auth + outbound requests |
+| US 8.16 | Remote API objects must be identified by their FQID | FQID resolution in inbox handlers; `remote_fqid` fields on models |
+
+---
+
 ## Validation: User Stories vs Code
 
-This section maps **all 50 closed issues** (Part 1 + Part 2) from GitHub to the implementation.
+This section maps all closed issues (Part 1 + Part 2 + Part 3) from GitHub to the implementation.
 
 ### Identity (#1–#7)
 
@@ -2082,13 +2276,31 @@ This section maps **all 50 closed issues** (Part 1 + Part 2) from GitHub to the 
 | Issue | US | User Story | Code Location |
 |-------|-----|------------|---------------|
 | #52 | 8.1 | Admin can host images on node | Image entries; `entry_image` view |
-| #53 | 8.2 | Admin can add, modify, delete authors | Django admin panel |
-| #54 | 8.3 | Signup with admin approval | `socialdistribution/views.py` signup; `is_active` flag |
+| #53 | 8.2 | Admin can add, modify, delete authors | Custom admin panel; `admin_author_edit` |
+| #54 | 8.3 | Signup with admin approval | `views_web.py` signup; `is_active` flag; `admin_toggle_active` |
 | #62 | 8.11 | Well-indexed relational database | `api/models.py` indexes; PostgreSQL/SQLite |
 | #63 | 8.12 | No arrays in database fields | Normalized schema; FK relations |
 | #64 | 8.13 | Single frontend+backend server | Django serves all (whitenoise for static) |
 | #65 | 8.14 | Deleted entries stay in database | Soft-delete: `visibility=DELETED` |
 | #66 | 8.15 | UI only communicates with own node | No cross-origin API calls |
+
+### Part 3: Distribution & Inter-Node
+
+| US | User Story | Code Location |
+|----|------------|---------------|
+| 2.2 | Entries I create are sent to remote followers | `send_entry_to_followers()` in `api/remote.py`; called after POST/create |
+| 2.4 | Entries I edit are re-sent to remote followers | `send_entry_to_followers()` called after PUT in `author_entry_detail` |
+| 2.10 | Deleted entries re-sent so remote nodes remove them | `send_deleted_entry_to_followers()` in `api/remote.py` |
+| 5.2 | Push images to users on other nodes | Image entries distributed via `send_entry_to_followers()` |
+| 6.2 | Follow remote authors and see their entries | `api/remote.py`; remote author stubs; `remote_authors_view` |
+| 8.4 | Connect to remote nodes | `admin_node_add`; `_test_remote_connection()`; `admin_node_test` |
+| 8.5 | RESTful interface for inter-node operations | `inbox_post` accepts follow, like, comment, entry |
+| 8.6 | Add nodes to share with | `admin_node_add`; `Node` model; admin panel |
+| 8.7 | Remove nodes and stop sharing | `admin_node_edit` with deactivate/delete; `Node.is_active` |
+| 8.8 | Prevent unauthenticated nodes from connecting | `NodeBasicAuthentication` in `api/authentication.py` |
+| 8.9 | Node-to-node connections use HTTP Basic Auth | `_make_request()` uses `auth=(username, password)` |
+| 8.10 | Disable node-to-node interfaces for bad connections | `Node.is_active` toggle in `admin_node_edit`; blocks auth + outbound |
+| 8.16 | Remote API objects identified by FQID | FQID resolution in inbox handlers; `remote_fqid` on models |
 
 ---
 
@@ -2096,45 +2308,44 @@ This section maps **all 50 closed issues** (Part 1 + Part 2) from GitHub to the 
 
 Quick-reference table of all implemented API endpoints.
 
-| # | Method | Endpoint | Description |
-|---|--------|----------|-------------|
-| 1 | GET | `/api/authors/` | List all authors (paginated) |
-| 2 | GET | `/api/authors/{AUTHOR_SERIAL}/` | Get single author profile |
-| 3 | PUT | `/api/authors/{AUTHOR_SERIAL}/` | Update own profile |
-| 4 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/` | List author's entries (paginated) |
-| 5 | POST | `/api/authors/{AUTHOR_SERIAL}/entries/` | Create new entry |
-| 6 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/` | Get single entry |
-| 7 | PUT | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/` | Update entry |
-| 8 | DELETE | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/` | Soft-delete entry |
-| 9 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/image/` | Get entry as binary image |
-| 10 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments/` | List comments on entry |
-| 11 | POST | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments/` | Add comment on entry |
-| 12 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments/{FQID}/` | Get single comment |
-| 13 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments/{FQID}/likes/` | List likes on comment |
-| 14 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/likes/` | List likes on entry |
-| 15 | GET | `/api/authors/{AUTHOR_SERIAL}/commented/` | List comments by author |
-| 16 | GET | `/api/authors/{AUTHOR_SERIAL}/commented/{COMMENT_SERIAL}/` | Get single comment by author |
-| 17 | GET | `/api/authors/{AUTHOR_SERIAL}/liked/` | List things author liked |
-| 18 | GET | `/api/authors/{AUTHOR_SERIAL}/liked/{LIKE_SERIAL}/` | Get single like by author |
-| 19 | GET | `/api/authors/{AUTHOR_SERIAL}/following/` | List authors being followed |
-| 20 | GET | `/api/authors/{AUTHOR_SERIAL}/following/{FQID}` | Check if following |
-| 21 | PUT | `/api/authors/{AUTHOR_SERIAL}/following/{FQID}` | Follow an author |
-| 22 | DELETE | `/api/authors/{AUTHOR_SERIAL}/following/{FQID}` | Unfollow an author |
-| 23 | GET | `/api/authors/{AUTHOR_SERIAL}/followers/` | List followers |
-| 24 | GET | `/api/authors/{AUTHOR_SERIAL}/followers/{FQID}` | Check if follower |
-| 25 | PUT | `/api/authors/{AUTHOR_SERIAL}/followers/{FQID}` | Accept follow request |
-| 26 | DELETE | `/api/authors/{AUTHOR_SERIAL}/followers/{FQID}` | Deny request / remove follower |
-| 27 | GET | `/api/authors/{AUTHOR_SERIAL}/friends/` | List friends |
-| 28 | GET | `/api/authors/{AUTHOR_SERIAL}/friends/{FQID}/` | Check if friends |
-| 29 | GET | `/api/authors/{AUTHOR_SERIAL}/follow_requests/` | List pending follow requests |
-| 30 | GET | `/api/authors/{AUTHOR_SERIAL}/inbox/` | List inbox items |
-| 31 | POST | `/api/authors/{AUTHOR_SERIAL}/inbox/` | Send object to inbox |
-| 32 | GET | `/api/stream/` | Personal stream (auth required) |
-| 33 | GET | `/api/entries/{ENTRY_FQID}/` | Get entry by FQID |
-| 34 | GET | `/api/entries/{ENTRY_FQID}/image/` | Get entry image by FQID |
-| 35 | GET | `/api/entries/{ENTRY_FQID}/comments/` | List comments by entry FQID |
-| 36 | GET | `/api/entries/{ENTRY_FQID}/likes/` | List likes by entry FQID |
-| 37 | GET | `/api/commented/{COMMENT_FQID}/` | Get comment by FQID |
-| 38 | GET | `/api/liked/{LIKE_FQID}/` | Get like by FQID |
-
-**Summary:** All 50 closed issues (34 Part 1 + 16 Part 2) are implemented on `main(2024)`.
+| # | Method | Endpoint | Description | Auth Required |
+|---|--------|----------|-------------|---------------|
+| 1 | GET | `/api/authors/` | List all authors (paginated) | No |
+| 2 | GET | `/api/authors/{AUTHOR_SERIAL}/` | Get single author profile | No |
+| 3 | PUT | `/api/authors/{AUTHOR_SERIAL}/` | Update own profile | Session (owner) |
+| 4 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/` | List author's entries (paginated) | No |
+| 5 | POST | `/api/authors/{AUTHOR_SERIAL}/entries/` | Create new entry | Session (owner) |
+| 6 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/` | Get single entry | No (visibility rules) |
+| 7 | PUT | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/` | Update entry | Session (owner) |
+| 8 | DELETE | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/` | Soft-delete entry | Session (owner) |
+| 9 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/image/` | Get entry as binary image | No (visibility rules) |
+| 10 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments/` | List comments on entry | No (visibility rules) |
+| 11 | POST | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments/` | Add comment on entry | Session |
+| 12 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments/{FQID}/` | Get single comment | No |
+| 13 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments/{FQID}/likes/` | List likes on comment | No |
+| 14 | GET | `/api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/likes/` | List likes on entry | No |
+| 15 | GET | `/api/authors/{AUTHOR_SERIAL}/commented/` | List comments by author | No |
+| 16 | GET | `/api/authors/{AUTHOR_SERIAL}/commented/{COMMENT_SERIAL}/` | Get single comment by author | No |
+| 17 | POST | `/api/authors/{AUTHOR_SERIAL}/commented/` | Add comment via Commented API | Session (owner) |
+| 18 | GET | `/api/authors/{AUTHOR_SERIAL}/liked/` | List things author liked | No |
+| 19 | GET | `/api/authors/{AUTHOR_SERIAL}/liked/{LIKE_SERIAL}/` | Get single like by author | No |
+| 20 | GET | `/api/authors/{AUTHOR_SERIAL}/following/` | List authors being followed | No |
+| 21 | GET | `/api/authors/{AUTHOR_SERIAL}/following/{FQID}` | Check if following | No |
+| 22 | PUT | `/api/authors/{AUTHOR_SERIAL}/following/{FQID}` | Follow an author | Session (owner) |
+| 23 | DELETE | `/api/authors/{AUTHOR_SERIAL}/following/{FQID}` | Unfollow an author | Session (owner) |
+| 24 | GET | `/api/authors/{AUTHOR_SERIAL}/followers/` | List followers | No |
+| 25 | GET | `/api/authors/{AUTHOR_SERIAL}/followers/{FQID}` | Check if follower | No |
+| 26 | PUT | `/api/authors/{AUTHOR_SERIAL}/followers/{FQID}` | Accept follow request | Session (owner) |
+| 27 | DELETE | `/api/authors/{AUTHOR_SERIAL}/followers/{FQID}` | Deny request / remove follower | Session (owner) |
+| 28 | GET | `/api/authors/{AUTHOR_SERIAL}/friends/` | List friends | No |
+| 29 | GET | `/api/authors/{AUTHOR_SERIAL}/friends/{FQID}/` | Check if friends | No |
+| 30 | GET | `/api/authors/{AUTHOR_SERIAL}/follow_requests/` | List pending follow requests | Session (owner) |
+| 31 | GET | `/api/authors/{AUTHOR_SERIAL}/inbox/` | List inbox items | Session (owner/admin) |
+| 32 | POST | `/api/authors/{AUTHOR_SERIAL}/inbox/` | Send object to inbox | **Node Basic Auth** or Session |
+| 33 | GET | `/api/stream/` | Personal stream (auth required) | Session |
+| 34 | GET | `/api/entries/{ENTRY_FQID}/` | Get entry by FQID | No (visibility rules) |
+| 35 | GET | `/api/entries/{ENTRY_FQID}/image/` | Get entry image by FQID | No (visibility rules) |
+| 36 | GET | `/api/entries/{ENTRY_FQID}/comments/` | List comments by entry FQID | No (visibility rules) |
+| 37 | GET | `/api/entries/{ENTRY_FQID}/likes/` | List likes by entry FQID | No (visibility rules) |
+| 38 | GET | `/api/commented/{COMMENT_FQID}/` | Get comment by FQID | No |
+| 39 | GET | `/api/liked/{LIKE_FQID}/` | Get like by FQID | No |
