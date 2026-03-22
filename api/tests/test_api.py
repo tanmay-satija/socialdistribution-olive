@@ -8833,3 +8833,195 @@ class UserStory2_10DeletedEntryResendTests(TestCase):
         called_url = mock_request.call_args.args[1]
         self.assertIn("aaa", called_url)
         self.assertNotIn("ccc", called_url)
+
+
+# ── US 5.2: Push images to users on other nodes ──
+
+
+class UserStory5_2PushImagesToRemoteNodesTests(TestCase):
+    """
+    US 5.2: As a node admin, I want to push images to users on other nodes,
+    so that they are visible by users of other nodes.
+
+    Images are entries with contentType like image/png;base64 and base64
+    content. When created, they must be pushed to remote followers' inboxes
+    with the full base64 payload so the remote node can store and display them.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(username="imguser", password="pass123")
+        self.author = Author.objects.create(user=self.user, displayName="Image Author")
+        self.node = Node.objects.create(
+            host="https://remote-node.example.com/api/",
+            username="outuser",
+            password="outpass",
+            our_username="inuser",
+            our_password="inpass",
+            is_active=True,
+        )
+        self.remote_follower = Author.objects.create(
+            displayName="Remote Viewer",
+            remote_fqid="https://remote-node.example.com/api/authors/viewer1",
+            host="https://remote-node.example.com/api/",
+            user=None,
+        )
+        Follow.objects.create(follower=self.remote_follower, following=self.author)
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_image_entry_pushed_to_remote_followers(self, mock_request):
+        """Creating an image entry pushes it (with full base64 content) to remote followers."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="imguser", password="pass123")
+
+        img_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\nfakedata").decode()
+        resp = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/"),
+            json.dumps({
+                "title": "My Photo",
+                "content": img_b64,
+                "contentType": "image/png;base64",
+                "visibility": "PUBLIC",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 201)
+        self.assertEqual(mock_request.call_count, 1)
+        sent_data = mock_request.call_args.kwargs.get("json_data")
+        self.assertEqual(sent_data["contentType"], "image/png;base64")
+        self.assertEqual(sent_data["content"], img_b64)
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_pushed_image_preserved_in_remote_inbox(self, mock_request):
+        """
+        When a remote node receives an image entry via inbox, it stores the
+        full base64 content and contentType so it can be displayed locally.
+        """
+        img_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\nfakedata").decode()
+        remote_sender = Author.objects.create(
+            displayName="Sender",
+            remote_fqid="https://remote-node.example.com/api/authors/sender1",
+            host="https://remote-node.example.com/api/",
+            user=None,
+        )
+
+        admin_user = User.objects.create_user(
+            username="admin52", password="adminpass", is_staff=True,
+        )
+        admin_author = Author.objects.create(user=admin_user, displayName="Admin")
+        self.client.login(username="admin52", password="adminpass")
+
+        import uuid as uuid_mod
+        entry_uuid = str(uuid_mod.uuid4())
+        payload = {
+            "type": "entry",
+            "id": f"https://remote-node.example.com/api/authors/sender1/entries/{entry_uuid}",
+            "author": {
+                "id": "https://remote-node.example.com/api/authors/sender1",
+                "displayName": "Sender",
+                "host": "https://remote-node.example.com/api/",
+            },
+            "title": "Remote Photo",
+            "content": img_b64,
+            "contentType": "image/png;base64",
+            "visibility": "PUBLIC",
+        }
+        resp = self.client.post(
+            _api(f"/authors/{admin_author.id}/inbox/"),
+            json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertIn(resp.status_code, [200, 201])
+
+        stored = Entry.objects.get(id=entry_uuid)
+        self.assertEqual(stored.content, img_b64)
+        self.assertEqual(stored.contentType, "image/png;base64")
+        self.assertTrue(stored.is_image)
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_stored_remote_image_served_via_image_endpoint(self, mock_request):
+        """
+        An image entry stored from a remote inbox can be served as binary
+        via the /image/ endpoint on the local node.
+        """
+        img_bytes = b"\x89PNG\r\n\x1a\nfakedata"
+        img_b64 = base64.b64encode(img_bytes).decode()
+        remote_sender = Author.objects.create(
+            displayName="PhotoSender",
+            remote_fqid="https://remote-node.example.com/api/authors/photo1",
+            host="https://remote-node.example.com/api/",
+            user=None,
+        )
+        entry = Entry.objects.create(
+            author=remote_sender,
+            title="Remote Image",
+            content=img_b64,
+            contentType="image/png;base64",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        resp = self.client.get(
+            _api(f"/authors/{remote_sender.id}/entries/{entry.id}/image/"),
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp["Content-Type"], "image/png")
+        self.assertEqual(resp.content, img_bytes)
+
+    def test_remote_stream_image_url_constructed(self):
+        """
+        _fetch_remote_stream_entries builds an image_url for image entries
+        from the entry's FQID so templates can render them.
+        """
+        from api.views_web import _fetch_remote_stream_entries
+
+        Follow.objects.create(follower=self.author, following=self.remote_follower)
+
+        with unittest.mock.patch("api.remote.fetch_remote_author_entries") as mock_fetch:
+            mock_fetch.return_value = [{
+                "id": "https://remote-node.example.com/api/authors/viewer1/entries/abc123",
+                "title": "A Photo",
+                "content": "base64stuff",
+                "contentType": "image/jpeg;base64",
+                "published": "2026-01-01T00:00:00+00:00",
+                "visibility": "PUBLIC",
+                "author": {"displayName": "Remote Viewer"},
+            }]
+
+            following_ids = Follow.objects.filter(
+                follower=self.author,
+            ).values_list("following_id", flat=True)
+
+            results = _fetch_remote_stream_entries(self.author, following_ids)
+
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0]["is_image"])
+        self.assertEqual(
+            results[0]["image_url"],
+            "https://remote-node.example.com/api/authors/viewer1/entries/abc123/image/",
+        )
+
+    def test_remote_stream_non_image_has_no_image_url(self):
+        """Non-image remote entries should not have is_image=True."""
+        from api.views_web import _fetch_remote_stream_entries
+
+        Follow.objects.create(follower=self.author, following=self.remote_follower)
+
+        with unittest.mock.patch("api.remote.fetch_remote_author_entries") as mock_fetch:
+            mock_fetch.return_value = [{
+                "id": "https://remote-node.example.com/api/authors/viewer1/entries/txt1",
+                "title": "A Text Post",
+                "content": "Just some text",
+                "contentType": "text/plain",
+                "published": "2026-01-01T00:00:00+00:00",
+                "visibility": "PUBLIC",
+                "author": {"displayName": "Remote Viewer"},
+            }]
+
+            following_ids = Follow.objects.filter(
+                follower=self.author,
+            ).values_list("following_id", flat=True)
+
+            results = _fetch_remote_stream_entries(self.author, following_ids)
+
+        self.assertEqual(len(results), 1)
+        self.assertFalse(results[0]["is_image"])
+        self.assertEqual(results[0]["image_url"], "")
