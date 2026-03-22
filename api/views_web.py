@@ -503,22 +503,17 @@ def follow_toggle(request, author_serial):
         return redirect("web_profile", author_serial=author_serial)
     action = request.POST.get("action", "")
     if action == "follow":
-        already_following = Follow.objects.filter(follower=me, following=target).exists()
-        print(f"[FOLLOW_DEBUG] me={me.id} target={target.id} remote_fqid={target.remote_fqid!r} is_remote={target.is_remote} already_following={already_following}", flush=True)
-        if not already_following:
+        if not Follow.objects.filter(follower=me, following=target).exists():
             fr, created = FollowRequest.objects.get_or_create(
                 actor=me, object=target,
                 defaults={"status": FollowRequest.STATUS_PENDING},
             )
-            print(f"[FOLLOW_DEBUG] FollowRequest created={created} status={fr.status}", flush=True)
             if not created and fr.status == FollowRequest.STATUS_DENIED:
                 fr.status = FollowRequest.STATUS_PENDING
                 fr.save()
             if target.is_remote:
                 from .remote import send_follow_to_remote_inbox
-                print(f"[FOLLOW_DEBUG] sending to remote inbox for {target.remote_fqid}", flush=True)
                 ok = send_follow_to_remote_inbox(me, target, request)
-                print(f"[FOLLOW_DEBUG] send_follow_to_remote_inbox returned {ok}", flush=True)
                 if ok:
                     messages.success(request, f"Follow request sent to {target.displayName}.")
                 else:
@@ -528,7 +523,6 @@ def follow_toggle(request, author_serial):
                         "It may be delivered when the node is reachable.",
                     )
             else:
-                print(f"[FOLLOW_DEBUG] target is LOCAL, skipping remote send", flush=True)
                 messages.success(request, f"Follow request sent to {target.displayName}.")
     elif action == "unfollow":
         Follow.objects.filter(follower=me, following=target).delete()
