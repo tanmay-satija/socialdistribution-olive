@@ -7,8 +7,56 @@ from django.utils import timezone
 from .models import Comment, Follow, Like, CommentLike
 
 
+def normalize_fqid(value):
+    """Normalize a FQID for storage and exact comparison."""
+    return str(value or "").strip().rstrip("/")
+
+
+def _web_from_fqid(fqid):
+    """Best-effort HTML URL derived from an API FQID."""
+    normalized = normalize_fqid(fqid)
+    if not normalized:
+        return ""
+    return normalized.replace("/api/", "/") + "/"
+
+
+def build_entry_fqid(entry, request):
+    """Return the canonical API id for an entry."""
+    if entry.remote_fqid:
+        return normalize_fqid(entry.remote_fqid)
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+    return f"{api_base}/authors/{entry.author.id}/entries/{entry.id}/"
+
+
+def build_comment_fqid(comment, request):
+    """Return the canonical API id for a comment."""
+    if comment.remote_fqid:
+        return normalize_fqid(comment.remote_fqid)
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+    return f"{api_base}/authors/{comment.author.id}/commented/{comment.id}"
+
+
+def build_like_fqid(like, request):
+    """Return the canonical API id for an entry-like or comment-like."""
+    if like.remote_fqid:
+        return normalize_fqid(like.remote_fqid)
+    api_base = request.build_absolute_uri("/api/").rstrip("/")
+    return f"{api_base}/authors/{like.author.id}/liked/{like.id}"
+
+
 def build_author_obj(author, request):
     """Build author dict for API (id, host, displayName, github, profileImage, web)."""
+    if author.remote_fqid:
+        remote_fqid = normalize_fqid(author.remote_fqid)
+        return {
+            "type": "author",
+            "id": remote_fqid,
+            "host": author.host or "",
+            "displayName": author.displayName or str(author.id),
+            "github": author.github or "",
+            "profileImage": author.profileImage or "",
+            "web": _web_from_fqid(remote_fqid),
+        }
     base = request.build_absolute_uri("/").rstrip("/")
     api_base = request.build_absolute_uri("/api/").rstrip("/")
     author_serial = str(author.id)
@@ -36,13 +84,12 @@ def _get_friend_ids(author):
 
 def build_entry_obj(entry, request, include_comments_likes=False):
     """Build entry dict for API. include_comments_likes=False for list/create/update."""
-    api_base = request.build_absolute_uri("/api/").rstrip("/")
     author = entry.author
     author_serial = str(author.id)
     entry_serial = str(entry.id)
-    entry_id = f"{api_base}/authors/{author_serial}/entries/{entry_serial}/"
+    entry_id = build_entry_fqid(entry, request)
     web_base = request.build_absolute_uri("/").rstrip("/")
-    web = f"{web_base}/authors/{author_serial}/entries/{entry_serial}/"
+    web = _web_from_fqid(entry.remote_fqid) if entry.remote_fqid else f"{web_base}/authors/{author_serial}/entries/{entry_serial}/"
     published = entry.published
     if timezone.is_naive(published):
         published = timezone.make_aware(published)
@@ -73,9 +120,10 @@ def build_entry_obj(entry, request, include_comments_likes=False):
             comments_qs = comments_qs.filter(author_id__in=allowed_ids)
         comments_count = comments_qs.count()
         comments_src = [build_comment_obj(c, request) for c in comments_qs[:5]]
+        comments_id = f"{normalize_fqid(entry_id)}/comments"
         data["comments"] = {
             "type": "comments",
-            "id": f"{api_base}/authors/{author_serial}/entries/{entry_serial}/comments",
+            "id": comments_id,
             "web": web,
             "page_number": 1,
             "size": 5,
@@ -86,9 +134,10 @@ def build_entry_obj(entry, request, include_comments_likes=False):
         likes_qs = Like.objects.filter(entry=entry).select_related("author")
         likes_count = likes_qs.count()
         likes_src = [build_like_obj(like, request) for like in likes_qs[:5]]
+        likes_id = f"{normalize_fqid(entry_id)}/likes"
         data["likes"] = {
             "type": "likes",
-            "id": f"{api_base}/authors/{author_serial}/entries/{entry_serial}/likes",
+            "id": likes_id,
             "web": web,
             "page_number": 1,
             "size": 50,
@@ -100,7 +149,6 @@ def build_entry_obj(entry, request, include_comments_likes=False):
 
 def build_comment_obj(comment, request):
     """Build comment dict for API."""
-    api_base = request.build_absolute_uri("/api/").rstrip("/")
     web_base = request.build_absolute_uri("/").rstrip("/")
 
     author = comment.author
@@ -108,13 +156,12 @@ def build_comment_obj(comment, request):
 
     # For entry/comment URLs, the spec uses the entry author's ID,
     # not the comment author's ID.
-    commenter_serial = str(author.id)
     entry_author_serial = str(entry.author.id)
-    comment_serial = str(comment.id)
     entry_serial = str(entry.id)
 
-    entry_id = f"{api_base}/authors/{entry_author_serial}/entries/{entry_serial}"
-    comment_id = f"{api_base}/authors/{commenter_serial}/commented/{comment_serial}"
+    entry_id = build_entry_fqid(entry, request)
+    comment_id = build_comment_fqid(comment, request)
+    web = _web_from_fqid(entry.remote_fqid) if entry.remote_fqid else f"{web_base}/authors/{entry_author_serial}/entries/{entry_serial}/"
 
     published = comment.published
     if timezone.is_naive(published):
@@ -129,16 +176,17 @@ def build_comment_obj(comment, request):
         "published": published_str,
         "id": comment_id,
         "entry": entry_id,
-        "web": f"{web_base}/authors/{entry_author_serial}/entries/{entry_serial}/",
+        "web": web,
     }
 
     # Attach likes summary for this comment.
     likes_qs = CommentLike.objects.filter(comment=comment).select_related("author")
     likes_count = likes_qs.count()
     likes_src = [build_comment_like_obj(like, request) for like in likes_qs[:5]]
+    likes_id = f"{normalize_fqid(comment_id)}/likes"
     base["likes"] = {
         "type": "likes",
-        "id": f"{api_base}/authors/{commenter_serial}/commented/{comment_serial}/likes",
+        "id": likes_id,
         "page_number": 1,
         "size": 50,
         "count": likes_count,
@@ -149,17 +197,10 @@ def build_comment_obj(comment, request):
 
 def build_comment_like_obj(like, request):
     """Build like object for a comment."""
-    api_base = request.build_absolute_uri("/api/").rstrip("/")
-
     author = like.author
     comment = like.comment
-    entry = comment.entry
-
-    author_serial = str(author.id)
-    entry_author_serial = str(entry.author.id)
-    comment_serial = str(comment.id)
-
-    comment_fqid = f"{api_base}/authors/{entry_author_serial}/entries/{entry.id}/comments/{comment_serial}"
+    like_id = build_like_fqid(like, request)
+    comment_fqid = build_comment_fqid(comment, request)
 
     published = like.published
     if timezone.is_naive(published):
@@ -170,25 +211,18 @@ def build_comment_like_obj(like, request):
         "type": "like",
         "author": build_author_obj(author, request),
         "published": published_str,
-        "id": f"{api_base}/authors/{author_serial}/liked/{like.id}",
+        "id": like_id,
         "object": comment_fqid,
     }
 
 
 def build_like_obj(like, request):
     """Build like dict for API."""
-    api_base = request.build_absolute_uri("/api/").rstrip("/")
-
     author = like.author
     entry = like.entry
 
-    author_serial = str(author.id)
-    entry_author_serial = str(entry.author.id)
-    like_serial = str(like.id)
-    entry_serial = str(entry.id)
-
-    entry_fqid = f"{api_base}/authors/{entry_author_serial}/entries/{entry_serial}"
-    entry_likes_id = f"{entry_fqid}/likes"
+    like_id = build_like_fqid(like, request)
+    entry_fqid = build_entry_fqid(entry, request)
 
     published = like.published
     if timezone.is_naive(published):
@@ -200,6 +234,6 @@ def build_like_obj(like, request):
         "type": "like",
         "author": build_author_obj(author, request),
         "published": published_str,
-        "id": f"{api_base}/authors/{author_serial}/liked/{like_serial}",
+        "id": like_id,
         "object": entry_fqid,
     }

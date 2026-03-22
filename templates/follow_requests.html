@@ -39,4 +39,39 @@
     <p class="follow-empty">No pending follow requests.</p>
     {% endif %}
 </div>
+
+{% if suggested_authors %}
+<aside class="suggested-panel">
+    <h3>People you might want to follow</h3>
+    <ul class="suggested-list">
+        {% for author in suggested_authors %}
+        <li class="suggested-item">
+            <a href="{% url 'web_profile' author_serial=author.id %}" class="suggested-author">
+                {% if author.profileImage %}
+                <img src="{{ author.profileImage }}" alt="" class="suggested-avatar">
+                {% else %}
+                <span class="suggested-avatar-placeholder"></span>
+                {% endif %}
+                <span class="suggested-name">{{ author.displayName|default:author.id }}</span>
+            </a>
+            {% if author.has_pending_request %}
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="inline-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="cancel_request">
+                <input type="hidden" name="next" value="{% url 'web_follow_requests' %}">
+                <button type="submit" class="btn btn-small btn-requested">Requested</button>
+            </form>
+            {% else %}
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="inline-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="follow">
+                <input type="hidden" name="next" value="{% url 'web_follow_requests' %}">
+                <button type="submit" class="btn btn-small btn-follow">Follow</button>
+            </form>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+</aside>
+{% endif %}
 {% endblock %}

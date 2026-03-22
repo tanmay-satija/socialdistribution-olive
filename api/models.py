@@ -14,6 +14,50 @@ from django.conf import settings
 from django.db import models
 
 
+class Node(models.Model):
+    """
+    Registered remote node for inter-node communication (Part 3+).
+
+    Each entry represents a peer node that this server can communicate with.
+    The admin configures these via the admin panel with HTTP Basic auth
+    credentials so that our node can call their API and vice-versa.
+    """
+
+    host = models.URLField(
+        unique=True,
+        help_text="Base API URL of the remote node, e.g. https://other-node.herokuapp.com/api/",
+    )
+    display_name = models.CharField(max_length=255, blank=True, default="")
+    username = models.CharField(
+        max_length=255,
+        help_text="HTTP Basic auth username our node uses when calling the remote API.",
+    )
+    password = models.CharField(
+        max_length=255,
+        help_text="HTTP Basic auth password our node uses when calling the remote API.",
+    )
+    our_username = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Username the remote node uses when calling OUR API (for inbound auth).",
+    )
+    our_password = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Password the remote node uses when calling OUR API (for inbound auth).",
+    )
+    is_active = models.BooleanField(default=True)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["display_name", "host"]
+
+    def __str__(self):
+        return self.display_name or self.host
+
+
 class Author(models.Model):
     """
     Author model per API spec.
@@ -21,6 +65,9 @@ class Author(models.Model):
     User story: As an author, I want a consistent identity per node,
     so that URLs to me/my entries are predictable and don't stop working.
     User story: As an author, I want to be able to edit my profile.
+
+    Remote authors (US 6.2) have user=None and a remote_fqid pointing to
+    their canonical URL on the origin node.
     """
 
     id = models.UUIDField(
@@ -42,6 +89,11 @@ class Author(models.Model):
         related_name="author_profile",
         help_text="Linked user can edit this profile via web.",
     )
+    remote_fqid = models.URLField(
+        blank=True,
+        default="",
+        help_text="Fully-qualified ID on the remote node (empty for local authors).",
+    )
 
     class Meta:
         ordering = ["displayName"]
@@ -51,6 +103,10 @@ class Author(models.Model):
 
     def __str__(self):
         return self.displayName or str(self.id)
+
+    @property
+    def is_remote(self):
+        return bool(self.remote_fqid)
 
 
 class Entry(models.Model):
@@ -118,6 +174,12 @@ class Entry(models.Model):
         unique=True,
         help_text="GitHub event ID for deduplication when importing from GitHub (US 1.4).",
     )
+    remote_fqid = models.URLField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Canonical fully-qualified ID on the remote node (null for local entries).",
+    )
 
     class Meta:
         ordering = ["-published"]
@@ -176,6 +238,12 @@ class Comment(models.Model):
         default=Entry.CONTENT_PLAIN,
     )
     published = models.DateTimeField(auto_now_add=True)
+    remote_fqid = models.URLField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Canonical fully-qualified ID on the remote node (null for local comments).",
+    )
 
     class Meta:
         ordering = ["-published"]
@@ -210,6 +278,12 @@ class Like(models.Model):
         related_name="likes",
     )
     published = models.DateTimeField(auto_now_add=True)
+    remote_fqid = models.URLField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Canonical fully-qualified ID on the remote node (null for local likes).",
+    )
 
     class Meta:
         unique_together = ("author", "entry")
@@ -245,6 +319,12 @@ class CommentLike(models.Model):
         related_name="likes",
     )
     published = models.DateTimeField(auto_now_add=True)
+    remote_fqid = models.URLField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Canonical fully-qualified ID on the remote node (null for local comment likes).",
+    )
 
     class Meta:
         unique_together = ("author", "comment")

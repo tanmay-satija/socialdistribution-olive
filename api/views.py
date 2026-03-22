@@ -7,6 +7,8 @@ User stories: #7 profile management, #8 make entries, #10 edit entries,
 
 import base64
 import json
+import uuid as uuid_mod
+from urllib.parse import unquote
 from django.contrib.auth import get_user_model
 from django.core.paginator import Paginator
 from django.db.models import Q
@@ -15,10 +17,30 @@ from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view as require_http_methods
 from rest_framework.response import Response
 
-from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, are_friends
-from .utils import build_author_obj, build_entry_obj, build_comment_obj, build_like_obj, build_comment_like_obj
+from .authentication import _NodeUser
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, Node, are_friends
+from .utils import (
+    build_author_obj,
+    build_comment_like_obj,
+    build_comment_obj,
+    build_entry_obj,
+    build_like_obj,
+    normalize_fqid,
+)
 
 User = get_user_model()
+
+
+def _is_authenticated_node(request):
+    """Return True if the request was authenticated via NodeBasicAuthentication."""
+    return isinstance(getattr(request, "user", None), _NodeUser)
+
+
+def _get_authenticated_node(request):
+    """Return the Node instance if authenticated via node auth, else None."""
+    if _is_authenticated_node(request):
+        return request.auth
+    return None
 
 
 def JsonResponse(data, status=200, **kwargs):
@@ -47,6 +69,62 @@ def _get_request_author(request):
 def _is_node_admin(request):
     """Return True when request.user is an authenticated node admin (staff)."""
     return bool(getattr(request, "user", None) and request.user.is_authenticated and request.user.is_staff)
+
+
+def _normalize_incoming_fqid(fqid):
+    """Decode and normalize a FQID captured from a request path or payload."""
+    return normalize_fqid(unquote(str(fqid or "")))
+
+
+def _candidate_local_api_bases(request=None, author=None):
+    """Return canonical API bases that may represent this local node."""
+    bases = set()
+    if request is not None:
+        bases.add(normalize_fqid(request.build_absolute_uri("/api/")))
+    if author is not None and not author.remote_fqid and author.host:
+        host = normalize_fqid(author.host)
+        if host:
+            if host.endswith("/api"):
+                bases.add(host)
+            else:
+                bases.add(f"{host}/api")
+    return {base for base in bases if base}
+
+
+def _matches_local_author_fqid(fqid, author, request=None):
+    normalized = _normalize_incoming_fqid(fqid)
+    if not normalized or author.remote_fqid:
+        return False
+    return any(normalized == f"{api_base}/authors/{author.id}" for api_base in _candidate_local_api_bases(request, author))
+
+
+def _matches_local_entry_fqid(fqid, entry, request=None):
+    normalized = _normalize_incoming_fqid(fqid)
+    if not normalized or entry.remote_fqid:
+        return False
+    return any(
+        normalized == f"{api_base}/authors/{entry.author.id}/entries/{entry.id}"
+        for api_base in _candidate_local_api_bases(request, entry.author)
+    )
+
+
+def _matches_local_comment_fqid(fqid, comment, request=None):
+    normalized = _normalize_incoming_fqid(fqid)
+    if not normalized or comment.remote_fqid:
+        return False
+    for api_base in _candidate_local_api_bases(request, comment.author):
+        if normalized == f"{api_base}/authors/{comment.author.id}/commented/{comment.id}":
+            return True
+        if normalized == f"{api_base}/authors/{comment.entry.author.id}/entries/{comment.entry.id}/comments/{comment.id}":
+            return True
+    return False
+
+
+def _matches_local_like_fqid(fqid, like, request=None):
+    normalized = _normalize_incoming_fqid(fqid)
+    if not normalized or like.remote_fqid:
+        return False
+    return any(normalized == f"{api_base}/authors/{like.author.id}/liked/{like.id}" for api_base in _candidate_local_api_bases(request, like.author))
 
 
 def _author_can_edit(request, author):
@@ -180,6 +258,9 @@ def author_entries_list(request, author_serial):
             contentType=content_type[:50],
             visibility=visibility,
         )
+        # US 2.2: distribute entry to remote followers/friends
+        from .remote import send_entry_to_followers
+        send_entry_to_followers(entry, request)
         return JsonResponse(build_entry_obj(entry, request), status=201)
 
 
@@ -226,6 +307,9 @@ def author_entry_detail(request, author_serial, entry_serial):
         if "visibility" in body and body["visibility"] in dict(Entry.VISIBILITY_CHOICES):
             entry.visibility = body["visibility"]
         entry.save()
+        # US 2.4: re-send edited entry to remote followers/friends
+        from .remote import send_entry_to_followers
+        send_entry_to_followers(entry, request)
         return JsonResponse(build_entry_obj(entry, request, include_comments_likes=True))
     if request.method == "DELETE":
         rejection = _reject_non_author_modification(request, author, "delete")
@@ -233,8 +317,12 @@ def author_entry_detail(request, author_serial, entry_serial):
             return rejection
         if entry.visibility == Entry.VISIBILITY_DELETED:
             return JsonResponse({"detail": "Entry already deleted."}, status=404)
+        original_visibility = entry.visibility
         entry.visibility = Entry.VISIBILITY_DELETED
         entry.save()
+        # US 2.10: re-send deleted entry to remote inboxes
+        from .remote import send_deleted_entry_to_followers
+        send_deleted_entry_to_followers(entry, request, original_visibility)
         return JsonResponse({"detail": "Entry deleted."}, status=200)
 
 
@@ -324,17 +412,200 @@ def _extract_author_serial_from_fqid(fqid):
     Extract the author UUID from a fully-qualified ID like
     http://host/api/authors/<uuid>/ — returns the last path segment.
     """
-    stripped = fqid.rstrip("/")
+    stripped = _normalize_incoming_fqid(fqid)
     return stripped.rsplit("/", 1)[-1]
 
 
-def _resolve_local_author_from_fqid(fqid):
+def _resolve_local_author_from_fqid(fqid, request=None):
     """Return local Author for the given FQID, or None."""
+    from django.core.exceptions import ValidationError
     serial = _extract_author_serial_from_fqid(fqid)
     try:
-        return Author.objects.get(id=serial)
-    except (Author.DoesNotExist, ValueError):
+        author = Author.objects.get(id=serial, remote_fqid="")
+    except (Author.DoesNotExist, ValueError, ValidationError):
         return None
+    return author if _matches_local_author_fqid(fqid, author, request) else None
+
+
+def _resolve_author_from_fqid(fqid, request=None):
+    """Resolve a local or remote author from their canonical FQID."""
+    normalized = _normalize_incoming_fqid(fqid)
+    if not normalized:
+        return None
+    remote = Author.objects.filter(remote_fqid=normalized).first()
+    if remote is not None:
+        return remote
+    return _resolve_local_author_from_fqid(normalized, request=request)
+
+
+def _extract_entry_author_fqid(entry_fqid):
+    normalized = _normalize_incoming_fqid(entry_fqid)
+    marker = "/entries/"
+    if marker not in normalized:
+        return ""
+    return normalized.split(marker, 1)[0]
+
+
+def _extract_comment_author_fqid(comment_fqid):
+    normalized = _normalize_incoming_fqid(comment_fqid)
+    marker = "/commented/"
+    if marker not in normalized:
+        return ""
+    return normalized.split(marker, 1)[0]
+
+
+def _extract_comment_entry_fqid(comment_fqid):
+    normalized = _normalize_incoming_fqid(comment_fqid)
+    marker = "/comments/"
+    if marker not in normalized:
+        return ""
+    return normalized.split(marker, 1)[0]
+
+
+def _extract_like_author_fqid(like_fqid):
+    normalized = _normalize_incoming_fqid(like_fqid)
+    marker = "/liked/"
+    if marker not in normalized:
+        return ""
+    return normalized.split(marker, 1)[0]
+
+
+def _resolve_entry_from_fqid(entry_fqid, request=None):
+    """Resolve an entry by exact remote FQID first, then by local author/id pair."""
+    normalized = _normalize_incoming_fqid(entry_fqid)
+    if not normalized:
+        return None
+
+    entry = Entry.objects.select_related("author").filter(remote_fqid=normalized).first()
+    if entry is not None:
+        return entry
+
+    serial = _extract_serial_from_fqid(normalized)
+    author_fqid = _extract_entry_author_fqid(normalized)
+    author = _resolve_author_from_fqid(author_fqid, request=request) if author_fqid else None
+    if author is not None:
+        entry = Entry.objects.select_related("author").filter(
+            id=serial,
+            author=author,
+            remote_fqid__isnull=True,
+        ).first()
+        if entry is not None and _matches_local_entry_fqid(normalized, entry, request):
+            return entry
+
+    try:
+        entry = Entry.objects.select_related("author").filter(id=serial, remote_fqid__isnull=True).first()
+    except ValueError:
+        return None
+    return entry if entry is not None and _matches_local_entry_fqid(normalized, entry, request) else None
+
+
+def _resolve_comment_from_fqid(comment_fqid, request=None):
+    """Resolve a comment by exact remote FQID first, then by its local canonical URL."""
+    normalized = _normalize_incoming_fqid(comment_fqid)
+    if not normalized:
+        return None
+
+    comment = Comment.objects.select_related("author", "entry", "entry__author").filter(
+        remote_fqid=normalized,
+    ).first()
+    if comment is not None:
+        return comment
+
+    serial = _extract_serial_from_fqid(normalized)
+    author_fqid = _extract_comment_author_fqid(normalized)
+    if author_fqid:
+        author = _resolve_author_from_fqid(author_fqid, request=request)
+        if author is not None:
+            comment = Comment.objects.select_related("author", "entry", "entry__author").filter(
+                id=serial,
+                author=author,
+                remote_fqid__isnull=True,
+            ).first()
+            if comment is not None and _matches_local_comment_fqid(normalized, comment, request):
+                return comment
+
+    entry_fqid = _extract_comment_entry_fqid(normalized)
+    if entry_fqid:
+        entry = _resolve_entry_from_fqid(entry_fqid, request=request)
+        if entry is not None:
+            comment = Comment.objects.select_related("author", "entry", "entry__author").filter(
+                id=serial,
+                entry=entry,
+                remote_fqid__isnull=True,
+            ).first()
+            if comment is not None and _matches_local_comment_fqid(normalized, comment, request):
+                return comment
+
+    try:
+        comment = Comment.objects.select_related("author", "entry", "entry__author").filter(
+            id=serial,
+            remote_fqid__isnull=True,
+        ).first()
+    except ValueError:
+        return None
+    if comment is None:
+        return None
+    if normalized == serial or _matches_local_comment_fqid(normalized, comment, request):
+        return comment
+    return None
+
+
+def _resolve_like_from_fqid(like_fqid, request=None):
+    """Resolve an entry-like or comment-like by exact FQID or local author/id pair."""
+    normalized = _normalize_incoming_fqid(like_fqid)
+    if not normalized:
+        return None
+
+    like = Like.objects.select_related("author", "entry", "entry__author").filter(
+        remote_fqid=normalized,
+    ).first()
+    if like is not None:
+        return like
+
+    clike = CommentLike.objects.select_related(
+        "author", "comment", "comment__entry", "comment__entry__author",
+    ).filter(remote_fqid=normalized).first()
+    if clike is not None:
+        return clike
+
+    serial = _extract_serial_from_fqid(normalized)
+    author_fqid = _extract_like_author_fqid(normalized)
+    author = _resolve_author_from_fqid(author_fqid, request=request) if author_fqid else None
+    if author is not None:
+        like = Like.objects.select_related("author", "entry", "entry__author").filter(
+            id=serial,
+            author=author,
+            remote_fqid__isnull=True,
+        ).first()
+        if like is not None and _matches_local_like_fqid(normalized, like, request):
+            return like
+        clike = CommentLike.objects.select_related(
+            "author", "comment", "comment__entry", "comment__entry__author",
+        ).filter(
+            id=serial,
+            author=author,
+            remote_fqid__isnull=True,
+        ).first()
+        if clike is not None and _matches_local_like_fqid(normalized, clike, request):
+            return clike
+        return None
+
+    try:
+        like = Like.objects.select_related("author", "entry", "entry__author").filter(
+            id=serial,
+            remote_fqid__isnull=True,
+        ).first()
+        if like is not None and _matches_local_like_fqid(normalized, like, request):
+            return like
+        clike = CommentLike.objects.select_related(
+            "author", "comment", "comment__entry", "comment__entry__author",
+        ).filter(
+            id=serial,
+            remote_fqid__isnull=True,
+        ).first()
+    except ValueError:
+        return None
+    return clike if clike is not None and _matches_local_like_fqid(normalized, clike, request) else None
 
 
 # ----- Following (US 6.1) -----
@@ -365,9 +636,11 @@ def following_detail(request, author_serial, foreign_author_id):
     GET: check if author_serial follows foreign_author_id (200/404).
     PUT: author_serial wants to follow foreign_author_id (creates follow).
     DELETE: unfollow.
+
+    US 6.2: Also resolves remote authors by their FQID.
     """
     author = get_object_or_404(Author, id=author_serial)
-    target = _resolve_local_author_from_fqid(foreign_author_id)
+    target = _resolve_author_from_fqid(foreign_author_id, request=request)
     if target is None:
         return JsonResponse({"detail": "Author not found."}, status=404)
 
@@ -439,9 +712,11 @@ def follower_detail(request, author_serial, foreign_author_id):
     GET: check if foreign_author_id is a follower of author_serial (200/404).
     PUT: accept a pending follow request from foreign_author_id (US 6.3).
     DELETE: deny request / remove follower (auth required as author_serial).
+
+    US 6.2: Also resolves remote authors by their FQID.
     """
     author = get_object_or_404(Author, id=author_serial)
-    other = _resolve_local_author_from_fqid(foreign_author_id)
+    other = _resolve_author_from_fqid(foreign_author_id, request=request)
     if other is None:
         return JsonResponse({"detail": "Author not found."}, status=404)
 
@@ -507,7 +782,7 @@ def friends_list(request, author_serial):
 def friend_detail(request, author_serial, foreign_author_id):
     """GET: check if foreign_author_id is a friend of author_serial (200/404)."""
     author = get_object_or_404(Author, id=author_serial)
-    other = _resolve_local_author_from_fqid(foreign_author_id)
+    other = _resolve_author_from_fqid(foreign_author_id, request=request)
     if other is None:
         return JsonResponse({"detail": "Author not found."}, status=404)
     if not are_friends(author, other):
@@ -550,6 +825,7 @@ def inbox_post(request, author_serial):
     GET: list inbox items (placeholder — returns empty for now).
 
     US 8.5: RESTful interface for inter-node and alternate-client operations.
+    US 8.8: Reject requests from nodes without valid credentials.
     """
     author = get_object_or_404(Author, id=author_serial)
 
@@ -562,6 +838,19 @@ def inbox_post(request, author_serial):
             "items": [],
         })
 
+    # US 8.8: POST requires either a logged-in local user, staff, or valid node auth.
+    is_local_user = (
+        getattr(request, "user", None)
+        and hasattr(request.user, "is_authenticated")
+        and request.user.is_authenticated
+        and not _is_authenticated_node(request)
+    )
+    if not is_local_user and not _is_authenticated_node(request):
+        return JsonResponse(
+            {"detail": "Authentication required. Provide valid HTTP Basic Auth node credentials."},
+            status=401,
+        )
+
     try:
         body = json.loads(request.body or "{}")
     except json.JSONDecodeError:
@@ -572,7 +861,11 @@ def inbox_post(request, author_serial):
     if obj_type == "follow":
         actor_obj = body.get("actor", {})
         actor_id = actor_obj.get("id", "") if isinstance(actor_obj, dict) else ""
-        actor = _resolve_local_author_from_fqid(actor_id)
+        actor = _resolve_author_from_fqid(actor_id, request=request)
+        if actor is None or (actor is not None and actor.is_remote):
+            from .remote import get_or_create_remote_author
+            if isinstance(actor_obj, dict) and actor_obj.get("id"):
+                actor = get_or_create_remote_author(actor_obj)
         if actor is None:
             return JsonResponse({"detail": "Actor author not found."}, status=404)
         if actor.pk == author.pk:
@@ -594,40 +887,144 @@ def inbox_post(request, author_serial):
     if obj_type == "like":
         actor_obj = body.get("author", {})
         actor_id = actor_obj.get("id", "") if isinstance(actor_obj, dict) else ""
-        actor = _resolve_local_author_from_fqid(actor_id)
+        actor = _resolve_author_from_fqid(actor_id, request=request)
+        if actor is None:
+            from .remote import get_or_create_remote_author
+            if isinstance(actor_obj, dict) and actor_obj.get("id"):
+                actor = get_or_create_remote_author(actor_obj)
         if actor is None:
             return JsonResponse({"detail": "Author not found."}, status=404)
         object_url = body.get("object", "")
-        entry_serial = _extract_author_serial_from_fqid(object_url)
-        try:
-            entry = Entry.objects.get(id=entry_serial, author=author)
-        except (Entry.DoesNotExist, ValueError):
-            return JsonResponse({"detail": "Entry not found."}, status=404)
-        Like.objects.get_or_create(author=actor, entry=entry)
-        return JsonResponse({"detail": "Like received."}, status=201)
+        remote_like_fqid = _normalize_incoming_fqid(body.get("id", ""))
+
+        comment = _resolve_comment_from_fqid(object_url, request=request)
+        if comment is not None:
+            clike = CommentLike.objects.filter(remote_fqid=remote_like_fqid).first() if remote_like_fqid else None
+            created = False
+            if clike is None:
+                clike, created = CommentLike.objects.get_or_create(
+                    author=actor,
+                    comment=comment,
+                    defaults={"remote_fqid": remote_like_fqid or None},
+                )
+            elif remote_like_fqid and clike.remote_fqid != remote_like_fqid:
+                clike.remote_fqid = remote_like_fqid
+                clike.save(update_fields=["remote_fqid"])
+            return JsonResponse(build_comment_like_obj(clike, request), status=201 if created else 200)
+
+        entry = _resolve_entry_from_fqid(object_url, request=request)
+        if entry is None or entry.author_id != author.pk:
+            return JsonResponse({"detail": "Entry or comment not found."}, status=404)
+
+        like = Like.objects.filter(remote_fqid=remote_like_fqid).first() if remote_like_fqid else None
+        created = False
+        if like is None:
+            like, created = Like.objects.get_or_create(
+                author=actor,
+                entry=entry,
+                defaults={"remote_fqid": remote_like_fqid or None},
+            )
+        elif remote_like_fqid and like.remote_fqid != remote_like_fqid:
+            like.remote_fqid = remote_like_fqid
+            like.save(update_fields=["remote_fqid"])
+        return JsonResponse(build_like_obj(like, request), status=201 if created else 200)
 
     if obj_type == "comment":
         actor_obj = body.get("author", {})
         actor_id = actor_obj.get("id", "") if isinstance(actor_obj, dict) else ""
-        actor = _resolve_local_author_from_fqid(actor_id)
+        actor = _resolve_author_from_fqid(actor_id, request=request)
+        if actor is None:
+            from .remote import get_or_create_remote_author
+            if isinstance(actor_obj, dict) and actor_obj.get("id"):
+                actor = get_or_create_remote_author(actor_obj)
         if actor is None:
             return JsonResponse({"detail": "Author not found."}, status=404)
         entry_url = body.get("entry", "")
-        entry_serial = _extract_author_serial_from_fqid(entry_url)
-        try:
-            entry = Entry.objects.get(id=entry_serial, author=author)
-        except (Entry.DoesNotExist, ValueError):
+        entry = _resolve_entry_from_fqid(entry_url, request=request)
+        if entry is None or entry.author_id != author.pk:
             return JsonResponse({"detail": "Entry not found."}, status=404)
         text = str(body.get("comment", "")).strip()
         if not text:
             return JsonResponse({"detail": "Comment text required."}, status=400)
         content_type = str(body.get("contentType", Entry.CONTENT_PLAIN))[:50]
-        comment = Comment.objects.create(
-            author=actor, entry=entry, comment=text, contentType=content_type,
-        )
-        return JsonResponse(build_comment_obj(comment, request), status=201)
+        remote_comment_fqid = _normalize_incoming_fqid(body.get("id", ""))
+        comment = Comment.objects.filter(remote_fqid=remote_comment_fqid).first() if remote_comment_fqid else None
+        created = False
+        if comment is None:
+            comment = Comment.objects.create(
+                author=actor,
+                entry=entry,
+                comment=text,
+                contentType=content_type,
+                remote_fqid=remote_comment_fqid or None,
+            )
+            created = True
+        else:
+            comment.author = actor
+            comment.entry = entry
+            comment.comment = text
+            comment.contentType = content_type
+            comment.save(update_fields=["author", "entry", "comment", "contentType"])
+        return JsonResponse(build_comment_obj(comment, request), status=201 if created else 200)
 
     if obj_type == "entry":
+        # US 2.2: store the incoming remote entry so the local author's
+        # stream can display it.
+        author_obj = body.get("author", {})
+        if isinstance(author_obj, dict) and author_obj.get("id"):
+            from .remote import get_or_create_remote_author
+            remote_author = get_or_create_remote_author(author_obj)
+        else:
+            remote_author = None
+
+        if remote_author is None:
+            return JsonResponse({"detail": "Entry author not resolvable."}, status=400)
+
+        # Extract entry fields from the incoming object
+        entry_fqid = _normalize_incoming_fqid(body.get("id", ""))
+        title = str(body.get("title", ""))[:255]
+        description = str(body.get("description", ""))[:500]
+        content = str(body.get("content", ""))
+        content_type = str(body.get("contentType", Entry.CONTENT_PLAIN))[:50]
+        visibility = str(body.get("visibility", Entry.VISIBILITY_PUBLIC))
+        if visibility not in dict(Entry.VISIBILITY_CHOICES):
+            visibility = Entry.VISIBILITY_PUBLIC
+
+        # Prefer exact FQID matching for remote updates. Fallback to the
+        # author/id pair when migrating older rows that predate remote_fqid.
+        existing = Entry.objects.filter(remote_fqid=entry_fqid).first() if entry_fqid else None
+        entry_serial = _extract_serial_from_fqid(entry_fqid) if entry_fqid else ""
+        try:
+            entry_uuid = uuid_mod.UUID(entry_serial)
+        except (ValueError, AttributeError):
+            entry_uuid = uuid_mod.uuid4()
+
+        if existing is None:
+            existing = Entry.objects.filter(id=entry_uuid, author=remote_author).first()
+            if existing and not existing.remote_fqid and entry_fqid:
+                existing.remote_fqid = entry_fqid
+
+        if existing:
+            existing.title = title
+            existing.description = description
+            existing.content = content
+            existing.contentType = content_type
+            existing.visibility = visibility
+            if entry_fqid:
+                existing.remote_fqid = entry_fqid
+            existing.save()
+            return JsonResponse({"detail": "Entry updated."}, status=200)
+
+        Entry.objects.create(
+            id=entry_uuid,
+            author=remote_author,
+            title=title,
+            description=description,
+            content=content,
+            contentType=content_type,
+            visibility=visibility,
+            remote_fqid=entry_fqid or None,
+        )
         return JsonResponse({"detail": "Entry received."}, status=201)
 
     return JsonResponse({"detail": f"Unknown type: {obj_type}"}, status=400)
@@ -723,14 +1120,8 @@ def entry_comment_detail(request, author_serial, entry_serial, comment_fqid):
         if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author)):
             return JsonResponse({"detail": "Not found or not allowed"}, status=404)
 
-    # comment_fqid is a percent-encoded FQID; we only care about the last path segment (UUID)
-    from urllib.parse import unquote
-
-    decoded = unquote(comment_fqid).rstrip("/")
-    comment_serial = decoded.rsplit("/", 1)[-1]
-    try:
-        comment = Comment.objects.get(id=comment_serial, entry=entry)
-    except (Comment.DoesNotExist, ValueError):
+    comment = _resolve_comment_from_fqid(comment_fqid, request=request)
+    if comment is None or comment.entry_id != entry.pk:
         return JsonResponse({"detail": "Not found."}, status=404)
     return JsonResponse(build_comment_obj(comment, request))
 
@@ -753,13 +1144,8 @@ def comment_likes_list(request, author_serial, entry_serial, comment_fqid):
         if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, author)):
             return JsonResponse({"detail": "Not found or not allowed"}, status=404)
 
-    from urllib.parse import unquote
-
-    decoded = unquote(comment_fqid).rstrip("/")
-    comment_serial = decoded.rsplit("/", 1)[-1]
-    try:
-        comment = Comment.objects.get(id=comment_serial, entry=entry)
-    except (Comment.DoesNotExist, ValueError):
+    comment = _resolve_comment_from_fqid(comment_fqid, request=request)
+    if comment is None or comment.entry_id != entry.pk:
         return JsonResponse({"detail": "Not found."}, status=404)
 
     page_num = max(1, int(request.GET.get("page", 1)))
@@ -770,11 +1156,14 @@ def comment_likes_list(request, author_serial, entry_serial, comment_fqid):
     items = [build_comment_like_obj(like, request) for like in page.object_list]
 
     api_base = request.build_absolute_uri("/api/").rstrip("/")
-    author_serial_str = str(author.id)
-    entry_serial_str = str(entry.id)
+    comment_base = (
+        normalize_fqid(comment.remote_fqid)
+        if comment.remote_fqid
+        else f"{api_base}/authors/{author.id}/commented/{comment.id}"
+    )
     return JsonResponse({
         "type": "likes",
-        "id": f"{api_base}/authors/{author_serial_str}/entries/{entry_serial_str}/comments/{comment_serial}/likes",
+        "id": f"{comment_base}/likes",
         "page_number": page_num,
         "size": size,
         "count": paginator.count,
@@ -864,10 +1253,8 @@ def commented_list(request, author_serial):
     if not entry_fqid:
         return JsonResponse({"detail": "Field 'entry' (FQID) is required."}, status=400)
 
-    entry_serial = _extract_serial_from_fqid(entry_fqid)
-    try:
-        entry = Entry.objects.select_related("author").get(id=entry_serial)
-    except (Entry.DoesNotExist, ValueError):
+    entry = _resolve_entry_from_fqid(entry_fqid, request=request)
+    if entry is None:
         return JsonResponse({"detail": "Entry not found."}, status=404)
 
     text = str(body.get("comment", "")).strip()
@@ -973,18 +1360,15 @@ def liked_detail(request, author_serial, like_serial):
 
 def _extract_serial_from_fqid(fqid):
     """Extract the last path segment (UUID) from a FQID."""
-    from urllib.parse import unquote
-    decoded = unquote(fqid).rstrip("/")
+    decoded = _normalize_incoming_fqid(fqid)
     return decoded.rsplit("/", 1)[-1]
 
 
 @require_http_methods(["GET"])
 def entry_by_fqid(request, entry_fqid):
     """GET: retrieve an entry by its fully-qualified ID."""
-    serial = _extract_serial_from_fqid(entry_fqid)
-    try:
-        entry = Entry.objects.select_related("author").get(id=serial)
-    except (Entry.DoesNotExist, ValueError):
+    entry = _resolve_entry_from_fqid(entry_fqid, request=request)
+    if entry is None:
         return JsonResponse({"detail": "Not found."}, status=404)
 
     req_author = _get_request_author(request)
@@ -1001,10 +1385,8 @@ def entry_by_fqid(request, entry_fqid):
 @require_http_methods(["GET"])
 def entry_image_by_fqid(request, entry_fqid):
     """GET: retrieve the image of an entry by its FQID."""
-    serial = _extract_serial_from_fqid(entry_fqid)
-    try:
-        entry = Entry.objects.select_related("author").get(id=serial)
-    except (Entry.DoesNotExist, ValueError):
+    entry = _resolve_entry_from_fqid(entry_fqid, request=request)
+    if entry is None:
         return JsonResponse({"detail": "Not found."}, status=404)
 
     is_admin = _is_node_admin(request)
@@ -1028,10 +1410,8 @@ def entry_image_by_fqid(request, entry_fqid):
 @require_http_methods(["GET"])
 def entry_comments_by_fqid(request, entry_fqid):
     """GET: list comments on an entry looked up by FQID."""
-    serial = _extract_serial_from_fqid(entry_fqid)
-    try:
-        entry = Entry.objects.select_related("author").get(id=serial)
-    except (Entry.DoesNotExist, ValueError):
+    entry = _resolve_entry_from_fqid(entry_fqid, request=request)
+    if entry is None:
         return JsonResponse({"detail": "Not found."}, status=404)
 
     req_author = _get_request_author(request)
@@ -1049,10 +1429,10 @@ def entry_comments_by_fqid(request, entry_fqid):
     paginator = Paginator(comments_qs, size)
     page = paginator.get_page(page_num)
     items = [build_comment_obj(c, request) for c in page.object_list]
-    api_base = request.build_absolute_uri("/api/").rstrip("/")
+    comments_id = f"{normalize_fqid(entry.remote_fqid) if entry.remote_fqid else request.build_absolute_uri(f'/api/authors/{entry.author.id}/entries/{entry.id}/').rstrip('/')}/comments"
     return JsonResponse({
         "type": "comments",
-        "id": f"{api_base}/authors/{entry.author.id}/entries/{entry.id}/comments",
+        "id": comments_id,
         "page_number": page_num,
         "size": size,
         "count": paginator.count,
@@ -1063,10 +1443,8 @@ def entry_comments_by_fqid(request, entry_fqid):
 @require_http_methods(["GET"])
 def entry_likes_by_fqid(request, entry_fqid):
     """GET: list likes on an entry looked up by FQID."""
-    serial = _extract_serial_from_fqid(entry_fqid)
-    try:
-        entry = Entry.objects.select_related("author").get(id=serial)
-    except (Entry.DoesNotExist, ValueError):
+    entry = _resolve_entry_from_fqid(entry_fqid, request=request)
+    if entry is None:
         return JsonResponse({"detail": "Not found."}, status=404)
 
     req_author = _get_request_author(request)
@@ -1084,10 +1462,10 @@ def entry_likes_by_fqid(request, entry_fqid):
     paginator = Paginator(likes_qs, size)
     page = paginator.get_page(page_num)
     items = [build_like_obj(like, request) for like in page.object_list]
-    api_base = request.build_absolute_uri("/api/").rstrip("/")
+    likes_id = f"{normalize_fqid(entry.remote_fqid) if entry.remote_fqid else request.build_absolute_uri(f'/api/authors/{entry.author.id}/entries/{entry.id}/').rstrip('/')}/likes"
     return JsonResponse({
         "type": "likes",
-        "id": f"{api_base}/authors/{entry.author.id}/entries/{entry.id}/likes",
+        "id": likes_id,
         "page_number": page_num,
         "size": size,
         "count": paginator.count,
@@ -1098,10 +1476,8 @@ def entry_likes_by_fqid(request, entry_fqid):
 @require_http_methods(["GET"])
 def comment_by_fqid(request, comment_fqid):
     """GET: retrieve a single comment by its FQID."""
-    serial = _extract_serial_from_fqid(comment_fqid)
-    try:
-        comment = Comment.objects.select_related("author", "entry", "entry__author").get(id=serial)
-    except (Comment.DoesNotExist, ValueError):
+    comment = _resolve_comment_from_fqid(comment_fqid, request=request)
+    if comment is None:
         return JsonResponse({"detail": "Not found."}, status=404)
 
     entry = comment.entry
@@ -1120,9 +1496,12 @@ def comment_by_fqid(request, comment_fqid):
 @require_http_methods(["GET"])
 def like_by_fqid(request, like_fqid):
     """GET: retrieve a single like by its FQID (entry-like or comment-like)."""
-    serial = _extract_serial_from_fqid(like_fqid)
-    try:
-        like = Like.objects.select_related("author", "entry", "entry__author").get(id=serial)
+    like_obj = _resolve_like_from_fqid(like_fqid, request=request)
+    if like_obj is None:
+        return JsonResponse({"detail": "Not found."}, status=404)
+
+    if isinstance(like_obj, Like):
+        like = like_obj
         entry = like.entry
         req_author = _get_request_author(request)
         is_admin = _is_node_admin(request)
@@ -1133,22 +1512,15 @@ def like_by_fqid(request, like_fqid):
             if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, entry.author)):
                 return JsonResponse({"detail": "Not found or not allowed"}, status=404)
         return JsonResponse(build_like_obj(like, request))
-    except (Like.DoesNotExist, ValueError):
-        pass
-    try:
-        clike = CommentLike.objects.select_related(
-            "author", "comment", "comment__entry", "comment__entry__author",
-        ).get(id=serial)
-        entry = clike.comment.entry
-        req_author = _get_request_author(request)
-        is_admin = _is_node_admin(request)
-        is_author = req_author is not None and req_author.pk == entry.author.pk
-        if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+
+    clike = like_obj
+    entry = clike.comment.entry
+    req_author = _get_request_author(request)
+    is_admin = _is_node_admin(request)
+    is_author = req_author is not None and req_author.pk == entry.author.pk
+    if entry.visibility == Entry.VISIBILITY_DELETED and not is_admin:
+        return JsonResponse({"detail": "Not found or not allowed"}, status=404)
+    if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
+        if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, entry.author)):
             return JsonResponse({"detail": "Not found or not allowed"}, status=404)
-        if entry.visibility not in (Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED) and not is_author and not is_admin:
-            if not (entry.visibility == Entry.VISIBILITY_FRIENDS and req_author and are_friends(req_author, entry.author)):
-                return JsonResponse({"detail": "Not found or not allowed"}, status=404)
-        return JsonResponse(build_comment_like_obj(clike, request))
-    except (CommentLike.DoesNotExist, ValueError):
-        pass
-    return JsonResponse({"detail": "Not found."}, status=404)
+    return JsonResponse(build_comment_like_obj(clike, request))

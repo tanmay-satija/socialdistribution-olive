@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Manage Nodes - Admin{% endblock %}
+{% block content %}
+<section class="admin-panel">
+    <h2>Manage Remote Nodes</h2>
+    <nav class="admin-nav">
+        <a href="{% url 'admin_dashboard' %}" class="btn btn-sm">Dashboard</a>
+        <a href="{% url 'admin_authors_list' %}" class="btn btn-sm">Manage Authors</a>
+        <a href="{% url 'admin_nodes_list' %}" class="btn btn-sm active">Manage Nodes</a>
+    </nav>
+
+    <p><a href="{% url 'admin_node_add' %}" class="btn">Connect New Node</a></p>
+
+    {% if nodes %}
+    <table class="admin-table">
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Host</th>
+                <th>Status</th>
+                <th>Connection</th>
+                <th>Added</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for node in nodes %}
+            <tr>
+                <td>{{ node.display_name|default:"(unnamed)" }}</td>
+                <td><code>{{ node.host }}</code></td>
+                <td>
+                    {% if node.is_active %}
+                    <span class="badge badge-ok">Active</span>
+                    {% else %}
+                    <span class="badge badge-warn">Inactive</span>
+                    {% endif %}
+                </td>
+                <td>
+                    <span id="conn-status-{{ node.id }}" class="connection-badge connection-unknown">Unknown</span>
+                    <button type="button" class="btn btn-sm btn-secondary node-test-btn"
+                            data-node-id="{{ node.id }}"
+                            data-host="{{ node.host }}"
+                            data-username="{{ node.username }}"
+                            data-password="{{ node.password }}">Test</button>
+                </td>
+                <td>{{ node.created|date:"Y-m-d" }}</td>
+                <td><a href="{% url 'admin_node_edit' node_id=node.id %}" class="btn btn-small">Edit</a></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="follow-empty">No remote nodes configured yet. Click "Connect New Node" to get started.</p>
+    {% endif %}
+    <form id="csrf-form" style="display:none">{% csrf_token %}</form>
+</section>
+
+<script>
+(function () {
+    var token = document.querySelector('[name=csrfmiddlewaretoken]').value;
+
+    document.querySelectorAll('.node-test-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var nodeId = btn.getAttribute('data-node-id');
+            var host = btn.getAttribute('data-host');
+            var username = btn.getAttribute('data-username');
+            var password = btn.getAttribute('data-password');
+            var badge = document.getElementById('conn-status-' + nodeId);
+
+            btn.disabled = true;
+            btn.textContent = 'Testing\u2026';
+            badge.className = 'connection-badge connection-pending';
+            badge.textContent = 'Testing\u2026';
+
+            var formData = new FormData();
+            formData.append('host', host);
+            formData.append('username', username);
+            formData.append('password', password);
+
+            fetch('{% url "admin_node_test" %}', {
+                method: 'POST',
+                headers: {'X-CSRFToken': token},
+                body: formData,
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                btn.disabled = false;
+                btn.textContent = 'Test';
+                if (data.ok) {
+                    badge.className = 'connection-badge connection-ok';
+                    badge.textContent = 'Connected';
+                } else {
+                    badge.className = 'connection-badge connection-fail';
+                    badge.title = data.detail || '';
+                    badge.textContent = 'Failed';
+                }
+            })
+            .catch(function () {
+                btn.disabled = false;
+                btn.textContent = 'Test';
+                badge.className = 'connection-badge connection-fail';
+                badge.textContent = 'Error';
+            });
+        });
+    });
+})();
+</script>
+{% endblock %}

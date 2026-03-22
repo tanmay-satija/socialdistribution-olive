@@ -1,0 +1,305 @@
+"""
+Remote node communication utilities (US 6.2 - follow remote authors).
+
+Provides functions to call remote node APIs using HTTP Basic auth,
+fetch remote authors, send follow requests to remote inboxes, and
+fetch remote entries.
+"""
+
+import logging
+from urllib.parse import urlparse
+
+import requests
+
+from .models import Author, Node
+
+logger = logging.getLogger(__name__)
+
+REQUEST_TIMEOUT = 10
+
+
+def _get_node_for_host(host_url):
+    """Find the active Node whose host matches the given URL's origin."""
+    if not host_url:
+        return None
+    for node in Node.objects.filter(is_active=True):
+        if host_url.rstrip("/").startswith(node.host.rstrip("/")):
+            return node
+    return None
+
+
+def get_node_for_author(author):
+    """Return the Node that owns a remote author, or None."""
+    if not author.remote_fqid:
+        return None
+    return _get_node_for_host(author.remote_fqid)
+
+
+def _make_request(method, url, node, json_data=None):
+    """
+    Make an authenticated request to a remote node.
+    Returns the parsed JSON response or None on failure.
+    """
+    try:
+        resp = requests.request(
+            method,
+            url,
+            auth=(node.username, node.password),
+            json=json_data,
+            headers={"Accept": "application/json", "Content-Type": "application/json"},
+            timeout=REQUEST_TIMEOUT,
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except requests.RequestException as exc:
+        logger.warning("Remote request %s %s failed: %s", method, url, exc)
+        return None
+    except ValueError:
+        logger.warning("Remote %s %s returned non-JSON", method, url)
+        return None
+
+
+def fetch_remote_authors(node):
+    """
+    Fetch the list of authors from a remote node.
+    Returns a list of author dicts, or an empty list on failure.
+    """
+    url = node.host.rstrip("/") + "/authors/?size=100"
+    data = _make_request("GET", url, node)
+    if data and "authors" in data:
+        return data["authors"]
+    return []
+
+
+def get_or_create_remote_author(author_data):
+    """
+    Given a remote author JSON object, get or create a local Author stub.
+
+    Remote authors have user=None and remote_fqid set to the canonical ID
+    from the remote node.
+    """
+    fqid = author_data.get("id", "").rstrip("/")
+    if not fqid:
+        return None
+
+    existing = Author.objects.filter(remote_fqid=fqid).first()
+    if existing:
+        existing.displayName = author_data.get("displayName", existing.displayName)
+        existing.github = author_data.get("github", existing.github) or ""
+        existing.profileImage = author_data.get("profileImage", existing.profileImage) or ""
+        existing.host = author_data.get("host", existing.host) or ""
+        existing.save()
+        return existing
+
+    author = Author.objects.create(
+        displayName=author_data.get("displayName", "Remote Author"),
+        github=author_data.get("github", "") or "",
+        profileImage=author_data.get("profileImage", "") or "",
+        host=author_data.get("host", "") or "",
+        remote_fqid=fqid,
+        user=None,
+    )
+    return author
+
+
+def send_follow_to_remote_inbox(local_author, remote_author, request):
+    """
+    Send a follow request to a remote author's inbox.
+
+    POST to {remote_author_fqid}/inbox/ with a follow object
+    containing the local author as actor and remote author as object.
+    """
+    node = get_node_for_author(remote_author)
+    if node is None:
+        logger.warning("No active node found for remote author %s", remote_author.remote_fqid)
+        return False
+
+    inbox_url = remote_author.remote_fqid.rstrip("/") + "/inbox/"
+    from .utils import build_author_obj
+    actor_obj = build_author_obj(local_author, request)
+    follow_obj = {
+        "type": "follow",
+        "summary": f"{local_author.displayName} wants to follow {remote_author.displayName}",
+        "actor": actor_obj,
+        "object": {
+            "type": "author",
+            "id": remote_author.remote_fqid,
+            "host": remote_author.host,
+            "displayName": remote_author.displayName,
+            "github": remote_author.github or "",
+            "profileImage": remote_author.profileImage or "",
+            "web": remote_author.remote_fqid.replace("/api/", "/").rstrip("/") + "/",
+        },
+    }
+    result = _make_request("POST", inbox_url, node, json_data=follow_obj)
+    return result is not None
+
+
+def fetch_remote_author_entries(remote_author, page=1, size=10):
+    """
+    Fetch entries from a remote author's node.
+    Returns a list of entry dicts, or an empty list on failure.
+    """
+    node = get_node_for_author(remote_author)
+    if node is None:
+        return []
+
+    url = remote_author.remote_fqid.rstrip("/") + f"/entries/?page={page}&size={size}"
+    data = _make_request("GET", url, node)
+    if data and "src" in data:
+        return data["src"]
+    return []
+
+
+def fetch_single_remote_author(fqid):
+    """
+    Fetch a single author profile from a remote node by FQID.
+    Returns the author dict or None.
+    """
+    node = _get_node_for_host(fqid)
+    if node is None:
+        return None
+    url = fqid.rstrip("/") + "/"
+    return _make_request("GET", url, node)
+
+
+def send_entry_to_remote_inbox(entry_obj, remote_author):
+    """
+    POST a serialized entry object to a remote author's inbox.
+
+    US 2.2: When an author creates an entry, the node sends it to
+    remote followers/friends via their inbox endpoint.
+
+    Args:
+        entry_obj: dict — the fully serialized entry object (from build_entry_obj).
+        remote_author: Author model instance with remote_fqid set.
+
+    Returns:
+        True if the POST succeeded, False otherwise.
+    """
+    node = get_node_for_author(remote_author)
+    if node is None:
+        logger.warning(
+            "No active node for remote author %s — cannot deliver entry.",
+            remote_author.remote_fqid,
+        )
+        return False
+
+    inbox_url = remote_author.remote_fqid.rstrip("/") + "/inbox/"
+    result = _make_request("POST", inbox_url, node, json_data=entry_obj)
+    if result is not None:
+        logger.info("Delivered entry to %s", inbox_url)
+        return True
+    return False
+
+
+def send_entry_to_followers(entry, request):
+    """
+    Distribute an entry to the inboxes of all remote followers (or friends).
+
+    US 2.2: Public/Unlisted entries go to ALL followers.
+             Friends-only entries go to FRIENDS only (mutual follow).
+
+    This function is called after an entry is created or edited.
+    It only sends to *remote* followers — local followers already see
+    entries via their stream query.
+    """
+    from .models import Entry as EntryModel, Follow
+    from .utils import build_entry_obj
+
+    author = entry.author
+    visibility = entry.visibility
+
+    # Don't distribute deleted entries via this path
+    if visibility == EntryModel.VISIBILITY_DELETED:
+        return
+
+    # Build the full entry object once
+    entry_obj = build_entry_obj(entry, request, include_comments_likes=True)
+
+    # Determine which followers should receive this entry
+    if visibility in (EntryModel.VISIBILITY_PUBLIC, EntryModel.VISIBILITY_UNLISTED):
+        # All followers get public and unlisted entries
+        follower_ids = Follow.objects.filter(
+            following=author
+        ).values_list("follower_id", flat=True)
+    elif visibility == EntryModel.VISIBILITY_FRIENDS:
+        # Only mutual followers (friends) get friends-only entries
+        following_ids = set(
+            Follow.objects.filter(follower=author).values_list("following_id", flat=True)
+        )
+        follower_ids = (
+            Follow.objects.filter(following=author, follower_id__in=following_ids)
+            .values_list("follower_id", flat=True)
+        )
+    else:
+        return
+
+    # Fetch the remote followers and send to each
+    remote_followers = Author.objects.filter(
+        id__in=follower_ids,
+        remote_fqid__gt="",  # only remote authors (non-empty remote_fqid)
+    )
+
+    for follower in remote_followers:
+        try:
+            send_entry_to_remote_inbox(entry_obj, follower)
+        except Exception as exc:
+            logger.error(
+                "Failed to send entry %s to %s: %s",
+                entry.id, follower.remote_fqid, exc,
+            )
+
+
+def send_deleted_entry_to_followers(entry, request, original_visibility):
+    """
+    US 2.10: Re-send a deleted entry to all remote inboxes it was
+    previously sent to, so remote nodes can mark their local copy as
+    deleted and stop showing it.
+
+    Public/Unlisted entries were sent to all followers, so the deletion
+    goes to all followers. Friends-only entries were sent to friends only,
+    so the deletion goes to friends only.
+
+    Args:
+        original_visibility: the entry's visibility before it was set to
+            DELETED, so we can determine who originally received it.
+    """
+    from .models import Entry as EntryModel, Follow
+    from .utils import build_entry_obj
+
+    author = entry.author
+
+    entry_obj = build_entry_obj(entry, request, include_comments_likes=False)
+    entry_obj["visibility"] = "DELETED"
+
+    if original_visibility in (EntryModel.VISIBILITY_PUBLIC, EntryModel.VISIBILITY_UNLISTED):
+        # Public/Unlisted entries were sent to all followers
+        follower_ids = Follow.objects.filter(
+            following=author
+        ).values_list("follower_id", flat=True)
+    elif original_visibility == EntryModel.VISIBILITY_FRIENDS:
+        # Friends-only entries were sent only to mutual followers (friends)
+        following_ids = set(
+            Follow.objects.filter(follower=author).values_list("following_id", flat=True)
+        )
+        follower_ids = (
+            Follow.objects.filter(following=author, follower_id__in=following_ids)
+            .values_list("follower_id", flat=True)
+        )
+    else:
+        return
+
+    remote_followers = Author.objects.filter(
+        id__in=follower_ids,
+        remote_fqid__gt="",
+    )
+
+    for follower in remote_followers:
+        try:
+            send_entry_to_remote_inbox(entry_obj, follower)
+        except Exception as exc:
+            logger.error(
+                "Failed to send deleted entry %s to %s: %s",
+                entry.id, follower.remote_fqid, exc,
+            )
