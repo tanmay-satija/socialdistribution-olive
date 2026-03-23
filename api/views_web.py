@@ -1106,6 +1106,8 @@ def admin_node_edit(request, node_id):
         action = request.POST.get("action", "")
         if action == "delete":
             name = node.display_name or node.host
+            host_prefix = node.host.rstrip("/")
+            Author.objects.filter(remote_fqid__startswith=host_prefix, user=None).delete()
             node.delete()
             messages.success(request, f"Node '{name}' deleted.")
             return redirect("admin_nodes_list")
