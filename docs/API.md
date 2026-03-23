@@ -1572,13 +1572,13 @@ Host: localhost:8000
 
 ### `GET /api/authors/{AUTHOR_SERIAL}/inbox/`
 
-**When to use:** To list items in an author's inbox. Requires authentication as the author or node admin.
+**When to use:** Supported for spec compliance. Requires authentication as the author or node admin.
 
 **How to use:** GET request.
 
 **Why use it:** The inbox is the mechanism by which nodes become aware of entries, likes, comments, and follow requests.
 
-**Why not use it:** The inbox is an API endpoint only — there is no special inbox in the UI. Entries sent to a user's inbox are integrated into their stream.
+**Note:** Per the spec, the inbox is an API-only endpoint — there is no inbox UI. Items received via POST are integrated directly into the author's stream. The GET endpoint returns an empty `items` array by design; inbox items are not persisted as a separate collection.
 
 #### Example Response (200 OK)
 

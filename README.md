@@ -15,7 +15,7 @@ Make a distributed social network!
 - **Entry Distribution (US 2.2, 2.4, 2.10):** Entries created, edited, or deleted are automatically sent to remote followers' inboxes. Public/unlisted go to all followers; friends-only go to mutual followers only.
 - **Image Distribution (US 5.2):** Image entries (base64) are distributed to remote followers alongside text entries.
 - **Remote Following (US 6.2):** Follow remote authors, browse remote author directories, see their entries in your stream. Follow requests are delivered to remote inboxes.
-- **Node Connections (US 8.4, 8.6, 8.7):** Admin panel to add, edit, test, deactivate, and remove remote node connections with auto-discovery.
+- **Node Connections (US 8.4, 8.6, 8.7):** Admin panel to add, edit, test, deactivate, and remove remote node connections. Deleting a node also cleans up all remote author stubs associated with that node.
 - **Node Authentication (US 8.8, 8.9, 8.10):** Inbound requests from remote nodes require valid HTTP Basic Auth credentials. Outbound requests use HTTP Basic Auth (no tokens). Inactive nodes are automatically blocked. Admins can disable node-to-node interfaces for bad connections.
 - **FQID Resolution (US 8.16):** Remote objects (authors, entries, comments, likes) are identified and resolved by their fully-qualified IDs for interoperability.
 
