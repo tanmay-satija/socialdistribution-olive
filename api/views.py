@@ -933,7 +933,7 @@ def inbox_post(request, author_serial):
         }, status=201)
 
     if obj_type == "like":
-        actor_obj = body.get("author", {})
+        actor_obj = body.get("author") or body.get("actor") or {}
         actor_id = actor_obj.get("id", "") if isinstance(actor_obj, dict) else ""
         actor = _resolve_author_from_fqid(actor_id, request=request)
         if actor is None:
