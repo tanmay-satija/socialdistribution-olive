@@ -5,8 +5,7 @@
 <article class="entry-detail">
   <h2>{{ entry.title|default:"(no title)" }}</h2>
   <p class="meta">
-    By <a href="{% url 'web_profile' author_serial=profile_author.id %}">{{
-      profile_author.displayName|default:profile_author.id }}</a>
+    By <a href="{% url 'web_profile' author_serial=entry.author.id %}">{{ entry.author.displayName|default:entry.author.id }}</a>
     · {{ entry.published|date:"Y-m-d H:i" }}
     · <span class="badge badge-{{ entry.visibility|lower }}">{{ entry.visibility }}</span>
   </p>

@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Author, Entry, Follow, FollowRequest, Node
+from .models import Author, Entry, Follow, FollowRequest, InboxItem, Node
 
 
 @admin.register(Author)
@@ -49,3 +49,11 @@ class NodeAdmin(admin.ModelAdmin):
     list_filter = ("is_active",)
     search_fields = ("display_name", "host")
     readonly_fields = ("created",)
+
+
+@admin.register(InboxItem)
+class InboxItemAdmin(admin.ModelAdmin):
+    list_display = ("recipient", "item_type", "sender", "received")
+    list_filter = ("item_type", "received")
+    search_fields = ("recipient__displayName", "sender__displayName", "item_id", "summary")
+    readonly_fields = ("received", "updated")
