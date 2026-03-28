@@ -163,32 +163,21 @@ def profile_view(request, author_serial):
                     actor=me, object=author, status=FollowRequest.STATUS_PENDING,
                 ).exists()
 
-        remote_entries = []
-        from .remote import fetch_remote_author_entries
-        try:
-            entries_data = fetch_remote_author_entries(author, page=1, size=20)
-            for ed in entries_data:
-                ct = ed.get("contentType", "text/plain")
-                entry_fqid = ed.get("id", "")
-                is_image = ct.startswith("image/") or ct == "application/base64"
-                image_url = (entry_fqid.rstrip("/") + "/image/") if is_image and entry_fqid else ""
-                remote_entries.append({
-                    "title": ed.get("title", "(no title)"),
-                    "content": ed.get("content", ""),
-                    "contentType": ct,
-                    "published": ed.get("published", ""),
-                    "visibility": ed.get("visibility", "PUBLIC"),
-                    "entry_url": ed.get("web", ed.get("id", "")),
-                    "is_image": is_image,
-                    "image_url": image_url,
-                })
-        except Exception:
-            pass
+        # Show locally cached entries from this remote author
+        if is_following:
+            entries = Entry.objects.filter(
+                author=author,
+                visibility__in=[Entry.VISIBILITY_PUBLIC, Entry.VISIBILITY_UNLISTED],
+            ).annotate(likes_count=Count("likes")).order_by("-published")[:20]
+        else:
+            entries = Entry.objects.filter(
+                author=author, visibility=Entry.VISIBILITY_PUBLIC,
+            ).annotate(likes_count=Count("likes")).order_by("-published")[:20]
 
         return render(request, "profile.html", {
             "profile_author": author,
-            "entries": [],
-            "remote_entries": remote_entries,
+            "entries": entries,
+            "remote_entries": [],
             "can_edit": False,
             "is_following": is_following,
             "has_pending_request": has_pending_request,
