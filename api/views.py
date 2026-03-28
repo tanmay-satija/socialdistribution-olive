@@ -52,11 +52,6 @@ def JsonResponse(data, status=200, **kwargs):
     return Response(data, status=status)
 
 
-def _not_implemented(request, *args, **kwargs):
-    return JsonResponse(
-        {"detail": "Not implemented - add user story logic here"},
-        status=501,
-    )
 
 
 def _get_request_author(request):
