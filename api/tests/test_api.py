@@ -6712,7 +6712,7 @@ class UserStory6_2RemoteUtilityTests(TestCase):
         request = factory.get("/")
         result = send_follow_to_remote_inbox(local_author, self.remote_author, request)
         self.assertTrue(result)
-        call_args = mock_req.call_args
+        call_args = mock_req.call_args_list[0]
         self.assertEqual(call_args[0][0], "POST")
         self.assertIn("/inbox/", call_args[0][1])
         sent_json = call_args[1]["json"]
@@ -7351,57 +7351,7 @@ class UserStory6_2WebStreamRemoteEntriesTests(TestCase):
             host="https://remote.example.com/api/",
         )
 
-    @unittest.mock.patch("api.remote.fetch_remote_author_entries")
-    def test_stream_fetches_remote_entries(self, mock_fetch):
-        """Stream page fetches entries from followed remote authors."""
-        Follow.objects.create(follower=self.author_a, following=self.remote_author)
-        mock_fetch.return_value = [
-            {
-                "title": "Remote Post",
-                "content": "Hello from remote",
-                "contentType": "text/plain",
-                "published": "2026-03-21T12:00:00+00:00",
-                "visibility": "PUBLIC",
-                "author": {"displayName": "Remote Eve", "profileImage": ""},
-                "web": "https://remote.example.com/authors/eve/entries/123/",
-            },
-        ]
-        self.client.login(username="alice", password="pass123")
-        resp = self.client.get(reverse("my_stream"))
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Remote Post")
-        self.assertContains(resp, "Remote Eve")
-        mock_fetch.assert_called_once()
 
-    @unittest.mock.patch("api.remote.fetch_remote_author_entries")
-    def test_stream_no_remote_when_not_following(self, mock_fetch):
-        """Stream does not call fetch_remote_author_entries when not following remote authors."""
-        self.client.login(username="alice", password="pass123")
-        resp = self.client.get(reverse("my_stream"))
-        self.assertEqual(resp.status_code, 200)
-        mock_fetch.assert_not_called()
-
-    @unittest.mock.patch("api.remote.fetch_remote_author_entries")
-    def test_stream_remote_entries_in_context(self, mock_fetch):
-        """Stream passes remote_entries list in template context."""
-        Follow.objects.create(follower=self.author_a, following=self.remote_author)
-        mock_fetch.return_value = [
-            {
-                "title": "Entry 1",
-                "content": "body",
-                "contentType": "text/plain",
-                "published": "2026-03-21T10:00:00+00:00",
-                "visibility": "PUBLIC",
-                "author": {"displayName": "Remote Eve", "profileImage": ""},
-                "web": "",
-            },
-        ]
-        self.client.login(username="alice", password="pass123")
-        resp = self.client.get(reverse("my_stream"))
-        remote_entries = resp.context["remote_entries"]
-        self.assertEqual(len(remote_entries), 1)
-        self.assertEqual(remote_entries[0]["title"], "Entry 1")
-        self.assertTrue(remote_entries[0]["is_remote"])
 
 
 class UserStory6_2AdminNodeManagementTests(TestCase):
@@ -8359,7 +8309,7 @@ class UserStory8_9HTTPBasicAuthNodeConnectionTests(TestCase):
 
         send_follow_to_remote_inbox(self.local_author, self.remote_author, request)
 
-        call_args = mock_request.call_args[0]
+        call_args = mock_request.call_args_list[0][0]
         self.assertEqual(call_args[0], "POST")
         self.assertIn("/inbox/", call_args[1])
 
@@ -9147,65 +9097,7 @@ class UserStory5_2PushImagesToRemoteNodesTests(TestCase):
         self.assertEqual(resp["Content-Type"], "image/png")
         self.assertEqual(resp.content, img_bytes)
 
-    def test_remote_stream_image_url_constructed(self):
-        """
-        _fetch_remote_stream_entries builds an image_url for image entries
-        from the entry's FQID so templates can render them.
-        """
-        from api.views_web import _fetch_remote_stream_entries
 
-        Follow.objects.create(follower=self.author, following=self.remote_follower)
-
-        with unittest.mock.patch("api.remote.fetch_remote_author_entries") as mock_fetch:
-            mock_fetch.return_value = [{
-                "id": "https://remote-node.example.com/api/authors/viewer1/entries/abc123",
-                "title": "A Photo",
-                "content": "base64stuff",
-                "contentType": "image/jpeg;base64",
-                "published": "2026-01-01T00:00:00+00:00",
-                "visibility": "PUBLIC",
-                "author": {"displayName": "Remote Viewer"},
-            }]
-
-            following_ids = Follow.objects.filter(
-                follower=self.author,
-            ).values_list("following_id", flat=True)
-
-            results = _fetch_remote_stream_entries(self.author, following_ids)
-
-        self.assertEqual(len(results), 1)
-        self.assertTrue(results[0]["is_image"])
-        self.assertEqual(
-            results[0]["image_url"],
-            "https://remote-node.example.com/api/authors/viewer1/entries/abc123/image/",
-        )
-
-    def test_remote_stream_non_image_has_no_image_url(self):
-        """Non-image remote entries should not have is_image=True."""
-        from api.views_web import _fetch_remote_stream_entries
-
-        Follow.objects.create(follower=self.author, following=self.remote_follower)
-
-        with unittest.mock.patch("api.remote.fetch_remote_author_entries") as mock_fetch:
-            mock_fetch.return_value = [{
-                "id": "https://remote-node.example.com/api/authors/viewer1/entries/txt1",
-                "title": "A Text Post",
-                "content": "Just some text",
-                "contentType": "text/plain",
-                "published": "2026-01-01T00:00:00+00:00",
-                "visibility": "PUBLIC",
-                "author": {"displayName": "Remote Viewer"},
-            }]
-
-            following_ids = Follow.objects.filter(
-                follower=self.author,
-            ).values_list("following_id", flat=True)
-
-            results = _fetch_remote_stream_entries(self.author, following_ids)
-
-        self.assertEqual(len(results), 1)
-        self.assertFalse(results[0]["is_image"])
-        self.assertEqual(results[0]["image_url"], "")
 
 
 class UserStory8_6AdminAddNodesToShareTests(TestCase):

@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% load entry_filters %}
-{% block title %}{{ entry.title|default:"Entry" }} - {{ profile_author.displayName|default:profile_author.id }}{%
-endblock %}
+{% block title %}{{ entry.title|default:"Entry" }} - {{ profile_author.displayName|default:profile_author.id }}{% endblock %}
 {% block content %}
 <article class="entry-detail">
   <h2>{{ entry.title|default:"(no title)" }}</h2>
@@ -56,8 +55,7 @@ endblock %}
       {% if user_has_liked %}
       <input type="hidden" name="like_action" value="unlike">
       <button type="submit" class="btn btn-secondary" {% if profile_author.is_remote %} disabled
-        title="Remote nodes do not support unliking" {% endif %}>{% if profile_author.is_remote %}Liked{% else
-        %}Unlike{% endif %}</button>
+        title="Remote nodes do not support unliking" {% endif %}>{% if profile_author.is_remote %}Liked{% else %}Unlike{% endif %}</button>
       {% else %}
       <input type="hidden" name="like_action" value="like">
       <button type="submit" class="btn">Like</button>
@@ -96,8 +94,7 @@ endblock %}
           {% if c.user_has_liked %}
           <input type="hidden" name="comment_like_action" value="unlike">
           <button type="submit" class="btn btn-secondary btn-xs" {% if c.author.is_remote %} disabled
-            title="Remote nodes do not support unliking" {% endif %}>{% if c.author.is_remote %}Liked{% else %}Unlike{%
-            endif %}</button>
+            title="Remote nodes do not support unliking" {% endif %}>{% if c.author.is_remote %}Liked{% else %}Unlike{% endif %}</button>
           {% else %}
           <input type="hidden" name="comment_like_action" value="like">
           <button type="submit" class="btn btn-small btn-xs">Like</button>
