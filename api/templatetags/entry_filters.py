@@ -1,10 +1,15 @@
 """
 Template filters for entry content. US #12: CommonMark rendering.
 """
-import markdown
 import bleach
 from django import template
+from django.utils.html import escape
 from django.utils.safestring import mark_safe
+
+try:
+    import markdown
+except ImportError:  # pragma: no cover - fallback only used in under-provisioned envs
+    markdown = None
 
 register = template.Library()
 
@@ -28,10 +33,13 @@ def markdown_to_html(value):
     """
     if not value:
         return ""
-    html = markdown.markdown(
-        str(value),
-        extensions=["nl2br"],
-    )
+    if markdown is None:
+        html = escape(str(value)).replace("\n", "<br>")
+    else:
+        html = markdown.markdown(
+            str(value),
+            extensions=["nl2br"],
+        )
     return mark_safe(
         bleach.clean(
             html,

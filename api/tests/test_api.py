@@ -12,7 +12,7 @@ from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from ..models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, Node, are_friends
+from ..models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, InboxItem, Node, are_friends
 
 User = get_user_model()
 
@@ -4019,6 +4019,36 @@ class UserStory3_1StreamAPITests(TestCase):
         titles = [e["title"] for e in data["src"]]
         self.assertNotIn("Carol Unlisted API", titles)
 
+    def test_api_stream_remote_unlisted_requires_inbox_delivery(self):
+        """Remote unlisted entries are visible only when that local author actually received them."""
+        remote_author = Author.objects.create(
+            displayName="Remote Dana",
+            remote_fqid="https://remote.example.com/api/authors/dana",
+            host="https://remote.example.com/api/",
+        )
+        remote_entry = Entry.objects.create(
+            author=remote_author,
+            title="Remote Unlisted API",
+            content="ul",
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertNotIn("Remote Unlisted API", titles)
+
+        InboxItem.objects.create(
+            recipient=self.author_a,
+            sender=remote_author,
+            item_type=InboxItem.TYPE_ENTRY,
+            item_id="https://remote.example.com/api/authors/dana/entries/unlisted-1",
+            raw_payload={"type": "entry", "id": "https://remote.example.com/api/authors/dana/entries/unlisted-1"},
+            entry=remote_entry,
+        )
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Remote Unlisted API", titles)
+
     def test_api_stream_includes_friends_only_from_friends(self):
         """US 3.1(ii) API: Friends-only from friends appear in stream."""
         self._make_friends(self.author_a, self.author_b)
@@ -6161,10 +6191,11 @@ class UserStory8_5RESTfulInterfaceTests(TestCase):
     # ---- Inbox ----
 
     def test_inbox_get_returns_200(self):
-        """GET /api/authors/{id}/inbox/ returns inbox (empty)."""
+        """GET /api/authors/{id}/inbox/ returns the inbox envelope."""
         resp = self.client.get(_api(f"/authors/{self.author_a.id}/inbox/"))
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["type"], "inbox")
+        self.assertEqual(resp.json()["items"], [])
 
     def test_inbox_get_requires_auth(self):
         """GET inbox requires authentication as the author."""
@@ -6187,6 +6218,31 @@ class UserStory8_5RESTfulInterfaceTests(TestCase):
         self.assertTrue(
             FollowRequest.objects.filter(actor=self.author_a, object=self.author_b).exists()
         )
+        self.assertTrue(
+            InboxItem.objects.filter(
+                recipient=self.author_b,
+                item_type=InboxItem.TYPE_FOLLOW,
+            ).exists()
+        )
+
+    def test_inbox_get_returns_persisted_items(self):
+        """GET inbox returns stored payloads in most-recent-first order."""
+        self.client.post(
+            _api(f"/authors/{self.author_b.id}/inbox/"),
+            data=json.dumps({
+                "type": "follow",
+                "actor": {"id": self._fqid(self.author_a)},
+                "object": {"id": self._fqid(self.author_b)},
+            }),
+            content_type="application/json",
+        )
+        self.client.logout()
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/inbox/"))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(len(data["items"]), 1)
+        self.assertEqual(data["items"][0]["type"], "follow")
 
     def test_inbox_post_like(self):
         """POST like object to inbox creates a like on the entry."""
@@ -7247,9 +7303,15 @@ class UserStory6_2WebFollowRemoteAuthorTests(TestCase):
             ).exists()
         )
 
-    @unittest.mock.patch("api.remote.fetch_remote_author_entries", return_value=[])
+    @unittest.mock.patch("api.remote.fetch_remote_author_entries")
     def test_remote_author_profile_page_loads(self, mock_fetch):
-        """Remote author profile page returns 200."""
+        """Remote author profile page renders local replicas without live remote fetches."""
+        Entry.objects.create(
+            author=self.remote_author,
+            title="Replicated Remote Entry",
+            content="Stored locally",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
         self.client.login(username="alice", password="pass123")
         resp = self.client.get(
             reverse("web_profile", kwargs={"author_serial": str(self.remote_author.id)})
@@ -7257,6 +7319,8 @@ class UserStory6_2WebFollowRemoteAuthorTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Remote Bob")
         self.assertContains(resp, "Remote Author")
+        self.assertContains(resp, "Replicated Remote Entry")
+        mock_fetch.assert_not_called()
 
 
 class UserStory6_2WebRemoteAuthorsDiscoveryTests(TestCase):
@@ -7350,6 +7414,72 @@ class UserStory6_2WebStreamRemoteEntriesTests(TestCase):
             remote_fqid="https://remote.example.com/api/authors/eve",
             host="https://remote.example.com/api/",
         )
+
+    def test_stream_shows_remote_unlisted_entry_only_to_inbox_recipient(self):
+        """Remote unlisted entries appear only for the local recipient that actually received them."""
+        other_user = User.objects.create_user(username="bob", password="pass123")
+        other_author = Author.objects.create(
+            user=other_user,
+            displayName="Bob",
+            host="http://testserver/api/",
+        )
+        remote_entry = Entry.objects.create(
+            author=self.remote_author,
+            title="Inbox-only Remote Unlisted",
+            content="secret",
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        InboxItem.objects.create(
+            recipient=self.author_a,
+            sender=self.remote_author,
+            item_type=InboxItem.TYPE_ENTRY,
+            item_id="https://remote.example.com/api/authors/eve/entries/unlisted-1",
+            raw_payload={"type": "entry", "id": "https://remote.example.com/api/authors/eve/entries/unlisted-1"},
+            entry=remote_entry,
+        )
+
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(reverse("my_stream"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Inbox-only Remote Unlisted")
+
+        self.client.logout()
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(reverse("my_stream"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotContains(resp, "Inbox-only Remote Unlisted")
+
+    def test_remote_profile_shows_remote_unlisted_entry_only_to_inbox_recipient(self):
+        """Remote profile pages use local inbox receipts for non-public replicated entries."""
+        other_user = User.objects.create_user(username="charlie", password="pass123")
+        other_author = Author.objects.create(
+            user=other_user,
+            displayName="Charlie",
+            host="http://testserver/api/",
+        )
+        remote_entry = Entry.objects.create(
+            author=self.remote_author,
+            title="Remote Profile Unlisted",
+            content="profile secret",
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        InboxItem.objects.create(
+            recipient=self.author_a,
+            sender=self.remote_author,
+            item_type=InboxItem.TYPE_ENTRY,
+            item_id="https://remote.example.com/api/authors/eve/entries/unlisted-2",
+            raw_payload={"type": "entry", "id": "https://remote.example.com/api/authors/eve/entries/unlisted-2"},
+            entry=remote_entry,
+        )
+
+        self.client.login(username="alice", password="pass123")
+        resp = self.client.get(reverse("web_profile", kwargs={"author_serial": str(self.remote_author.id)}))
+        self.assertContains(resp, "Remote Profile Unlisted")
+
+        self.client.logout()
+        self.client.login(username="charlie", password="pass123")
+        resp = self.client.get(reverse("web_profile", kwargs={"author_serial": str(self.remote_author.id)}))
+        self.assertNotContains(resp, "Remote Profile Unlisted")
 
 
 
