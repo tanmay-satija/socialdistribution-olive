@@ -1379,12 +1379,12 @@ def liked_list(request, author_serial):
 
     api_base = request.build_absolute_uri("/api/").rstrip("/")
     return JsonResponse({
-        "type": "likes",
+        "type": "liked",
         "id": f"{api_base}/authors/{author_serial}/liked",
         "page_number": page_num,
         "size": size,
         "count": len(items),
-        "src": page_items,
+        "items": page_items,
     })
 
 

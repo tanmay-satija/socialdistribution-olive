@@ -6049,13 +6049,13 @@ class UserStory8_5RESTfulInterfaceTests(TestCase):
         resp = self.client.get(_api(f"/authors/{self.author_b.id}/liked/"))
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
-        self.assertEqual(data["type"], "likes")
+        self.assertEqual(data["type"], "liked")
         self.assertGreaterEqual(data["count"], 1)
 
     def test_liked_list_includes_entry_likes(self):
         """Liked list includes entry likes."""
         resp = self.client.get(_api(f"/authors/{self.author_b.id}/liked/"))
-        types = [item["type"] for item in resp.json()["src"]]
+        types = [item["type"] for item in resp.json()["items"]]
         self.assertIn("like", types)
 
     def test_liked_list_includes_comment_likes(self):
