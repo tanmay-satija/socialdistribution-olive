@@ -1146,6 +1146,9 @@ def entry_comments_list(request, author_serial, entry_serial):
         comment=text,
         contentType=content_type,
     )
+    if entry.author.is_remote:
+        from .remote import send_comment_to_remote_inbox
+        send_comment_to_remote_inbox(comment, request)
     return JsonResponse(build_comment_obj(comment, request), status=201)
 
 
@@ -1327,6 +1330,9 @@ def commented_list(request, author_serial):
         comment=text,
         contentType=content_type,
     )
+    if entry.author.is_remote:
+        from .remote import send_comment_to_remote_inbox
+        send_comment_to_remote_inbox(comment, request)
     return JsonResponse(build_comment_obj(comment, request), status=201)
 
 

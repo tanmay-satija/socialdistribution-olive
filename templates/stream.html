@@ -11,41 +11,7 @@
     </div>
     <p class="timeline-subtitle">Public entries from everyone on this node, plus unlisted entries from authors you follow, friends-only entries from your friends, and entries from remote authors you follow</p>
 
-    {% if remote_entries %}
-    <div class="remote-entries-section">
-        <h3 class="remote-section-title">From Remote Authors You Follow</h3>
-        {% for re in remote_entries %}
-        <article class="timeline-entry remote-entry">
-            <div class="timeline-entry-header">
-                <h3>
-                    {% if re.entry_url %}
-                    <a href="{{ re.entry_url }}" target="_blank" rel="noopener">{{ re.title|default:"(no title)" }}</a>
-                    {% else %}
-                    {{ re.title|default:"(no title)" }}
-                    {% endif %}
-                </h3>
-                <span class="badge badge-remote">Remote</span>
-            </div>
-            <p class="meta">
-                by <a href="{% url 'web_profile' author_serial=re.author_id %}">{{ re.author_name }}</a>
-                · {{ re.published|truncatechars:19 }}
-                · <span class="remote-host-badge">{{ re.remote_host|truncatechars:30 }}</span>
-            </p>
-            {% if re.is_image and re.image_url %}
-            <figure>
-                <img src="{{ re.image_url }}" alt="{{ re.title|default:'Remote image' }}" loading="lazy">
-            </figure>
-            {% elif re.contentType == "text/markdown" %}
-            <div class="entry-content markdown">{{ re.content|truncatewords:50|markdown_to_html }}</div>
-            {% else %}
-            <div class="entry-content">{{ re.content|truncatewords:50|linebreaks }}</div>
-            {% endif %}
-        </article>
-        {% endfor %}
-    </div>
-    {% endif %}
 
-    <h3 class="local-section-title">{% if remote_entries %}Local Entries{% endif %}</h3>
     {% for entry in entries %}
     <article class="timeline-entry">
         <div class="timeline-entry-header">

@@ -248,6 +248,84 @@ def send_entry_to_remote_inbox(entry_obj, remote_author):
     return False
 
 
+def send_comment_to_remote_inbox(comment, request):
+    """
+    POST a comment to the remote author's inbox if the entry belongs to a remote author.
+    """
+    entry = comment.entry
+    remote_author = entry.author
+
+    if not remote_author.is_remote:
+        return False
+
+    node = get_node_for_author(remote_author)
+    if node is None:
+        logger.warning("No active node for remote author %s — cannot deliver comment.", remote_author.remote_fqid)
+        return False
+
+    from .utils import build_comment_obj
+    comment_obj = build_comment_obj(comment, request)
+    inbox_url = remote_author.remote_fqid.rstrip("/") + "/inbox/"
+    
+    result = _make_request("POST", inbox_url, node, json_data=comment_obj)
+    if result is not None:
+        logger.info("Delivered comment to %s", inbox_url)
+        return True
+    return False
+
+
+def send_like_to_remote_inbox(like, request):
+    """
+    POST a like to the remote author's inbox if the entry belongs to a remote author.
+    """
+    entry = like.entry
+    remote_author = entry.author
+
+    if not remote_author.is_remote:
+        return False
+
+    node = get_node_for_author(remote_author)
+    if node is None:
+        logger.warning("No active node for remote author %s — cannot deliver like.", remote_author.remote_fqid)
+        return False
+
+    from .utils import build_like_obj
+    like_obj = build_like_obj(like, request)
+    inbox_url = remote_author.remote_fqid.rstrip("/") + "/inbox/"
+    
+    result = _make_request("POST", inbox_url, node, json_data=like_obj)
+    if result is not None:
+        logger.info("Delivered like to %s", inbox_url)
+        return True
+    return False
+
+
+def send_comment_like_to_remote_inbox(comment_like, request):
+    """
+    POST a comment like to the remote author's inbox if the comment belongs to a remote author.
+    """
+    comment = comment_like.comment
+    remote_author = comment.author
+
+    if not remote_author.is_remote:
+        return False
+
+    node = get_node_for_author(remote_author)
+    if node is None:
+        logger.warning("No active node for remote author %s — cannot deliver comment like.", remote_author.remote_fqid)
+        return False
+
+    from .utils import build_comment_like_obj
+    like_obj = build_comment_like_obj(comment_like, request)
+    inbox_url = remote_author.remote_fqid.rstrip("/") + "/inbox/"
+    
+    result = _make_request("POST", inbox_url, node, json_data=like_obj)
+    if result is not None:
+        logger.info("Delivered comment like to %s", inbox_url)
+        return True
+    return False
+
+
 def send_entry_to_followers(entry, request):
     """
     Distribute an entry to the inboxes of all remote followers (or friends).
