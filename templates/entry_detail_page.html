@@ -93,8 +93,8 @@
           <input type="hidden" name="comment_id" value="{{ c.id }}">
           {% if c.user_has_liked %}
           <input type="hidden" name="comment_like_action" value="unlike">
-          <button type="submit" class="btn btn-secondary btn-xs" {% if c.author.is_remote %} disabled
-            title="Remote nodes do not support unliking" {% endif %}>{% if c.author.is_remote %}Liked{% else %}Unlike{% endif %}</button>
+          <button type="submit" class="btn btn-secondary btn-xs" {% if profile_author.is_remote %} disabled
+            title="Remote nodes do not support unliking" {% endif %}>{% if profile_author.is_remote %}Liked{% else %}Unlike{% endif %}</button>
           {% else %}
           <input type="hidden" name="comment_like_action" value="like">
           <button type="submit" class="btn btn-small btn-xs">Like</button>

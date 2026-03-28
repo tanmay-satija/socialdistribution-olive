@@ -436,3 +436,42 @@ def send_deleted_entry_to_followers(entry, request, original_visibility):
                 "Failed to send deleted entry %s to %s: %s",
                 entry.id, follower.remote_fqid, exc,
             )
+
+
+def send_past_entries_to_new_follower(author, new_follower, request):
+    """
+    Send all existing public and unlisted entries to a new follower's inbox.
+    
+    This is called when a follow request is approved, so the new follower
+    can see the author's past entries, not just future ones.
+    
+    Args:
+        author: The Author being followed (whose entries to send)
+        new_follower: The Author who just started following (recipient)
+        request: The HTTP request object for building URLs
+    """
+    from .models import Entry as EntryModel
+    from .utils import build_entry_obj
+    
+    # Only send to remote followers
+    if not new_follower.remote_fqid:
+        return
+    
+    # Get all public and unlisted entries from the author
+    entries = EntryModel.objects.filter(
+        author=author,
+        visibility__in=[EntryModel.VISIBILITY_PUBLIC, EntryModel.VISIBILITY_UNLISTED]
+    ).exclude(
+        visibility=EntryModel.VISIBILITY_DELETED
+    ).order_by('-published')[:50]  # Limit to most recent 50 entries
+    
+    # Send each entry to the new follower's inbox
+    for entry in entries:
+        try:
+            entry_obj = build_entry_obj(entry, request, include_comments_likes=True)
+            send_entry_to_remote_inbox(entry_obj, new_follower)
+        except Exception as exc:
+            logger.error(
+                "Failed to send past entry %s to new follower %s: %s",
+                entry.id, new_follower.remote_fqid, exc,
+            )

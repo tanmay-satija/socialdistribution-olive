@@ -656,13 +656,15 @@ def follow_requests_view(request):
                 fr.save()
                 Follow.objects.get_or_create(follower=actor, following=me)
                 if actor.is_remote:
-                    from .remote import send_follow_acceptance_to_remote
+                    from .remote import send_follow_acceptance_to_remote, send_past_entries_to_new_follower
                     ok = send_follow_acceptance_to_remote(me, actor, request)
                     if not ok:
                         messages.warning(
                             request,
                             f"Approved locally but failed to notify {actor.displayName}'s node.",
                         )
+                    # Send past entries to the new remote follower
+                    send_past_entries_to_new_follower(me, actor, request)
                 messages.success(request, f"Approved follow request from {actor.displayName}.")
             elif decision == "deny":
                 fr.status = FollowRequest.STATUS_DENIED
