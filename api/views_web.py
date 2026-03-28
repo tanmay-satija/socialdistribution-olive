@@ -517,7 +517,8 @@ def follow_toggle(request, author_serial):
                 actor=me, object=target,
                 defaults={"status": FollowRequest.STATUS_PENDING},
             )
-            if not created and fr.status == FollowRequest.STATUS_DENIED:
+            # If they previously unfollowed or were denied, reset to pending
+            if not created and fr.status in [FollowRequest.STATUS_DENIED, FollowRequest.STATUS_UNFOLLOWED]:
                 fr.status = FollowRequest.STATUS_PENDING
                 fr.save()
             if target.is_remote:
@@ -540,7 +541,8 @@ def follow_toggle(request, author_serial):
                 messages.success(request, f"Follow request sent to {target.displayName}.")
     elif action == "unfollow":
         Follow.objects.filter(follower=me, following=target).delete()
-        FollowRequest.objects.filter(actor=me, object=target).delete()
+        # Instead of deleting, mark as UNFOLLOWED to hide their public posts from stream
+        FollowRequest.objects.filter(actor=me, object=target).update(status=FollowRequest.STATUS_UNFOLLOWED)
         messages.success(request, f"Unfollowed {target.displayName}.")
     elif action == "cancel_request":
         FollowRequest.objects.filter(
@@ -739,8 +741,15 @@ def my_stream(request):
         follower_id__in=following_ids,
         following=me,
     ).values_list("follower_id", flat=True)
+    # US 6.1: Authors who were explicitly unfollowed (status=UNFOLLOWED) should be hidden.
+    unfollowed_ids = FollowRequest.objects.filter(
+        actor=me, status=FollowRequest.STATUS_UNFOLLOWED
+    ).values_list("object_id", flat=True)
+
     qs = Entry.objects.exclude(
         visibility=Entry.VISIBILITY_DELETED,
+    ).exclude(
+        author_id__in=unfollowed_ids,
     ).filter(
         Q(visibility=Entry.VISIBILITY_PUBLIC)
         | Q(visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)

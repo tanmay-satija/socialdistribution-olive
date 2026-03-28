@@ -387,10 +387,12 @@ class FollowRequest(models.Model):
     STATUS_PENDING = "PENDING"
     STATUS_ACCEPTED = "ACCEPTED"
     STATUS_DENIED = "DENIED"
+    STATUS_UNFOLLOWED = "UNFOLLOWED"
     STATUS_CHOICES = [
         (STATUS_PENDING, "Pending"),
         (STATUS_ACCEPTED, "Accepted"),
         (STATUS_DENIED, "Denied"),
+        (STATUS_UNFOLLOWED, "Unfollowed"),
     ]
 
     actor = models.ForeignKey(

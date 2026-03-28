@@ -1187,7 +1187,7 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
-        self.assertFalse(FollowRequest.objects.filter(actor=self.author_a, object=self.author_b).exists())
+        self.assertTrue(FollowRequest.objects.filter(actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_UNFOLLOWED).exists())
 
     def test_follow_toggle_requires_login(self):
         """Follow toggle redirects to login when not authenticated."""
@@ -7238,9 +7238,10 @@ class UserStory6_2WebFollowRemoteAuthorTests(TestCase):
                 follower=self.author_a, following=self.remote_author
             ).exists()
         )
-        self.assertFalse(
+        self.assertTrue(
             FollowRequest.objects.filter(
-                actor=self.author_a, object=self.remote_author
+                actor=self.author_a, object=self.remote_author,
+                status=FollowRequest.STATUS_UNFOLLOWED
             ).exists()
         )
 
