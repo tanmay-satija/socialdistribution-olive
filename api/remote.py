@@ -248,6 +248,56 @@ def send_entry_to_remote_inbox(entry_obj, remote_author):
     return False
 
 
+def _send_object_to_remote_inbox(payload, remote_author, object_label):
+    """POST a serialized federation object to a specific remote author's inbox."""
+    node = get_node_for_author(remote_author)
+    if node is None:
+        logger.warning(
+            "No active node for remote author %s — cannot deliver %s.",
+            remote_author.remote_fqid,
+            object_label,
+        )
+        return False
+
+    inbox_url = remote_author.remote_fqid.rstrip("/") + "/inbox/"
+    result = _make_request("POST", inbox_url, node, json_data=payload)
+    if result is not None:
+        logger.info("Delivered %s to %s", object_label, inbox_url)
+        return True
+    return False
+
+
+def _remote_recipients_for_entry(entry, exclude_author=None):
+    """Return the remote authors who should receive updates for an entry."""
+    from .models import Entry as EntryModel, Follow
+
+    if entry.author.is_remote:
+        return Author.objects.none()
+
+    if entry.visibility in (EntryModel.VISIBILITY_PUBLIC, EntryModel.VISIBILITY_UNLISTED):
+        follower_ids = Follow.objects.filter(
+            following=entry.author
+        ).values_list("follower_id", flat=True)
+    elif entry.visibility == EntryModel.VISIBILITY_FRIENDS:
+        following_ids = set(
+            Follow.objects.filter(follower=entry.author).values_list("following_id", flat=True)
+        )
+        follower_ids = (
+            Follow.objects.filter(following=entry.author, follower_id__in=following_ids)
+            .values_list("follower_id", flat=True)
+        )
+    else:
+        return Author.objects.none()
+
+    recipients = Author.objects.filter(
+        id__in=follower_ids,
+        remote_fqid__gt="",
+    )
+    if exclude_author is not None and exclude_author.is_remote:
+        recipients = recipients.exclude(pk=exclude_author.pk)
+    return recipients
+
+
 def send_comment_to_remote_inbox(comment, request):
     """
     POST a comment to the remote author's inbox if the entry belongs to a remote author.
@@ -265,13 +315,7 @@ def send_comment_to_remote_inbox(comment, request):
 
     from .utils import build_comment_obj
     comment_obj = build_comment_obj(comment, request)
-    inbox_url = remote_author.remote_fqid.rstrip("/") + "/inbox/"
-    
-    result = _make_request("POST", inbox_url, node, json_data=comment_obj)
-    if result is not None:
-        logger.info("Delivered comment to %s", inbox_url)
-        return True
-    return False
+    return _send_object_to_remote_inbox(comment_obj, remote_author, "comment")
 
 
 def send_like_to_remote_inbox(like, request):
@@ -291,21 +335,18 @@ def send_like_to_remote_inbox(like, request):
 
     from .utils import build_like_obj
     like_obj = build_like_obj(like, request)
-    inbox_url = remote_author.remote_fqid.rstrip("/") + "/inbox/"
-    
-    result = _make_request("POST", inbox_url, node, json_data=like_obj)
-    if result is not None:
-        logger.info("Delivered like to %s", inbox_url)
-        return True
-    return False
+    return _send_object_to_remote_inbox(like_obj, remote_author, "like")
 
 
 def send_comment_like_to_remote_inbox(comment_like, request):
     """
-    POST a comment like to the remote author's inbox if the comment belongs to a remote author.
+    POST a comment like to the remote entry author's inbox.
+
+    Comment likes must be routed by the entry's origin, not the comment
+    author, so the origin node can store and redistribute the update.
     """
     comment = comment_like.comment
-    remote_author = comment.author
+    remote_author = comment.entry.author
 
     if not remote_author.is_remote:
         return False
@@ -317,13 +358,64 @@ def send_comment_like_to_remote_inbox(comment_like, request):
 
     from .utils import build_comment_like_obj
     like_obj = build_comment_like_obj(comment_like, request)
-    inbox_url = remote_author.remote_fqid.rstrip("/") + "/inbox/"
-    
-    result = _make_request("POST", inbox_url, node, json_data=like_obj)
-    if result is not None:
-        logger.info("Delivered comment like to %s", inbox_url)
-        return True
-    return False
+    return _send_object_to_remote_inbox(like_obj, remote_author, "comment like")
+
+
+def send_comment_to_entry_audience(comment, request, exclude_author=None):
+    """Send a comment on a local entry to every remote recipient of that entry."""
+    from .utils import build_comment_obj
+
+    recipients = _remote_recipients_for_entry(comment.entry, exclude_author=exclude_author)
+    if not recipients:
+        return
+
+    comment_obj = build_comment_obj(comment, request)
+    for recipient in recipients:
+        try:
+            _send_object_to_remote_inbox(comment_obj, recipient, "comment")
+        except Exception as exc:
+            logger.error(
+                "Failed to send comment %s to %s: %s",
+                comment.id, recipient.remote_fqid, exc,
+            )
+
+
+def send_like_to_entry_audience(like, request, exclude_author=None):
+    """Send a like on a local entry to every remote recipient of that entry."""
+    from .utils import build_like_obj
+
+    recipients = _remote_recipients_for_entry(like.entry, exclude_author=exclude_author)
+    if not recipients:
+        return
+
+    like_obj = build_like_obj(like, request)
+    for recipient in recipients:
+        try:
+            _send_object_to_remote_inbox(like_obj, recipient, "like")
+        except Exception as exc:
+            logger.error(
+                "Failed to send like %s to %s: %s",
+                like.id, recipient.remote_fqid, exc,
+            )
+
+
+def send_comment_like_to_entry_audience(comment_like, request, exclude_author=None):
+    """Send a comment like on a local entry to every remote recipient of that entry."""
+    from .utils import build_comment_like_obj
+
+    recipients = _remote_recipients_for_entry(comment_like.comment.entry, exclude_author=exclude_author)
+    if not recipients:
+        return
+
+    like_obj = build_comment_like_obj(comment_like, request)
+    for recipient in recipients:
+        try:
+            _send_object_to_remote_inbox(like_obj, recipient, "comment like")
+        except Exception as exc:
+            logger.error(
+                "Failed to send comment like %s to %s: %s",
+                comment_like.id, recipient.remote_fqid, exc,
+            )
 
 
 def send_entry_to_followers(entry, request):

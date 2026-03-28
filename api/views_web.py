@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 import requests as http_requests
 
-from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, Node, are_friends
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, InboxItem, Node, are_friends
 
 User = get_user_model()
 
@@ -156,43 +156,40 @@ def profile_view(request, author_serial):
     if author.is_remote:
         is_following = False
         has_pending_request = False
+        is_friend = False
         if me and me.pk != author.pk:
             is_following = Follow.objects.filter(follower=me, following=author).exists()
             if not is_following:
                 has_pending_request = FollowRequest.objects.filter(
                     actor=me, object=author, status=FollowRequest.STATUS_PENDING,
                 ).exists()
+            if is_following:
+                is_friend = are_friends(me, author)
 
-        remote_entries = []
-        from .remote import fetch_remote_author_entries
-        try:
-            entries_data = fetch_remote_author_entries(author, page=1, size=20)
-            for ed in entries_data:
-                ct = ed.get("contentType", "text/plain")
-                entry_fqid = ed.get("id", "")
-                is_image = ct.startswith("image/") or ct == "application/base64"
-                image_url = (entry_fqid.rstrip("/") + "/image/") if is_image and entry_fqid else ""
-                remote_entries.append({
-                    "title": ed.get("title", "(no title)"),
-                    "content": ed.get("content", ""),
-                    "contentType": ct,
-                    "published": ed.get("published", ""),
-                    "visibility": ed.get("visibility", "PUBLIC"),
-                    "entry_url": ed.get("web", ed.get("id", "")),
-                    "is_image": is_image,
-                    "image_url": image_url,
-                })
-        except Exception:
-            pass
+        entries = Entry.objects.filter(author=author).exclude(
+            visibility=Entry.VISIBILITY_DELETED,
+        ).annotate(likes_count=Count("likes")).order_by("-published")
+        if me is None:
+            entries = entries.filter(visibility=Entry.VISIBILITY_PUBLIC)
+        else:
+            inbox_entry_ids = InboxItem.objects.filter(
+                recipient=me,
+                entry__author=author,
+                entry__isnull=False,
+            ).values_list("entry_id", flat=True)
+            entries = entries.filter(
+                Q(visibility=Entry.VISIBILITY_PUBLIC)
+                | Q(visibility__in=[Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS], id__in=inbox_entry_ids)
+            )
 
         return render(request, "profile.html", {
             "profile_author": author,
-            "entries": [],
-            "remote_entries": remote_entries,
+            "entries": entries[:20],
+            "remote_entries": [],
             "can_edit": False,
             "is_following": is_following,
             "has_pending_request": has_pending_request,
-            "is_friend": False,
+            "is_friend": is_friend,
             "is_remote": True,
             "show_follow_btn": me is not None and me.pk != author.pk,
             "followers_count": 0,
@@ -360,9 +357,13 @@ def entry_detail(request, author_serial, entry_serial):
         if like_action in ("like", "unlike"):
             if like_action == "like":
                 like_obj, created = Like.objects.get_or_create(author=me, entry=entry)
-                if created and entry.author.is_remote:
-                    from .remote import send_like_to_remote_inbox
-                    send_like_to_remote_inbox(like_obj, request)
+                if created:
+                    if entry.author.is_remote:
+                        from .remote import send_like_to_remote_inbox
+                        send_like_to_remote_inbox(like_obj, request)
+                    else:
+                        from .remote import send_like_to_entry_audience
+                        send_like_to_entry_audience(like_obj, request)
                 messages.success(request, "You liked this entry.")
             else:
                 if entry.author.is_remote:
@@ -379,12 +380,16 @@ def entry_detail(request, author_serial, entry_serial):
             if comment is not None:
                 if comment_like_action == "like":
                     clike_obj, created = CommentLike.objects.get_or_create(author=me, comment=comment)
-                    if created and comment.author.is_remote:
-                        from .remote import send_comment_like_to_remote_inbox
-                        send_comment_like_to_remote_inbox(clike_obj, request)
+                    if created:
+                        if entry.author.is_remote:
+                            from .remote import send_comment_like_to_remote_inbox
+                            send_comment_like_to_remote_inbox(clike_obj, request)
+                        else:
+                            from .remote import send_comment_like_to_entry_audience
+                            send_comment_like_to_entry_audience(clike_obj, request)
                     messages.success(request, "You liked this comment.")
                 else:
-                    if comment.author.is_remote:
+                    if entry.author.is_remote:
                         messages.warning(request, "Remote nodes do not support unliking.")
                     else:
                         CommentLike.objects.filter(author=me, comment=comment).delete()
@@ -401,6 +406,9 @@ def entry_detail(request, author_serial, entry_serial):
                 if entry.author.is_remote:
                     from .remote import send_comment_to_remote_inbox
                     send_comment_to_remote_inbox(comment_obj, request)
+                else:
+                    from .remote import send_comment_to_entry_audience
+                    send_comment_to_entry_audience(comment_obj, request)
                 messages.success(request, "Comment posted.")
         return redirect("web_entry_detail", author_serial=str(author.id), entry_serial=str(entry.id))
 
@@ -719,7 +727,7 @@ def my_stream(request):
     - Everyone sees PUBLIC entries in their stream (US 4.6).
     - Followers additionally see UNLISTED entries from authors they follow (US 4.2).
     - Friends additionally see FRIENDS entries from mutual followers (US 4.4).
-    - US 6.2: Entries from followed remote authors are fetched from their nodes.
+    - US 6.2: Remote entries are rendered from replicated local copies stored via inbox delivery.
     - (i)   All PUBLIC entries my node knows about.
     - (ii)  UNLISTED + FRIENDS-only entries from authors I follow / friends.
     - (iii) Shows the most recent version (queryset reads from DB directly).
@@ -733,12 +741,18 @@ def my_stream(request):
         follower_id__in=following_ids,
         following=me,
     ).values_list("follower_id", flat=True)
+    remote_entry_ids = InboxItem.objects.filter(
+        recipient=me,
+        entry__isnull=False,
+    ).values_list("entry_id", flat=True)
     qs = Entry.objects.exclude(
         visibility=Entry.VISIBILITY_DELETED,
     ).filter(
-        Q(visibility=Entry.VISIBILITY_PUBLIC)
-        | Q(visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
-        | Q(visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
+        Q(author__remote_fqid="", visibility=Entry.VISIBILITY_PUBLIC)
+        | Q(author__remote_fqid="", visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
+        | Q(author__remote_fqid="", visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
+        | Q(author__remote_fqid__gt="", visibility=Entry.VISIBILITY_PUBLIC)
+        | Q(author__remote_fqid__gt="", visibility__in=[Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS], id__in=remote_entry_ids)
     ).select_related("author").annotate(
         likes_count=Count("likes"),
     ).order_by("-published")

@@ -66,28 +66,24 @@
     {% endif %}
 </div>
 <section class="entries">
-    {% if is_remote and remote_entries %}
+    {% if is_remote and entries %}
     <h3>Entries from this remote author</h3>
-    {% for re in remote_entries %}
+    {% for entry in entries %}
     <article class="entry remote-entry">
         <div class="entry-header">
             <h4>
-                {% if re.entry_url %}
-                <a href="{{ re.entry_url }}" target="_blank" rel="noopener">{{ re.title|default:"(no title)" }}</a>
-                {% else %}
-                {{ re.title|default:"(no title)" }}
-                {% endif %}
+                <a href="{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a>
             </h4>
         </div>
-        <p class="meta">{{ re.contentType }} · {{ re.published|truncatechars:19 }} · {{ re.visibility }}</p>
-        {% if re.is_image and re.image_url %}
+        <p class="meta">{{ entry.contentType }} · {{ entry.published|date:"Y-m-d H:i" }} · {{ entry.visibility }} · <span class="likes-count">{{ entry.likes_count }} like{{ entry.likes_count|pluralize }}</span></p>
+        {% if entry.is_image %}
         <figure>
-            <img src="{{ re.image_url }}" alt="{{ re.title|default:'Remote image' }}" loading="lazy">
+            <img src="/api/authors/{{ profile_author.id }}/entries/{{ entry.id }}/image/" alt="{{ entry.description|default:entry.title }}" loading="lazy">
         </figure>
-        {% elif re.contentType == "text/markdown" %}
-        <div class="entry-content markdown">{{ re.content|markdown_to_html }}</div>
+        {% elif entry.contentType == "text/markdown" %}
+        <div class="entry-content markdown">{{ entry.content|markdown_to_html }}</div>
         {% else %}
-        <div class="entry-content">{{ re.content|linebreaks }}</div>
+        <div class="entry-content">{{ entry.content|linebreaks }}</div>
         {% endif %}
     </article>
     {% endfor %}

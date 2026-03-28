@@ -6,6 +6,7 @@ User stories: #7 profile management, #8 make entries, #10 edit entries,
 """
 
 import base64
+import hashlib
 import json
 import uuid as uuid_mod
 from urllib.parse import unquote
@@ -18,7 +19,7 @@ from rest_framework.decorators import api_view as require_http_methods
 from rest_framework.response import Response
 
 from .authentication import _NodeUser
-from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, Node, are_friends
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, InboxItem, Node, are_friends
 from .utils import (
     build_author_obj,
     build_comment_like_obj,
@@ -145,6 +146,105 @@ def _reject_non_author_modification(request, author, action="edit"):
     return JsonResponse({"detail": msg}, status=403)
 
 
+def _inbox_entry_ids_for_recipient(recipient, remote_author=None):
+    """Return entry IDs delivered to a recipient via inbox, optionally scoped to one author."""
+    if recipient is None:
+        return Entry.objects.none().values_list("id", flat=True)
+    qs = InboxItem.objects.filter(recipient=recipient, entry__isnull=False)
+    if remote_author is not None:
+        qs = qs.filter(entry__author=remote_author)
+    return qs.values_list("entry_id", flat=True)
+
+
+def _payload_actor_id(body):
+    actor_obj = body.get("author") or body.get("actor") or {}
+    return actor_obj.get("id", "") if isinstance(actor_obj, dict) else ""
+
+
+def _build_inbox_item_id(body):
+    """Build a stable dedupe key for an inbox payload."""
+    item_type = str(body.get("type", "")).lower().strip()
+    explicit_id = _normalize_incoming_fqid(body.get("id", ""))
+    if explicit_id:
+        return explicit_id
+
+    if item_type == "follow":
+        actor_id = _normalize_incoming_fqid(_payload_actor_id(body))
+        object_obj = body.get("object", {})
+        object_id = object_obj.get("id", "") if isinstance(object_obj, dict) else ""
+        object_id = _normalize_incoming_fqid(object_id)
+        accepted = "1" if body.get("accepted") is True else "0"
+        return f"follow:{actor_id}->{object_id}:accepted={accepted}"
+
+    if item_type == "like":
+        actor_id = _normalize_incoming_fqid(_payload_actor_id(body))
+        object_id = _normalize_incoming_fqid(body.get("object", ""))
+        if actor_id or object_id:
+            return f"like:{actor_id}:{object_id}"
+
+    if item_type == "comment":
+        actor_id = _normalize_incoming_fqid(_payload_actor_id(body))
+        entry_id = _normalize_incoming_fqid(body.get("entry", ""))
+        comment_text = str(body.get("comment", "")).strip()
+        seed = {"actor": actor_id, "entry": entry_id, "comment": comment_text}
+        if actor_id or entry_id or comment_text:
+            digest = hashlib.sha256(json.dumps(seed, sort_keys=True).encode("utf-8")).hexdigest()
+            return f"comment:{digest}"
+
+    if body:
+        digest = hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+        return f"{item_type}:{digest}" if item_type else digest
+    return ""
+
+
+def _record_inbox_item(
+    recipient,
+    body,
+    *,
+    sender=None,
+    entry=None,
+    comment=None,
+    like=None,
+    comment_like=None,
+    follow_request=None,
+):
+    """Persist a recipient-specific record of an inbox delivery."""
+    item_type = str(body.get("type", "")).lower().strip()
+    if item_type not in {
+        InboxItem.TYPE_ENTRY,
+        InboxItem.TYPE_COMMENT,
+        InboxItem.TYPE_FOLLOW,
+        InboxItem.TYPE_LIKE,
+    }:
+        return None
+
+    item_id = _build_inbox_item_id(body)
+    defaults = {
+        "sender": sender,
+        "summary": str(body.get("summary", "")).strip(),
+        "raw_payload": body,
+        "entry": entry,
+        "comment": comment,
+        "like": like,
+        "comment_like": comment_like,
+        "follow_request": follow_request,
+    }
+    if item_id:
+        item, _ = InboxItem.objects.update_or_create(
+            recipient=recipient,
+            item_type=item_type,
+            item_id=item_id,
+            defaults=defaults,
+        )
+        return item
+    return InboxItem.objects.create(
+        recipient=recipient,
+        item_type=item_type,
+        item_id="",
+        **defaults,
+    )
+
+
 # ----- Authors -----
 
 
@@ -206,7 +306,16 @@ def author_entries_list(request, author_serial):
             visibility=Entry.VISIBILITY_DELETED,
         ).order_by("-published")
         req_author = _get_request_author(request)
-        if req_author is None or req_author.pk != author.pk:
+        if author.is_remote:
+            if req_author is None:
+                qs = qs.filter(visibility=Entry.VISIBILITY_PUBLIC)
+            else:
+                inbox_entry_ids = _inbox_entry_ids_for_recipient(req_author, remote_author=author)
+                qs = qs.filter(
+                    Q(visibility=Entry.VISIBILITY_PUBLIC)
+                    | Q(visibility__in=[Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS], id__in=inbox_entry_ids)
+                )
+        elif req_author is None or req_author.pk != author.pk:
             is_follower = req_author and Follow.objects.filter(
                 follower=req_author, following=author
             ).exists()
@@ -375,14 +484,15 @@ def stream(request):
         follower_id__in=following_ids,
         following=req_author,
     ).values_list("follower_id", flat=True)
-
-    from django.db.models import Q
+    remote_entry_ids = _inbox_entry_ids_for_recipient(req_author)
     qs = Entry.objects.exclude(
         visibility=Entry.VISIBILITY_DELETED,
     ).filter(
-        Q(visibility=Entry.VISIBILITY_PUBLIC)
-        | Q(visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
-        | Q(visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
+        Q(author__remote_fqid="", visibility=Entry.VISIBILITY_PUBLIC)
+        | Q(author__remote_fqid="", visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
+        | Q(author__remote_fqid="", visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
+        | Q(author__remote_fqid__gt="", visibility=Entry.VISIBILITY_PUBLIC)
+        | Q(author__remote_fqid__gt="", visibility__in=[Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS], id__in=remote_entry_ids)
     ).select_related("author").order_by("-published")
 
     page_num = max(1, int(request.GET.get("page", 1)))
@@ -833,7 +943,7 @@ def inbox_post(request, author_serial):
         return JsonResponse({
             "type": "inbox",
             "author": build_author_obj(author, request),
-            "items": [],
+            "items": list(author.inbox_items.order_by("-received").values_list("raw_payload", flat=True)),
         })
 
     # US 8.8: POST requires either a logged-in local user, staff, or valid node auth.
@@ -882,6 +992,14 @@ def inbox_post(request, author_serial):
                     defaults={"status": FollowRequest.STATUS_ACCEPTED},
                 )
                 Follow.objects.get_or_create(follower=author, following=target)
+                fr = FollowRequest.objects.filter(actor=author, object=target).first()
+
+            _record_inbox_item(
+                author,
+                body,
+                sender=target,
+                follow_request=fr,
+            )
 
             return JsonResponse({
                 "type": "follow",
@@ -913,6 +1031,12 @@ def inbox_post(request, author_serial):
             if actor.is_remote and already_following:
                 from .remote import send_follow_acceptance_to_remote
                 send_follow_acceptance_to_remote(author, actor, request)
+            _record_inbox_item(
+                author,
+                body,
+                sender=actor,
+                follow_request=fr,
+            )
             return JsonResponse({
                 "type": "follow",
                 "summary": f"{author.displayName} already accepted {actor.displayName}'s follow request",
@@ -920,6 +1044,12 @@ def inbox_post(request, author_serial):
                 "object": build_author_obj(author, request),
                 "accepted": True,
             }, status=200)
+        _record_inbox_item(
+            author,
+            body,
+            sender=actor,
+            follow_request=fr,
+        )
         return JsonResponse({
             "type": "follow",
             "summary": f"{actor.displayName} wants to follow {author.displayName}",
@@ -953,10 +1083,20 @@ def inbox_post(request, author_serial):
             elif remote_like_fqid and clike.remote_fqid != remote_like_fqid:
                 clike.remote_fqid = remote_like_fqid
                 clike.save(update_fields=["remote_fqid"])
+            _record_inbox_item(
+                author,
+                body,
+                sender=actor,
+                comment=comment,
+                comment_like=clike,
+            )
+            if not comment.entry.author.is_remote:
+                from .remote import send_comment_like_to_entry_audience
+                send_comment_like_to_entry_audience(clike, request, exclude_author=actor)
             return JsonResponse(build_comment_like_obj(clike, request), status=201 if created else 200)
 
         entry = _resolve_entry_from_fqid(object_url, request=request)
-        if entry is None or entry.author_id != author.pk:
+        if entry is None:
             return JsonResponse({"detail": "Entry or comment not found."}, status=404)
 
         like = Like.objects.filter(remote_fqid=remote_like_fqid).first() if remote_like_fqid else None
@@ -970,6 +1110,16 @@ def inbox_post(request, author_serial):
         elif remote_like_fqid and like.remote_fqid != remote_like_fqid:
             like.remote_fqid = remote_like_fqid
             like.save(update_fields=["remote_fqid"])
+        _record_inbox_item(
+            author,
+            body,
+            sender=actor,
+            entry=entry,
+            like=like,
+        )
+        if not entry.author.is_remote:
+            from .remote import send_like_to_entry_audience
+            send_like_to_entry_audience(like, request, exclude_author=actor)
         return JsonResponse(build_like_obj(like, request), status=201 if created else 200)
 
     if obj_type == "comment":
@@ -984,7 +1134,7 @@ def inbox_post(request, author_serial):
             return JsonResponse({"detail": "Author not found."}, status=404)
         entry_url = body.get("entry", "")
         entry = _resolve_entry_from_fqid(entry_url, request=request)
-        if entry is None or entry.author_id != author.pk:
+        if entry is None:
             return JsonResponse({"detail": "Entry not found."}, status=404)
         text = str(body.get("comment", "")).strip()
         if not text:
@@ -1008,6 +1158,16 @@ def inbox_post(request, author_serial):
             comment.comment = text
             comment.contentType = content_type
             comment.save(update_fields=["author", "entry", "comment", "contentType"])
+        _record_inbox_item(
+            author,
+            body,
+            sender=actor,
+            entry=entry,
+            comment=comment,
+        )
+        if not entry.author.is_remote:
+            from .remote import send_comment_to_entry_audience
+            send_comment_to_entry_audience(comment, request, exclude_author=actor)
         return JsonResponse(build_comment_obj(comment, request), status=201 if created else 200)
 
     if obj_type == "entry":
@@ -1056,9 +1216,15 @@ def inbox_post(request, author_serial):
             if entry_fqid:
                 existing.remote_fqid = entry_fqid
             existing.save()
+            _record_inbox_item(
+                author,
+                body,
+                sender=remote_author,
+                entry=existing,
+            )
             return JsonResponse({"detail": "Entry updated."}, status=200)
 
-        Entry.objects.create(
+        entry = Entry.objects.create(
             id=entry_uuid,
             author=remote_author,
             title=title,
@@ -1067,6 +1233,12 @@ def inbox_post(request, author_serial):
             contentType=content_type,
             visibility=visibility,
             remote_fqid=entry_fqid or None,
+        )
+        _record_inbox_item(
+            author,
+            body,
+            sender=remote_author,
+            entry=entry,
         )
         return JsonResponse({"detail": "Entry received."}, status=201)
 
@@ -1144,6 +1316,9 @@ def entry_comments_list(request, author_serial, entry_serial):
     if entry.author.is_remote:
         from .remote import send_comment_to_remote_inbox
         send_comment_to_remote_inbox(comment, request)
+    else:
+        from .remote import send_comment_to_entry_audience
+        send_comment_to_entry_audience(comment, request)
     return JsonResponse(build_comment_obj(comment, request), status=201)
 
 
@@ -1328,6 +1503,9 @@ def commented_list(request, author_serial):
     if entry.author.is_remote:
         from .remote import send_comment_to_remote_inbox
         send_comment_to_remote_inbox(comment, request)
+    else:
+        from .remote import send_comment_to_entry_audience
+        send_comment_to_entry_audience(comment, request)
     return JsonResponse(build_comment_obj(comment, request), status=201)
 
 
