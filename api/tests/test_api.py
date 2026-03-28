@@ -1268,7 +1268,7 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
 
     def test_stream_shows_followed_authors_entries(self):
         """Stream shows entries from followed authors."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         self.client.login(username="alice", password="pass123")
         response = self.client.get("/stream/")
         self.assertEqual(response.status_code, 200)
@@ -1313,7 +1313,7 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
             contentType=Entry.CONTENT_PLAIN,
             visibility=Entry.VISIBILITY_UNLISTED,
         )
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         self.client.login(username="alice", password="pass123")
         response = self.client.get("/stream/")
         self.assertContains(response, "Bob Unlisted Post")
@@ -3593,6 +3593,9 @@ class UserStory3_1StreamTests(TestCase):
         self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
         self.user_c = User.objects.create_user(username="carol", password="pass123")
         self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+        # Alice follows bob and carol to see their public posts in her stream
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
 
     def _make_friends(self, a, b):
         Follow.objects.get_or_create(follower=a, following=b)
@@ -3602,6 +3605,8 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_shows_public_from_unfollowed_author(self):
         """US 3.1(i): Public entries from authors I do NOT follow appear in stream."""
+        # Alice unfollows Carol specifically for this test
+        Follow.objects.filter(follower=self.author_a, following=self.author_c).delete()
         Entry.objects.create(
             author=self.author_c, title="Carol Public",
             content="hello", visibility=Entry.VISIBILITY_PUBLIC,
@@ -3612,7 +3617,7 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_shows_public_from_followed_author(self):
         """US 3.1(i): Public entries from authors I follow also appear in stream."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         Entry.objects.create(
             author=self.author_b, title="Bob Public",
             content="hello", visibility=Entry.VISIBILITY_PUBLIC,
@@ -3623,6 +3628,8 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_shows_all_public_when_not_following_anyone(self):
         """US 3.1(i): With no follows, stream still shows all public entries."""
+        # Alice unfollows everyone specifically for this test
+        Follow.objects.filter(follower=self.author_a).delete()
         Entry.objects.create(
             author=self.author_b, title="Bob Public",
             content="hi", visibility=Entry.VISIBILITY_PUBLIC,
@@ -3650,7 +3657,7 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_shows_unlisted_from_followed_author(self):
         """US 3.1(ii): Unlisted entries from followed authors appear in stream."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         Entry.objects.create(
             author=self.author_b, title="Bob Unlisted",
             content="unlisted", visibility=Entry.VISIBILITY_UNLISTED,
@@ -3661,6 +3668,8 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_hides_unlisted_from_non_followed_author(self):
         """US 3.1(ii): Unlisted entries from non-followed authors do NOT appear."""
+        # Alice unfollows Carol specifically for this test
+        Follow.objects.filter(follower=self.author_a, following=self.author_c).delete()
         Entry.objects.create(
             author=self.author_c, title="Carol Unlisted",
             content="unlisted", visibility=Entry.VISIBILITY_UNLISTED,
@@ -3682,7 +3691,7 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_hides_friends_only_from_non_friend(self):
         """US 3.1(ii): Friends-only entries hidden when only one-way follow."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        # Alice follows Bob in setUp, but Bob does NOT follow Alice (not friends)
         Entry.objects.create(
             author=self.author_b, title="Bob Friends Post",
             content="friends", visibility=Entry.VISIBILITY_FRIENDS,
@@ -3780,7 +3789,7 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_shows_latest_unlisted_after_edit(self):
         """US 3.1(iii): Edited unlisted entry shows latest version to followers."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         entry = Entry.objects.create(
             author=self.author_b, title="Unlisted Original",
             content="v1", visibility=Entry.VISIBILITY_UNLISTED,
@@ -3828,7 +3837,7 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_excludes_deleted_unlisted_entry(self):
         """US 3.1(iv): A deleted unlisted entry does NOT appear in stream."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         entry = Entry.objects.create(
             author=self.author_b, title="Unlisted Gone",
             content="ul", visibility=Entry.VISIBILITY_UNLISTED,
@@ -3957,6 +3966,9 @@ class UserStory3_1StreamAPITests(TestCase):
         self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
         self.user_c = User.objects.create_user(username="carol", password="pass123")
         self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+        # Alice follows bob and carol for stream API tests
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
 
     def _make_friends(self, a, b):
         Follow.objects.get_or_create(follower=a, following=b)
@@ -3998,7 +4010,7 @@ class UserStory3_1StreamAPITests(TestCase):
 
     def test_api_stream_includes_unlisted_from_followed(self):
         """US 3.1(ii) API: Unlisted entries from followed authors appear."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         Entry.objects.create(
             author=self.author_b, title="Bob Unlisted API",
             content="ul", visibility=Entry.VISIBILITY_UNLISTED,
@@ -4010,6 +4022,8 @@ class UserStory3_1StreamAPITests(TestCase):
 
     def test_api_stream_excludes_unlisted_from_non_followed(self):
         """US 3.1(ii) API: Unlisted from non-followed authors are hidden."""
+        # Alice unfollows Carol specifically for this test
+        Follow.objects.filter(follower=self.author_a, following=self.author_c).delete()
         Entry.objects.create(
             author=self.author_c, title="Carol Unlisted API",
             content="ul", visibility=Entry.VISIBILITY_UNLISTED,
@@ -4033,7 +4047,7 @@ class UserStory3_1StreamAPITests(TestCase):
 
     def test_api_stream_excludes_friends_only_from_non_friend(self):
         """US 3.1(ii) API: Friends-only from non-friends are hidden."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         Entry.objects.create(
             author=self.author_b, title="Bob Friends API",
             content="fr", visibility=Entry.VISIBILITY_FRIENDS,
@@ -4518,6 +4532,8 @@ class UserStory7_4LikesVisibleOnPublicEntryTests(TestCase):
             author=self.author_a, title="Alice Public Post",
             content="Hello world", visibility=Entry.VISIBILITY_PUBLIC,
         )
+        # Bob follows Alice so Alice's posts appear in Bob's stream
+        Follow.objects.create(follower=self.author_b, following=self.author_a)
 
     def test_entry_detail_shows_like_count(self):
         """Entry detail page displays like count."""

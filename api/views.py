@@ -883,6 +883,14 @@ def inbox_post(request, author_serial):
                 )
                 Follow.objects.get_or_create(follower=author, following=target)
 
+            # US 6.6: If mutual (friends), sync historical friends-only posts
+            from .models import are_friends
+            if are_friends(author, target):
+                if target.is_remote:
+                    from .remote import sync_remote_friend_posts, push_historical_friends_posts
+                    sync_remote_friend_posts(target, request)
+                    push_historical_friends_posts(author, target, request)
+
             return JsonResponse({
                 "type": "follow",
                 "summary": f"{target.displayName} accepted {author.displayName}'s follow request",

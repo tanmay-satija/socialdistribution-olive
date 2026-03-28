@@ -368,9 +368,14 @@ def entry_detail(request, author_serial, entry_serial):
             if comment is not None:
                 if comment_like_action == "like":
                     clike_obj, created = CommentLike.objects.get_or_create(author=me, comment=comment)
-                    if created and comment.author.is_remote:
-                        from .remote import send_comment_like_to_remote_inbox
-                        send_comment_like_to_remote_inbox(clike_obj, request)
+                    if created:
+                        if comment.author.is_remote:
+                            from .remote import send_comment_like_to_remote_inbox
+                            send_comment_like_to_remote_inbox(clike_obj, request)
+                        # Also send to entry author if different and remote
+                        if entry.author.is_remote and entry.author.pk != comment.author_id:
+                            from .remote import send_comment_like_to_remote_inbox
+                            send_comment_like_to_remote_inbox(clike_obj, request, target_author=entry.author)
                     messages.success(request, "You liked this comment.")
                 else:
                     if comment.author.is_remote:
@@ -665,6 +670,16 @@ def follow_requests_view(request):
                         )
                     # Send past entries to the new remote follower
                     send_past_entries_to_new_follower(me, actor, request)
+                
+                # US 6.6: If mutual (friends), sync historical friends-only posts
+                from .models import are_friends
+                if are_friends(me, actor):
+                    if actor.is_remote:
+                        from .remote import sync_remote_friend_posts, push_historical_friends_posts
+                        sync_remote_friend_posts(actor, request)
+                        push_historical_friends_posts(me, actor, request)
+
+
                 messages.success(request, f"Approved follow request from {actor.displayName}.")
             elif decision == "deny":
                 fr.status = FollowRequest.STATUS_DENIED

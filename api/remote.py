@@ -201,9 +201,58 @@ def fetch_remote_author_entries(remote_author, page=1, size=10):
 
     url = remote_author.remote_fqid.rstrip("/") + f"/entries/?page={page}&size={size}"
     data = _make_request("GET", url, node)
+    if data and "items" in data:  # Some nodes use 'items', some 'src'
+        return data["items"]
     if data and "src" in data:
         return data["src"]
     return []
+
+
+def sync_remote_friend_posts(remote_author, request):
+    """
+    Fetch recent posts from a newly established remote friend and
+    store them in the local Entry table (inbox sync).
+    """
+    from .views import _resolve_entry_from_fqid
+    entries_data = fetch_remote_author_entries(remote_author, page=1, size=30)
+    for ed in entries_data:
+        entry_fqid = ed.get("id")
+        if not entry_fqid:
+            continue
+        # Reuse existing inbox-like logic to store the entry
+        from .models import Entry
+        import uuid as uuid_mod
+        
+        title = str(ed.get("title", ""))[:255]
+        description = str(ed.get("description", ""))[:500]
+        content = str(ed.get("content", ""))
+        content_type = str(ed.get("contentType", Entry.CONTENT_PLAIN))[:50]
+        visibility = str(ed.get("visibility", Entry.VISIBILITY_PUBLIC))
+        
+        existing = Entry.objects.filter(remote_fqid=entry_fqid).first()
+        if existing:
+            existing.visibility = visibility
+            existing.save(update_fields=["visibility"])
+            continue
+
+        entry_serial = entry_fqid.rstrip("/").rsplit("/", 1)[-1]
+        try:
+            entry_uuid = uuid_mod.UUID(entry_serial)
+        except:
+            entry_uuid = uuid_mod.uuid4()
+        
+        Entry.objects.get_or_create(
+            id=entry_uuid,
+            author=remote_author,
+            defaults={
+                "title": title,
+                "description": description,
+                "content": content,
+                "contentType": content_type,
+                "visibility": visibility,
+                "remote_fqid": entry_fqid,
+            }
+        )
 
 
 def fetch_single_remote_author(fqid):
@@ -300,24 +349,25 @@ def send_like_to_remote_inbox(like, request):
     return False
 
 
-def send_comment_like_to_remote_inbox(comment_like, request):
+def send_comment_like_to_remote_inbox(comment_like, request, target_author=None):
     """
-    POST a comment like to the remote author's inbox if the comment belongs to a remote author.
+    POST a comment like to the remote author's inbox.
+    Defaults to the comment's author if target_author is None.
     """
     comment = comment_like.comment
-    remote_author = comment.author
+    target_author = target_author or comment.author
 
-    if not remote_author.is_remote:
+    if not target_author.is_remote:
         return False
 
-    node = get_node_for_author(remote_author)
+    node = get_node_for_author(target_author)
     if node is None:
-        logger.warning("No active node for remote author %s — cannot deliver comment like.", remote_author.remote_fqid)
+        logger.warning("No active node for remote author %s — cannot deliver comment like.", target_author.remote_fqid)
         return False
 
     from .utils import build_comment_like_obj
     like_obj = build_comment_like_obj(comment_like, request)
-    inbox_url = remote_author.remote_fqid.rstrip("/") + "/inbox/"
+    inbox_url = target_author.remote_fqid.rstrip("/") + "/inbox/"
     
     result = _make_request("POST", inbox_url, node, json_data=like_obj)
     if result is not None:
@@ -475,3 +525,21 @@ def send_past_entries_to_new_follower(author, new_follower, request):
                 "Failed to send past entry %s to new follower %s: %s",
                 entry.id, new_follower.remote_fqid, exc,
             )
+
+def push_historical_friends_posts(local_author, remote_friend, request):
+    """
+    When becoming friends with a remote author, push our recent
+    FRIENDS-only posts to their inbox.
+    """
+    from .models import Entry
+    from .utils import build_entry_obj
+    
+    # Fetch recent FRIENDS-only posts by this local author
+    posts = Entry.objects.filter(
+        author=local_author,
+        visibility=Entry.VISIBILITY_FRIENDS
+    ).order_by("-published")[:20]
+    
+    for p in posts:
+        entry_obj = build_entry_obj(p, request, include_comments_likes=True)
+        send_entry_to_remote_inbox(entry_obj, remote_friend)
