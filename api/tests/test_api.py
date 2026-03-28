@@ -8816,6 +8816,252 @@ class UserStory2_2RemoteEntryDistributionTests(TestCase):
         self.assertIn("likes", sent_data)
 
 
+class FederatedCommentAndLikePropagationTests(TestCase):
+    """Cross-node comment and like propagation stays attached to every entry replica."""
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(username="originuser", password="pass123")
+        self.author = Author.objects.create(user=self.user, displayName="Origin Author")
+        self.entry = Entry.objects.create(
+            author=self.author,
+            title="Origin Entry",
+            content="hello",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.comment = Comment.objects.create(
+            author=self.author,
+            entry=self.entry,
+            comment="Origin comment",
+            contentType=Entry.CONTENT_PLAIN,
+        )
+
+        self.node_b = Node.objects.create(
+            host="https://node-b.example.com/api/",
+            display_name="Node B",
+            username="bout",
+            password="boutpass",
+            our_username="bin",
+            our_password="binpass",
+            is_active=True,
+        )
+        self.node_c = Node.objects.create(
+            host="https://node-c.example.com/api/",
+            display_name="Node C",
+            username="cout",
+            password="coutpass",
+            our_username="cin",
+            our_password="cinpass",
+            is_active=True,
+        )
+        self.remote_b = Author.objects.create(
+            displayName="Remote Bob",
+            remote_fqid="https://node-b.example.com/api/authors/bob",
+            host="https://node-b.example.com/api/",
+            user=None,
+        )
+        self.remote_c = Author.objects.create(
+            displayName="Remote Carol",
+            remote_fqid="https://node-c.example.com/api/authors/carol",
+            host="https://node-c.example.com/api/",
+            user=None,
+        )
+        Follow.objects.create(follower=self.remote_b, following=self.author)
+        Follow.objects.create(follower=self.remote_c, following=self.author)
+
+    def _basic_auth(self, username, password):
+        token = base64.b64encode(f"{username}:{password}".encode()).decode()
+        return {"HTTP_AUTHORIZATION": f"Basic {token}"}
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_api_comment_on_local_entry_sent_to_remote_followers(self, mock_request):
+        """Comments on a local entry are pushed to every remote recipient of that entry."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="originuser", password="pass123")
+
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/{self.entry.id}/comments/"),
+            json.dumps({
+                "comment": "Distributed comment",
+                "contentType": "text/plain",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(mock_request.call_count, 2)
+        called_urls = [call.args[1] for call in mock_request.call_args_list]
+        self.assertIn("https://node-b.example.com/api/authors/bob/inbox/", called_urls)
+        self.assertIn("https://node-c.example.com/api/authors/carol/inbox/", called_urls)
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_web_comment_like_on_local_entry_sent_to_remote_followers(self, mock_request):
+        """Comment likes on a local entry are pushed to all remote recipients of that entry."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="originuser", password="pass123")
+
+        response = self.client.post(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": str(self.author.id),
+                "entry_serial": str(self.entry.id),
+            }),
+            {
+                "comment_like_action": "like",
+                "comment_id": str(self.comment.id),
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(CommentLike.objects.filter(author=self.author, comment=self.comment).exists())
+        self.assertEqual(mock_request.call_count, 2)
+        called_urls = [call.args[1] for call in mock_request.call_args_list]
+        self.assertIn("https://node-b.example.com/api/authors/bob/inbox/", called_urls)
+        self.assertIn("https://node-c.example.com/api/authors/carol/inbox/", called_urls)
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_inbox_remote_comment_like_rebroadcasts_to_other_remote_followers(self, mock_request):
+        """The entry origin stores a remote comment like and re-broadcasts it to other recipients."""
+        mock_request.return_value = {"detail": "ok"}
+        payload = {
+            "type": "like",
+            "id": "https://node-b.example.com/api/authors/bob/liked/like-1",
+            "author": {
+                "type": "author",
+                "id": self.remote_b.remote_fqid,
+                "host": self.remote_b.host,
+                "displayName": self.remote_b.displayName,
+            },
+            "object": f"http://testserver/api/authors/{self.comment.author.id}/commented/{self.comment.id}",
+        }
+
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/inbox/"),
+            json.dumps(payload),
+            content_type="application/json",
+            **self._basic_auth("bin", "binpass"),
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(CommentLike.objects.filter(author=self.remote_b, comment=self.comment).exists())
+        self.assertEqual(mock_request.call_count, 1)
+        self.assertEqual(
+            mock_request.call_args.args[1],
+            "https://node-c.example.com/api/authors/carol/inbox/",
+        )
+
+    def test_replica_inbox_accepts_comment_for_remote_entry_copy(self):
+        """Replica inboxes accept comments on remote entry copies instead of rejecting them."""
+        recipient_user = User.objects.create_user(username="replicauser", password="pass123")
+        recipient = Author.objects.create(user=recipient_user, displayName="Replica Recipient")
+        origin_node = Node.objects.create(
+            host="https://node-origin.example.com/api/",
+            display_name="Origin Node",
+            username="originout",
+            password="originoutpass",
+            our_username="originin",
+            our_password="origininpass",
+            is_active=True,
+        )
+        remote_origin = Author.objects.create(
+            displayName="Remote Origin",
+            remote_fqid="https://node-origin.example.com/api/authors/alice",
+            host="https://node-origin.example.com/api/",
+            user=None,
+        )
+        remote_commenter = Author.objects.create(
+            displayName="Remote Commenter",
+            remote_fqid="https://node-b.example.com/api/authors/commenter",
+            host="https://node-b.example.com/api/",
+            user=None,
+        )
+        entry = Entry.objects.create(
+            author=remote_origin,
+            title="Remote Copy",
+            content="copied",
+            visibility=Entry.VISIBILITY_PUBLIC,
+            remote_fqid="https://node-origin.example.com/api/authors/alice/entries/entry-1",
+        )
+        payload = {
+            "type": "comment",
+            "id": "https://node-b.example.com/api/authors/commenter/commented/comment-1",
+            "author": {
+                "type": "author",
+                "id": remote_commenter.remote_fqid,
+                "host": remote_commenter.host,
+                "displayName": remote_commenter.displayName,
+            },
+            "comment": "Replica-visible comment",
+            "contentType": "text/plain",
+            "entry": entry.remote_fqid,
+        }
+
+        response = self.client.post(
+            _api(f"/authors/{recipient.id}/inbox/"),
+            json.dumps(payload),
+            content_type="application/json",
+            **self._basic_auth(origin_node.our_username, origin_node.our_password),
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(Comment.objects.filter(entry=entry, author=remote_commenter).exists())
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_web_comment_like_on_remote_entry_targets_entry_origin(self, mock_request):
+        """A comment like on a remote entry is sent to the entry origin even if the comment author is local."""
+        mock_request.return_value = {"detail": "ok"}
+        liker_user = User.objects.create_user(username="likeruser", password="pass123")
+        liker = Author.objects.create(user=liker_user, displayName="Local Liker")
+        commenter_user = User.objects.create_user(username="commenteruser", password="pass123")
+        commenter = Author.objects.create(user=commenter_user, displayName="Local Commenter")
+        origin_node = Node.objects.create(
+            host="https://node-origin-two.example.com/api/",
+            display_name="Origin Node Two",
+            username="origin2out",
+            password="origin2outpass",
+            our_username="origin2in",
+            our_password="origin2inpass",
+            is_active=True,
+        )
+        remote_origin = Author.objects.create(
+            displayName="Remote Entry Author",
+            remote_fqid="https://node-origin-two.example.com/api/authors/alice",
+            host="https://node-origin-two.example.com/api/",
+            user=None,
+        )
+        remote_entry = Entry.objects.create(
+            author=remote_origin,
+            title="Remote Entry",
+            content="from elsewhere",
+            visibility=Entry.VISIBILITY_PUBLIC,
+            remote_fqid="https://node-origin-two.example.com/api/authors/alice/entries/entry-2",
+        )
+        local_comment = Comment.objects.create(
+            author=commenter,
+            entry=remote_entry,
+            comment="Local replica comment",
+            contentType=Entry.CONTENT_PLAIN,
+        )
+
+        self.client.login(username="likeruser", password="pass123")
+        response = self.client.post(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": str(remote_origin.id),
+                "entry_serial": str(remote_entry.id),
+            }),
+            {
+                "comment_like_action": "like",
+                "comment_id": str(local_comment.id),
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(mock_request.call_count, 1)
+        self.assertEqual(
+            mock_request.call_args.args[1],
+            "https://node-origin-two.example.com/api/authors/alice/inbox/",
+        )
+
+
 # ---------------------------------------------------------------------------
 # US 2.4 — Re-send edited entries
 # ---------------------------------------------------------------------------

@@ -357,9 +357,13 @@ def entry_detail(request, author_serial, entry_serial):
         if like_action in ("like", "unlike"):
             if like_action == "like":
                 like_obj, created = Like.objects.get_or_create(author=me, entry=entry)
-                if created and entry.author.is_remote:
-                    from .remote import send_like_to_remote_inbox
-                    send_like_to_remote_inbox(like_obj, request)
+                if created:
+                    if entry.author.is_remote:
+                        from .remote import send_like_to_remote_inbox
+                        send_like_to_remote_inbox(like_obj, request)
+                    else:
+                        from .remote import send_like_to_entry_audience
+                        send_like_to_entry_audience(like_obj, request)
                 messages.success(request, "You liked this entry.")
             else:
                 if entry.author.is_remote:
@@ -376,12 +380,16 @@ def entry_detail(request, author_serial, entry_serial):
             if comment is not None:
                 if comment_like_action == "like":
                     clike_obj, created = CommentLike.objects.get_or_create(author=me, comment=comment)
-                    if created and comment.author.is_remote:
-                        from .remote import send_comment_like_to_remote_inbox
-                        send_comment_like_to_remote_inbox(clike_obj, request)
+                    if created:
+                        if entry.author.is_remote:
+                            from .remote import send_comment_like_to_remote_inbox
+                            send_comment_like_to_remote_inbox(clike_obj, request)
+                        else:
+                            from .remote import send_comment_like_to_entry_audience
+                            send_comment_like_to_entry_audience(clike_obj, request)
                     messages.success(request, "You liked this comment.")
                 else:
-                    if comment.author.is_remote:
+                    if entry.author.is_remote:
                         messages.warning(request, "Remote nodes do not support unliking.")
                     else:
                         CommentLike.objects.filter(author=me, comment=comment).delete()
@@ -398,6 +406,9 @@ def entry_detail(request, author_serial, entry_serial):
                 if entry.author.is_remote:
                     from .remote import send_comment_to_remote_inbox
                     send_comment_to_remote_inbox(comment_obj, request)
+                else:
+                    from .remote import send_comment_to_entry_audience
+                    send_comment_to_entry_audience(comment_obj, request)
                 messages.success(request, "Comment posted.")
         return redirect("web_entry_detail", author_serial=str(author.id), entry_serial=str(entry.id))
 

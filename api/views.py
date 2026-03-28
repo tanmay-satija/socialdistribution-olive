@@ -1090,10 +1090,13 @@ def inbox_post(request, author_serial):
                 comment=comment,
                 comment_like=clike,
             )
+            if not comment.entry.author.is_remote:
+                from .remote import send_comment_like_to_entry_audience
+                send_comment_like_to_entry_audience(clike, request, exclude_author=actor)
             return JsonResponse(build_comment_like_obj(clike, request), status=201 if created else 200)
 
         entry = _resolve_entry_from_fqid(object_url, request=request)
-        if entry is None or entry.author_id != author.pk:
+        if entry is None:
             return JsonResponse({"detail": "Entry or comment not found."}, status=404)
 
         like = Like.objects.filter(remote_fqid=remote_like_fqid).first() if remote_like_fqid else None
@@ -1114,6 +1117,9 @@ def inbox_post(request, author_serial):
             entry=entry,
             like=like,
         )
+        if not entry.author.is_remote:
+            from .remote import send_like_to_entry_audience
+            send_like_to_entry_audience(like, request, exclude_author=actor)
         return JsonResponse(build_like_obj(like, request), status=201 if created else 200)
 
     if obj_type == "comment":
@@ -1128,7 +1134,7 @@ def inbox_post(request, author_serial):
             return JsonResponse({"detail": "Author not found."}, status=404)
         entry_url = body.get("entry", "")
         entry = _resolve_entry_from_fqid(entry_url, request=request)
-        if entry is None or entry.author_id != author.pk:
+        if entry is None:
             return JsonResponse({"detail": "Entry not found."}, status=404)
         text = str(body.get("comment", "")).strip()
         if not text:
@@ -1159,6 +1165,9 @@ def inbox_post(request, author_serial):
             entry=entry,
             comment=comment,
         )
+        if not entry.author.is_remote:
+            from .remote import send_comment_to_entry_audience
+            send_comment_to_entry_audience(comment, request, exclude_author=actor)
         return JsonResponse(build_comment_obj(comment, request), status=201 if created else 200)
 
     if obj_type == "entry":
@@ -1307,6 +1316,9 @@ def entry_comments_list(request, author_serial, entry_serial):
     if entry.author.is_remote:
         from .remote import send_comment_to_remote_inbox
         send_comment_to_remote_inbox(comment, request)
+    else:
+        from .remote import send_comment_to_entry_audience
+        send_comment_to_entry_audience(comment, request)
     return JsonResponse(build_comment_obj(comment, request), status=201)
 
 
@@ -1491,6 +1503,9 @@ def commented_list(request, author_serial):
     if entry.author.is_remote:
         from .remote import send_comment_to_remote_inbox
         send_comment_to_remote_inbox(comment, request)
+    else:
+        from .remote import send_comment_to_entry_audience
+        send_comment_to_entry_audience(comment, request)
     return JsonResponse(build_comment_obj(comment, request), status=201)
 
 
