@@ -365,8 +365,11 @@ def entry_detail(request, author_serial, entry_serial):
                     send_like_to_remote_inbox(like_obj, request)
                 messages.success(request, "You liked this entry.")
             else:
-                Like.objects.filter(author=me, entry=entry).delete()
-                messages.info(request, "Like removed.")
+                if entry.author.is_remote:
+                    messages.warning(request, "Remote nodes do not support unliking.")
+                else:
+                    Like.objects.filter(author=me, entry=entry).delete()
+                    messages.info(request, "Like removed.")
         elif comment_like_action in ("like", "unlike"):
             comment_id = request.POST.get("comment_id")
             try:
@@ -381,8 +384,11 @@ def entry_detail(request, author_serial, entry_serial):
                         send_comment_like_to_remote_inbox(clike_obj, request)
                     messages.success(request, "You liked this comment.")
                 else:
-                    CommentLike.objects.filter(author=me, comment=comment).delete()
-                    messages.info(request, "Comment like removed.")
+                    if comment.author.is_remote:
+                        messages.warning(request, "Remote nodes do not support unliking.")
+                    else:
+                        CommentLike.objects.filter(author=me, comment=comment).delete()
+                        messages.info(request, "Comment like removed.")
         else:
             text = (request.POST.get("comment") or "").strip()
             if text:

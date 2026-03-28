@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,7 +8,11 @@
     {% load static %}
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
 </head>
+
 <body>
+    <div id="global-spinner" class="spinner-overlay" style="display: none;" aria-hidden="true">
+        <div class="spinner"></div>
+    </div>
     <div class="page-backdrop" aria-hidden="true"></div>
     <header class="site-header">
         <div class="site-header-inner">
@@ -15,22 +20,26 @@
                 <a href="{% url 'home' %}">Home</a>
                 <a href="{% url 'public_timeline' %}">Explore</a>
                 {% if user.is_authenticated %}
-                    <a href="{% url 'my_stream' %}">My Feed</a>
-                    <a href="{% url 'web_remote_authors' %}">Remote Authors</a>
-                    <a href="{% url 'web_follow_requests' %}" class="nav-requests{% if pending_follow_requests_count %} nav-requests-active{% endif %}">Requests{% if pending_follow_requests_count %} <span class="nav-badge">{{ pending_follow_requests_count }}</span>{% endif %}</a>
-                    <a href="{% url 'my_profile' %}">My profile</a>
-                    {% if user.is_staff %}
-                    <a href="{% url 'admin_dashboard' %}" class="nav-admin">Admin</a>
-                    {% endif %}
-                    <form method="post" action="{% url 'logout' %}" class="nav-logout-form">
-                        {% csrf_token %}
-                        <button type="submit">Logout</button>
-                    </form>
-                {% else %}
-                    <a href="{% url 'login' %}">Login</a>
-                    <a href="{% url 'signup' %}">Sign up</a>
+                <a href="{% url 'my_stream' %}">My Feed</a>
+                <a href="{% url 'web_remote_authors' %}">Remote Authors</a>
+                <a href="{% url 'web_follow_requests' %}"
+                    class="nav-requests{% if pending_follow_requests_count %} nav-requests-active{% endif %}">Requests{%
+                    if pending_follow_requests_count %} <span class="nav-badge">{{ pending_follow_requests_count
+                        }}</span>{% endif %}</a>
+                <a href="{% url 'my_profile' %}">My profile</a>
+                {% if user.is_staff %}
+                <a href="{% url 'admin_dashboard' %}" class="nav-admin">Admin</a>
                 {% endif %}
-                <a href="/api/authors/" class="nav-api" title="For developers and alternate clients—manage entries in the browser above">API</a>
+                <form method="post" action="{% url 'logout' %}" class="nav-logout-form">
+                    {% csrf_token %}
+                    <button type="submit">Logout</button>
+                </form>
+                {% else %}
+                <a href="{% url 'login' %}">Login</a>
+                <a href="{% url 'signup' %}">Sign up</a>
+                {% endif %}
+                <a href="/api/authors/" class="nav-api"
+                    title="For developers and alternate clients—manage entries in the browser above">API</a>
             </nav>
             <h1>SocialDistribution</h1>
             <p>CMPUT 404 - Distributed Social Networking</p>
@@ -55,49 +64,75 @@
         </section>
         {% endblock %}
     </main>
-<script>
-(function() {
-    var ICONS = {
-        success: '<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>',
-        error:   '<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/></svg>',
-        info:    '<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg>',
-        warning: '<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>'
-    };
-    var DURATION = 5000;
-    var container = document.getElementById('toast-container');
+    <script>
+        (function () {
+            var ICONS = {
+                success: '<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>',
+                error: '<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/></svg>',
+                info: '<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg>',
+                warning: '<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>'
+            };
+            var DURATION = 5000;
+            var container = document.getElementById('toast-container');
 
-    window.showToast = function(message, level) {
-        level = level || 'info';
-        if (level === 'danger') level = 'error';
-        var el = document.createElement('div');
-        el.className = 'toast toast-' + level;
-        el.style.position = 'relative';
-        el.innerHTML =
-            (ICONS[level] || ICONS.info) +
-            '<span class="toast-body">' + message + '</span>' +
-            '<button class="toast-close" aria-label="Dismiss">&times;</button>' +
-            '<span class="toast-progress" style="animation-duration:' + DURATION + 'ms"></span>';
-        container.appendChild(el);
-        var dismiss = function() {
-            if (el.classList.contains('toast-dismissing')) return;
-            el.classList.add('toast-dismissing');
-            el.addEventListener('animationend', function() { el.remove(); });
-        };
-        el.querySelector('.toast-close').addEventListener('click', dismiss);
-        setTimeout(dismiss, DURATION);
-    };
+            window.showToast = function (message, level) {
+                level = level || 'info';
+                if (level === 'danger') level = 'error';
+                var el = document.createElement('div');
+                el.className = 'toast toast-' + level;
+                el.style.position = 'relative';
+                el.innerHTML =
+                    (ICONS[level] || ICONS.info) +
+                    '<span class="toast-body">' + message + '</span>' +
+                    '<button class="toast-close" aria-label="Dismiss">&times;</button>' +
+                    '<span class="toast-progress" style="animation-duration:' + DURATION + 'ms"></span>';
+                container.appendChild(el);
+                var dismiss = function () {
+                    if (el.classList.contains('toast-dismissing')) return;
+                    el.classList.add('toast-dismissing');
+                    el.addEventListener('animationend', function () { el.remove(); });
+                };
+                el.querySelector('.toast-close').addEventListener('click', dismiss);
+                setTimeout(dismiss, DURATION);
+            };
 
-    {% if messages %}
-    {% for m in messages %}
-    showToast("{{ m|escapejs }}", "{{ m.tags|escapejs }}");
-    {% endfor %}
+            {% if messages %}
+            {% for m in messages %}
+            showToast("{{ m|escapejs }}", "{{ m.tags|escapejs }}");
+            {% endfor %}
+            {% endif %}
+
+            // Global loading spinner for slow requests (e.g. remote node communication)
+            var spinner = document.getElementById('global-spinner');
+            var showSpinner = function () {
+                if (spinner) spinner.style.display = 'flex';
+            };
+
+            document.querySelectorAll('form').forEach(function (form) {
+                form.addEventListener('submit', function () {
+                    // Short delay to prevent flashing on fast requests
+                    setTimeout(showSpinner, 300);
+                });
+            });
+
+            document.querySelectorAll('a').forEach(function (link) {
+                link.addEventListener('click', function (e) {
+                    // Ignore links that open in new tabs, anchor links, or JS handlers
+                    var href = link.getAttribute('href');
+                    if (link.target === '_blank' || !href || href.startsWith('#') || href.startsWith('javascript:')) {
+                        return;
+                    }
+                    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+                    setTimeout(showSpinner, 300);
+                });
+            });
+        })();
+    </script>
+    {% if request.GET.logged_out == '1' %}
+    <script>
+        (function () { if (window.showToast) showToast("You have been logged out.", "info"); })();
+    </script>
     {% endif %}
-})();
-</script>
-{% if request.GET.logged_out == '1' %}
-<script>
-(function(){ if (window.showToast) showToast("You have been logged out.", "info"); })();
-</script>
-{% endif %}
 </body>
+
 </html>
