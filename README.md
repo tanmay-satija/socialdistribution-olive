@@ -8,6 +8,13 @@ See [the web page](https://uofa-cmput404.github.io/general/project.html) for a d
 
 Make a distributed social network!
 
+## Part 4 Status (Federation)
+
+**Ready for Team-to-Team Coordination:**
+- **Federation Ready:** The node includes all required inbox, distribution, and authentication logic for Part 4.
+- **Node Management:** Use the `/admin-panel/` to add and test connections with other teams.
+- **Verification:** Both local and remote user stories (Follows, Likes, Comments, Entries) are verified working.
+
 ## Part 3 Status (Distributed / Connected Nodes)
 
 **All Part 3 user stories implemented:**
@@ -59,21 +66,24 @@ Make a distributed social network!
 git clone <repo-url>
 cd w26-socialdistribution-project-olive-1
 
-# Create virtual environment
-python -m venv .venv
-source .venv/bin/activate
+# Create virtual environment (Mac/Linux)
+python3 -m venv venv
+source venv/bin/activate
 
 # Install dependencies
 pip install -r requirements.txt
 
 # Run migrations
-python manage.py migrate
+python3 manage.py migrate
 
 # Create a superuser (admin)
-python manage.py createsuperuser
+python3 manage.py createsuperuser
+
+# Run the test suite
+python3 manage.py test api.tests
 
 # Run the development server
-python manage.py runserver
+python3 manage.py runserver
 ```
 
 Then visit `http://localhost:8000/` for the web UI, or `http://localhost:8000/api/` for the browsable API.

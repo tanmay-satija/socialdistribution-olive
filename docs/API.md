@@ -1494,22 +1494,19 @@ Host: localhost:8000
 
 ```json
 {
-  "type": "likes",
+  "type": "liked",
   "id": "http://localhost:8000/api/authors/111/liked",
   "page_number": 1,
   "size": 10,
   "count": 3,
-  "src": [
+  "items": [
     {
       "type": "like",
       "author": {
         "type": "author",
         "id": "http://localhost:8000/api/authors/111/",
         "host": "http://localhost:8000/api/",
-        "displayName": "Greg Johnson",
-        "github": "http://github.com/gjohnson",
-        "profileImage": "https://i.imgur.com/k7XVwpB.jpeg",
-        "web": "http://localhost:8000/authors/111/"
+        "displayName": "Greg Johnson"
       },
       "published": "2025-03-09T14:00:00+00:00",
       "id": "http://localhost:8000/api/authors/111/liked/ccc-ddd",
