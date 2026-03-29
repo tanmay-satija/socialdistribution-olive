@@ -533,7 +533,7 @@ Host: localhost:8000
 
 | US | User Story | Implementation |
 |----|------------|-----------------|
-| **US 3.1** | As an author, I want a "stream" which shows all the entries I should know about, so I don't have to switch between different pages. | Stream includes: (i) all PUBLIC entries on the node, (ii) UNLISTED entries from authors you follow, (iii) FRIENDS-only entries from friends. DELETED entries excluded. |
+| **US 3.1** | As an author, I want a "stream" which shows all the entries I should know about, so I don't have to switch between different pages. | Stream includes: (i) all PUBLIC entries on the node, (ii) UNLISTED entries from authors you follow, (iii) FRIENDS-only entries from friends. DELETED entries excluded. Explicitly excludes PUBLIC entries from authors you have UNFOLLOWED. |
 | **US 3.2** | As an author, I want my "stream" page to be sorted with the most recent entries first. | `order_by("-published")` in `api/views.py` (stream) and `api/views_web.py` (my_stream). |
 
 #### Query Parameters
@@ -665,7 +665,7 @@ Returns the followed author's author object.
 
 ### `PUT /api/authors/{AUTHOR_SERIAL}/following/{FOREIGN_AUTHOR_FQID}`
 
-**When to use:** To follow another author. **User story #6.1:** Follow local authors. Creates a follow request if the target requires approval. **Requires authentication as AUTHOR_SERIAL.**
+**When to use:** To follow another author. **User story #6.1:** Follow local authors. Creates a follow request if the target requires approval, and instantly routes it to their inbox if the target is a remote node. **Requires authentication as AUTHOR_SERIAL.**
 
 **How to use:** PUT with percent-encoded foreign author FQID.
 
@@ -698,7 +698,7 @@ Returns the followed author's author object.
 
 **How to use:** DELETE with percent-encoded foreign author FQID.
 
-**Why use it:** Authors can unfollow others to stop seeing their entries, and unfollowing a friend breaks the friendship (US 6.7).
+**Why use it:** Authors can unfollow others to stop seeing their entries. The API persistently flags the target as `UNFOLLOWED` so their future public entries are explicitly hidden from your stream. Unfollowing a friend breaks the friendship (US 6.7).
 
 #### Example Request
 
@@ -1494,12 +1494,12 @@ Host: localhost:8000
 
 ```json
 {
-  "type": "liked",
+  "type": "likes",
   "id": "http://localhost:8000/api/authors/111/liked",
   "page_number": 1,
   "size": 10,
   "count": 3,
-  "items": [
+  "src": [
     {
       "type": "like",
       "author": {
