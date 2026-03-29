@@ -1494,22 +1494,19 @@ Host: localhost:8000
 
 ```json
 {
-  "type": "likes",
+  "type": "liked",
   "id": "http://localhost:8000/api/authors/111/liked",
   "page_number": 1,
   "size": 10,
   "count": 3,
-  "src": [
+  "items": [
     {
       "type": "like",
       "author": {
         "type": "author",
         "id": "http://localhost:8000/api/authors/111/",
         "host": "http://localhost:8000/api/",
-        "displayName": "Greg Johnson",
-        "github": "http://github.com/gjohnson",
-        "profileImage": "https://i.imgur.com/k7XVwpB.jpeg",
-        "web": "http://localhost:8000/authors/111/"
+        "displayName": "Greg Johnson"
       },
       "published": "2025-03-09T14:00:00+00:00",
       "id": "http://localhost:8000/api/authors/111/liked/ccc-ddd",
@@ -1578,7 +1575,7 @@ Host: localhost:8000
 
 **Why use it:** The inbox is the mechanism by which nodes become aware of entries, likes, comments, and follow requests.
 
-**Note:** Per the spec, the inbox is an API-only endpoint — there is no inbox UI. Items received via POST are integrated directly into the author's stream. The GET endpoint returns an empty `items` array by design; inbox items are not persisted as a separate collection.
+**Note:** Per the spec, the inbox is an API-only endpoint — there is no inbox UI. Items received via POST are integrated directly into the author's stream, and the GET endpoint returns the persisted payloads that have been delivered to that author.
 
 #### Example Response (200 OK)
 
@@ -1591,7 +1588,13 @@ Host: localhost:8000
     "host": "http://localhost:8000/api/",
     "displayName": "Lara Croft"
   },
-  "items": []
+  "items": [
+    {
+      "type": "follow",
+      "actor": { "id": "http://localhost:8000/api/authors/111/" },
+      "object": { "id": "http://localhost:8000/api/authors/222/" }
+    }
+  ]
 }
 ```
 
@@ -2020,7 +2023,7 @@ When a local user follows a remote author:
 
 ### Remote Author Entries in Stream (US 6.2)
 
-When a local user's stream is loaded, entries from followed remote authors are fetched from their origin nodes via `GET {remote_author_fqid}/entries/`. Entries received via inbox POST are also stored locally with `remote_fqid` set.
+When a local user's stream is loaded, remote entries are read from the local database after they have been delivered through inbox POST and stored with `remote_fqid` set. Public remote entries are visible node-wide once known; remote unlisted and friends-only entries are shown only to local authors whose inbox actually received them.
 
 ---
 

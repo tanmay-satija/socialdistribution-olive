@@ -387,10 +387,12 @@ class FollowRequest(models.Model):
     STATUS_PENDING = "PENDING"
     STATUS_ACCEPTED = "ACCEPTED"
     STATUS_DENIED = "DENIED"
+    STATUS_UNFOLLOWED = "UNFOLLOWED"
     STATUS_CHOICES = [
         (STATUS_PENDING, "Pending"),
         (STATUS_ACCEPTED, "Accepted"),
         (STATUS_DENIED, "Denied"),
+        (STATUS_UNFOLLOWED, "Unfollowed"),
     ]
 
     actor = models.ForeignKey(
@@ -424,6 +426,107 @@ class FollowRequest(models.Model):
 
     def __str__(self):
         return f"{self.actor} → {self.object} ({self.status})"
+
+
+class InboxItem(models.Model):
+    """
+    Persisted record of an object delivered to a specific author's inbox.
+
+    This keeps a recipient-specific audit trail even after the payload has
+    been materialized into the global Entry/Comment/Like tables.
+    """
+
+    TYPE_FOLLOW = "follow"
+    TYPE_COMMENT = "comment"
+    TYPE_LIKE = "like"
+    TYPE_ENTRY = "entry"
+    TYPE_CHOICES = [
+        (TYPE_FOLLOW, "Follow"),
+        (TYPE_COMMENT, "Comment"),
+        (TYPE_LIKE, "Like"),
+        (TYPE_ENTRY, "Entry"),
+    ]
+
+    recipient = models.ForeignKey(
+        Author,
+        on_delete=models.CASCADE,
+        related_name="inbox_items",
+        help_text="The local author whose inbox received this object.",
+    )
+    sender = models.ForeignKey(
+        Author,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sent_inbox_items",
+        help_text="Best-effort actor/sender resolved from the payload.",
+    )
+    item_type = models.CharField(
+        max_length=20,
+        choices=TYPE_CHOICES,
+    )
+    item_id = models.CharField(
+        max_length=1024,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text="Stable dedupe key derived from payload identity or payload contents.",
+    )
+    summary = models.TextField(blank=True, default="")
+    raw_payload = models.JSONField(default=dict, blank=True)
+    entry = models.ForeignKey(
+        Entry,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="inbox_items",
+    )
+    comment = models.ForeignKey(
+        Comment,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="inbox_items",
+    )
+    like = models.ForeignKey(
+        Like,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="inbox_items",
+    )
+    comment_like = models.ForeignKey(
+        CommentLike,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="inbox_items",
+    )
+    follow_request = models.ForeignKey(
+        FollowRequest,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="inbox_items",
+    )
+    received = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-received"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["recipient", "item_type", "item_id"],
+                condition=models.Q(item_id__gt=""),
+                name="inboxitem_recipient_type_item_id_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["recipient", "received"], name="inbox_recipient_recv_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.recipient} received {self.item_type} ({self.item_id or self.pk})"
 
 
 def are_friends(author_a, author_b):

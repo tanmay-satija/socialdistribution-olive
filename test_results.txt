@@ -1,0 +1,502 @@
+Creating test database for alias 'default'...
+./Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/core/handlers/base.py:61: UserWarning: No directory at: /Users/prishasarna/Desktop/w26-socialdistribution-project-olive/staticfiles/
+  mw_instance = middleware(adapted_handler)
+.....................................................................................................EF..E.........E.EF.........E.EE.......F..........................................................................................F......................................Remote request GET https://remote.example.com/api/authors/?size=100 failed: refused
+....Remote request GET https://remote.example.com/api/test/ failed: 500
+.Remote GET https://remote.example.com/api/test/ returned non-JSON
+.Remote request POST https://remote.example.com/api/authors/bob-uuid/inbox/ failed: refused
+Failed to send follow request to https://remote.example.com/api/authors/bob-uuid/inbox/
+.No active node found for remote author https://unknown.example.com/api/authors/x/
+....................................................................................................................................................................................FF..............No active node for remote author https://bad-node.example.com/api/authors/777/ — cannot deliver entry.
+.......................................................................................................................
+======================================================================
+ERROR: test_api_stream_excludes_friends_only_from_non_friend (api.tests.test_api.UserStory3_1StreamAPITests.test_api_stream_excludes_friends_only_from_non_friend)
+US 3.1(ii) API: Friends-only from non-friends are hidden.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 4045, in test_api_stream_excludes_friends_only_from_non_friend
+    Follow.objects.create(follower=self.author_a, following=self.author_b)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 665, in create
+    obj.save(force_insert=True, using=self.db)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 902, in save
+    self.save_base(
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1008, in save_base
+    updated = self._save_table(
+              ^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1169, in _save_table
+    results = self._do_insert(
+              ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1210, in _do_insert
+    return manager._insert(
+           ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 1873, in _insert
+    return query.get_compiler(using=using).execute_sql(returning_fields)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1882, in execute_sql
+    cursor.execute(sql, params)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+django.db.utils.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+======================================================================
+ERROR: test_api_stream_includes_unlisted_from_followed (api.tests.test_api.UserStory3_1StreamAPITests.test_api_stream_includes_unlisted_from_followed)
+US 3.1(ii) API: Unlisted entries from followed authors appear.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 4010, in test_api_stream_includes_unlisted_from_followed
+    Follow.objects.create(follower=self.author_a, following=self.author_b)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 665, in create
+    obj.save(force_insert=True, using=self.db)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 902, in save
+    self.save_base(
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1008, in save_base
+    updated = self._save_table(
+              ^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1169, in _save_table
+    results = self._do_insert(
+              ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1210, in _do_insert
+    return manager._insert(
+           ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 1873, in _insert
+    return query.get_compiler(using=using).execute_sql(returning_fields)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1882, in execute_sql
+    cursor.execute(sql, params)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+django.db.utils.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+======================================================================
+ERROR: test_stream_excludes_deleted_unlisted_entry (api.tests.test_api.UserStory3_1StreamTests.test_stream_excludes_deleted_unlisted_entry)
+US 3.1(iv): A deleted unlisted entry does NOT appear in stream.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 3837, in test_stream_excludes_deleted_unlisted_entry
+    Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 665, in create
+    obj.save(force_insert=True, using=self.db)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 902, in save
+    self.save_base(
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1008, in save_base
+    updated = self._save_table(
+              ^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1169, in _save_table
+    results = self._do_insert(
+              ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1210, in _do_insert
+    return manager._insert(
+           ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 1873, in _insert
+    return query.get_compiler(using=using).execute_sql(returning_fields)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1882, in execute_sql
+    cursor.execute(sql, params)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+django.db.utils.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+======================================================================
+ERROR: test_stream_hides_friends_only_from_non_friend (api.tests.test_api.UserStory3_1StreamTests.test_stream_hides_friends_only_from_non_friend)
+US 3.1(ii): Friends-only entries hidden when only one-way follow.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 3691, in test_stream_hides_friends_only_from_non_friend
+    Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 665, in create
+    obj.save(force_insert=True, using=self.db)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 902, in save
+    self.save_base(
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1008, in save_base
+    updated = self._save_table(
+              ^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1169, in _save_table
+    results = self._do_insert(
+              ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1210, in _do_insert
+    return manager._insert(
+           ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 1873, in _insert
+    return query.get_compiler(using=using).execute_sql(returning_fields)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1882, in execute_sql
+    cursor.execute(sql, params)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+django.db.utils.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+======================================================================
+ERROR: test_stream_shows_latest_unlisted_after_edit (api.tests.test_api.UserStory3_1StreamTests.test_stream_shows_latest_unlisted_after_edit)
+US 3.1(iii): Edited unlisted entry shows latest version to followers.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 3789, in test_stream_shows_latest_unlisted_after_edit
+    Follow.objects.create(follower=self.author_a, following=self.author_b)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 665, in create
+    obj.save(force_insert=True, using=self.db)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 902, in save
+    self.save_base(
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1008, in save_base
+    updated = self._save_table(
+              ^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1169, in _save_table
+    results = self._do_insert(
+              ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1210, in _do_insert
+    return manager._insert(
+           ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 1873, in _insert
+    return query.get_compiler(using=using).execute_sql(returning_fields)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1882, in execute_sql
+    cursor.execute(sql, params)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+django.db.utils.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+======================================================================
+ERROR: test_stream_shows_public_from_followed_author (api.tests.test_api.UserStory3_1StreamTests.test_stream_shows_public_from_followed_author)
+US 3.1(i): Public entries from authors I follow also appear in stream.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 3619, in test_stream_shows_public_from_followed_author
+    Follow.objects.create(follower=self.author_a, following=self.author_b)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 665, in create
+    obj.save(force_insert=True, using=self.db)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 902, in save
+    self.save_base(
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1008, in save_base
+    updated = self._save_table(
+              ^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1169, in _save_table
+    results = self._do_insert(
+              ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1210, in _do_insert
+    return manager._insert(
+           ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 1873, in _insert
+    return query.get_compiler(using=using).execute_sql(returning_fields)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1882, in execute_sql
+    cursor.execute(sql, params)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+django.db.utils.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+======================================================================
+ERROR: test_stream_shows_unlisted_from_followed_author (api.tests.test_api.UserStory3_1StreamTests.test_stream_shows_unlisted_from_followed_author)
+US 3.1(ii): Unlisted entries from followed authors appear in stream.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 3659, in test_stream_shows_unlisted_from_followed_author
+    Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 665, in create
+    obj.save(force_insert=True, using=self.db)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 902, in save
+    self.save_base(
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1008, in save_base
+    updated = self._save_table(
+              ^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1169, in _save_table
+    results = self._do_insert(
+              ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/base.py", line 1210, in _do_insert
+    return manager._insert(
+           ^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/query.py", line 1873, in _insert
+    return query.get_compiler(using=using).execute_sql(returning_fields)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1882, in execute_sql
+    cursor.execute(sql, params)
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 79, in execute
+    return self._execute_with_wrappers(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+    return executor(sql, params, many, context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 100, in _execute
+    with self.db.wrap_database_errors:
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+    raise dj_exc_value.with_traceback(traceback) from exc_value
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/utils.py", line 105, in _execute
+    return self.cursor.execute(sql, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 360, in execute
+    return super().execute(query, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+django.db.utils.IntegrityError: UNIQUE constraint failed: api_follow.follower_id, api_follow.following_id
+
+======================================================================
+FAIL: test_api_stream_excludes_unlisted_from_non_followed (api.tests.test_api.UserStory3_1StreamAPITests.test_api_stream_excludes_unlisted_from_non_followed)
+US 3.1(ii) API: Unlisted from non-followed authors are hidden.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 4029, in test_api_stream_excludes_unlisted_from_non_followed
+    self.assertNotIn("Carol Unlisted API", titles)
+AssertionError: 'Carol Unlisted API' unexpectedly found in ['Carol Unlisted API']
+
+======================================================================
+FAIL: test_stream_hides_unlisted_from_non_followed_author (api.tests.test_api.UserStory3_1StreamTests.test_stream_hides_unlisted_from_non_followed_author)
+US 3.1(ii): Unlisted entries from non-followed authors do NOT appear.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 3676, in test_stream_hides_unlisted_from_non_followed_author
+    self.assertNotContains(resp, "Carol Unlisted")
+AssertionError: 1 != 0 : 'Carol Unlisted' unexpectedly found in the following response
+b'<!DOCTYPE html>\n<html lang="en">\n<head>\n    <meta charset="UTF-8">\n    <meta name="viewport" content="width=device-width, initial-scale=1.0">\n    <title>My Feed - CMPUT 404</title>\n    \n    <link rel="stylesheet" href="/static/css/style.css">\n</head>\n<body>\n    <div id="global-spinner" class="spinner-overlay" style="display: none;" aria-hidden="true">\n        <div class="spinner"></div>\n    </div>\n    <div class="page-backdrop" aria-hidden="true"></div>\n    <header class="site-header">\n        <div class="site-header-inner">\n            <nav class="nav-links">\n                <a href="/">Home</a>\n                <a href="/public/">Explore</a>\n                \n                <a href="/stream/">My Feed</a>\n                <a href="/remote-authors/">Remote Authors</a>\n                <a href="/follow-requests/" class="nav-requests">Requests</a>\n                <a href="/profile/">My profile</a>\n                \n                <form method="post" action="/logout/" class="nav-logout-form">\n                    <input type="hidden" name="csrfmiddlewaretoken" value="dLc0HbQSBWeiDMIsIigPOfbzWNW7nMDzzo6vKWdnjpGZsl99K5whX4jlyXgtaiDE">\n                    <button type="submit">Logout</button>\n                </form>\n                \n                <a href="/api/authors/" class="nav-api"\n                    title="For developers and alternate clients\xe2\x80\x94manage entries in the browser above">API</a>\n            </nav>\n            <h1>SocialDistribution</h1>\n            <p>CMPUT 404 - Distributed Social Networking</p>\n        </div>\n    </header>\n    <div class="toast-container" id="toast-container"></div>\n    <main class="site-main">\n        \n<div class="timeline">\n    <div class="timeline-header">\n        <h2>My Feed</h2>\n        \n        <a href="/authors/324f0dad-3869-4595-b701-81aab92ab8b9/entries/new/" class="btn">New entry</a>\n        \n    </div>\n    <p class="timeline-subtitle">Public entries from everyone on this node, plus unlisted entries from authors you follow, friends-only entries from your friends, and entries from remote authors you follow</p>\n\n\n    \n    <article class="timeline-entry">\n        <div class="timeline-entry-header">\n            <h3><a href="/authors/e046be99-c85f-46fb-888d-bafcd3fae8aa/entries/b8c74b04-53a3-4d47-8012-352e1b75eb71/">Carol Unlisted</a></h3>\n            \n            <form method="post" action="/authors/e046be99-c85f-46fb-888d-bafcd3fae8aa/follow/" class="stream-unfollow-form">\n                <input type="hidden" name="csrfmiddlewaretoken" value="dLc0HbQSBWeiDMIsIigPOfbzWNW7nMDzzo6vKWdnjpGZsl99K5whX4jlyXgtaiDE">\n                <input type="hidden" name="action" value="unfollow">\n                <input type="hidden" name="next" value="/stream/">\n                <button type="submit" class="btn btn-small btn-unfollow">Unfollow</button>\n            </form>\n            \n        </div>\n        <p class="meta">\n            by <a href="/authors/e046be99-c85f-46fb-888d-bafcd3fae8aa/">Carol</a>\n            \xc2\xb7 2026-03-28 18:16\n            \n            \xc2\xb7 <span class="likes-count">0 likes</span>\n        </p>\n        \n        \n        <div class="entry-content"><p>unlisted</p></div>\n        \n    </article>\n    \n\n    \n</div>\n\n\n    </main>\n    <script>\n        (function () {\n            var ICONS = {\n                success: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>\',\n                error: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/></svg>\',\n                info: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg>\',\n                warning: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>\'\n            };\n            var DURATION = 5000;\n            var container = document.getElementById(\'toast-container\');\n            window.showToast = function (message, level) {\n                level = level || \'info\';\n                if (level === \'danger\') level = \'error\';\n                var el = document.createElement(\'div\');\n                el.className = \'toast toast-\' + level;\n                el.style.position = \'relative\';\n                el.innerHTML =\n                    (ICONS[level] || ICONS.info) +\n                    \'<span class="toast-body">\' + message + \'</span>\' +\n                    \'<button class="toast-close" aria-label="Dismiss">&times;</button>\' +\n                    \'<span class="toast-progress" style="animation-duration:\' + DURATION + \'ms"></span>\';\n                container.appendChild(el);\n                var dismiss = function () {\n                    if (el.classList.contains(\'toast-dismissing\')) return;\n                    el.classList.add(\'toast-dismissing\');\n                    el.addEventListener(\'animationend\', function () { el.remove(); });\n                };\n                el.querySelector(\'.toast-close\').addEventListener(\'click\', dismiss);\n                setTimeout(dismiss, DURATION);\n            };\n            \n            // Global loading spinner for slow requests (e.g. remote node communication)\n            var spinner = document.getElementById(\'global-spinner\');\n            var showSpinner = function () {\n                if (spinner) spinner.style.display = \'flex\';\n            };\n            document.querySelectorAll(\'form\').forEach(function (form) {\n                form.addEventListener(\'submit\', function () {\n                    // Short delay to prevent flashing on fast requests\n                    setTimeout(showSpinner, 300);\n                });\n            });\n            document.querySelectorAll(\'a\').forEach(function (link) {\n                link.addEventListener(\'click\', function (e) {\n                    // Ignore links that open in new tabs, anchor links, or JS handlers\n                    var href = link.getAttribute(\'href\');\n                    if (link.target === \'_blank\' || !href || href.startsWith(\'#\') || href.startsWith(\'javascript:\')) {\n                        return;\n                    }\n                    if (e.ctrlKey || e.metaKey || e.shiftKey) return;\n                    setTimeout(showSpinner, 300);\n                });\n            });\n        })();\n    </script>\n    \n</body>\n</html>'
+
+======================================================================
+FAIL: test_stream_excludes_unlisted_from_non_followed (api.tests.test_api.UserStory4_2UnlistedEntriesTests.test_stream_excludes_unlisted_from_non_followed)
+Stream hides non-followed unlisted, but still shows public (US 4.6).
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 3305, in test_stream_excludes_unlisted_from_non_followed
+    self.assertContains(resp, "Bob Public")
+AssertionError: False is not true : Couldn't find 'Bob Public' in the following response
+b'<!DOCTYPE html>\n<html lang="en">\n<head>\n    <meta charset="UTF-8">\n    <meta name="viewport" content="width=device-width, initial-scale=1.0">\n    <title>My Feed - CMPUT 404</title>\n    \n    <link rel="stylesheet" href="/static/css/style.css">\n</head>\n<body>\n    <div id="global-spinner" class="spinner-overlay" style="display: none;" aria-hidden="true">\n        <div class="spinner"></div>\n    </div>\n    <div class="page-backdrop" aria-hidden="true"></div>\n    <header class="site-header">\n        <div class="site-header-inner">\n            <nav class="nav-links">\n                <a href="/">Home</a>\n                <a href="/public/">Explore</a>\n                \n                <a href="/stream/">My Feed</a>\n                <a href="/remote-authors/">Remote Authors</a>\n                <a href="/follow-requests/" class="nav-requests">Requests</a>\n                <a href="/profile/">My profile</a>\n                \n                <form method="post" action="/logout/" class="nav-logout-form">\n                    <input type="hidden" name="csrfmiddlewaretoken" value="ciByxLBpiFkj3BsXp3txYrTHWBZd6H85xciElp4fG1IMAxDsOLvq3EIAlB0BoCbC">\n                    <button type="submit">Logout</button>\n                </form>\n                \n                <a href="/api/authors/" class="nav-api"\n                    title="For developers and alternate clients\xe2\x80\x94manage entries in the browser above">API</a>\n            </nav>\n            <h1>SocialDistribution</h1>\n            <p>CMPUT 404 - Distributed Social Networking</p>\n        </div>\n    </header>\n    <div class="toast-container" id="toast-container"></div>\n    <main class="site-main">\n        \n<div class="timeline">\n    <div class="timeline-header">\n        <h2>My Feed</h2>\n        \n        <a href="/authors/c700dba6-b40d-4a7c-b9f5-fcae1cdc1eac/entries/new/" class="btn">New entry</a>\n        \n    </div>\n    <p class="timeline-subtitle">Public entries from everyone on this node, plus unlisted entries from authors you follow, friends-only entries from your friends, and entries from remote authors you follow</p>\n\n\n    \n    <p class="timeline-empty">\n        \n        No stream entries available yet.\n        \n        You can <a href="/authors/c700dba6-b40d-4a7c-b9f5-fcae1cdc1eac/entries/new/">create your own entry</a>\n        or <a href="/remote-authors/">browse remote authors</a> to follow.\n        \n        \n    </p>\n    \n\n    \n</div>\n\n\n    </main>\n    <script>\n        (function () {\n            var ICONS = {\n                success: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>\',\n                error: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/></svg>\',\n                info: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg>\',\n                warning: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>\'\n            };\n            var DURATION = 5000;\n            var container = document.getElementById(\'toast-container\');\n            window.showToast = function (message, level) {\n                level = level || \'info\';\n                if (level === \'danger\') level = \'error\';\n                var el = document.createElement(\'div\');\n                el.className = \'toast toast-\' + level;\n                el.style.position = \'relative\';\n                el.innerHTML =\n                    (ICONS[level] || ICONS.info) +\n                    \'<span class="toast-body">\' + message + \'</span>\' +\n                    \'<button class="toast-close" aria-label="Dismiss">&times;</button>\' +\n                    \'<span class="toast-progress" style="animation-duration:\' + DURATION + \'ms"></span>\';\n                container.appendChild(el);\n                var dismiss = function () {\n                    if (el.classList.contains(\'toast-dismissing\')) return;\n                    el.classList.add(\'toast-dismissing\');\n                    el.addEventListener(\'animationend\', function () { el.remove(); });\n                };\n                el.querySelector(\'.toast-close\').addEventListener(\'click\', dismiss);\n                setTimeout(dismiss, DURATION);\n            };\n            \n            // Global loading spinner for slow requests (e.g. remote node communication)\n            var spinner = document.getElementById(\'global-spinner\');\n            var showSpinner = function () {\n                if (spinner) spinner.style.display = \'flex\';\n            };\n            document.querySelectorAll(\'form\').forEach(function (form) {\n                form.addEventListener(\'submit\', function () {\n                    // Short delay to prevent flashing on fast requests\n                    setTimeout(showSpinner, 300);\n                });\n            });\n            document.querySelectorAll(\'a\').forEach(function (link) {\n                link.addEventListener(\'click\', function (e) {\n                    // Ignore links that open in new tabs, anchor links, or JS handlers\n                    var href = link.getAttribute(\'href\');\n                    if (link.target === \'_blank\' || !href || href.startsWith(\'#\') || href.startsWith(\'javascript:\')) {\n                        return;\n                    }\n                    if (e.ctrlKey || e.metaKey || e.shiftKey) return;\n                    setTimeout(showSpinner, 300);\n                });\n            });\n        })();\n    </script>\n    \n</body>\n</html>'
+
+======================================================================
+FAIL: test_stream_updates_after_unfollow (api.tests.test_api.UserStory6_1FollowLocalAuthorsTests.test_stream_updates_after_unfollow)
+Unfollow removes followed-only visibility (unlisted), not global public.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 1323, in test_stream_updates_after_unfollow
+    self.assertContains(response, "Bob Public Post")
+AssertionError: False is not true : Couldn't find 'Bob Public Post' in the following response
+b'<!DOCTYPE html>\n<html lang="en">\n<head>\n    <meta charset="UTF-8">\n    <meta name="viewport" content="width=device-width, initial-scale=1.0">\n    <title>My Feed - CMPUT 404</title>\n    \n    <link rel="stylesheet" href="/static/css/style.css">\n</head>\n<body>\n    <div id="global-spinner" class="spinner-overlay" style="display: none;" aria-hidden="true">\n        <div class="spinner"></div>\n    </div>\n    <div class="page-backdrop" aria-hidden="true"></div>\n    <header class="site-header">\n        <div class="site-header-inner">\n            <nav class="nav-links">\n                <a href="/">Home</a>\n                <a href="/public/">Explore</a>\n                \n                <a href="/stream/">My Feed</a>\n                <a href="/remote-authors/">Remote Authors</a>\n                <a href="/follow-requests/" class="nav-requests">Requests</a>\n                <a href="/profile/">My profile</a>\n                \n                <form method="post" action="/logout/" class="nav-logout-form">\n                    <input type="hidden" name="csrfmiddlewaretoken" value="AjjdckJLBBQ1c61R4nCIXbGscp4zd0LCyX09k7EeQxu0wJVe6JsQZ3JjipxyR8j8">\n                    <button type="submit">Logout</button>\n                </form>\n                \n                <a href="/api/authors/" class="nav-api"\n                    title="For developers and alternate clients\xe2\x80\x94manage entries in the browser above">API</a>\n            </nav>\n            <h1>SocialDistribution</h1>\n            <p>CMPUT 404 - Distributed Social Networking</p>\n        </div>\n    </header>\n    <div class="toast-container" id="toast-container"></div>\n    <main class="site-main">\n        \n<div class="timeline">\n    <div class="timeline-header">\n        <h2>My Feed</h2>\n        \n        <a href="/authors/c42378d0-3b45-47f9-a0d1-e74589e630f2/entries/new/" class="btn">New entry</a>\n        \n    </div>\n    <p class="timeline-subtitle">Public entries from everyone on this node, plus unlisted entries from authors you follow, friends-only entries from your friends, and entries from remote authors you follow</p>\n\n\n    \n    <p class="timeline-empty">\n        \n        No stream entries available yet.\n        \n        You can <a href="/authors/c42378d0-3b45-47f9-a0d1-e74589e630f2/entries/new/">create your own entry</a>\n        or <a href="/remote-authors/">browse remote authors</a> to follow.\n        \n        \n    </p>\n    \n\n    \n</div>\n\n\n    </main>\n    <script>\n        (function () {\n            var ICONS = {\n                success: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>\',\n                error: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/></svg>\',\n                info: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg>\',\n                warning: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>\'\n            };\n            var DURATION = 5000;\n            var container = document.getElementById(\'toast-container\');\n            window.showToast = function (message, level) {\n                level = level || \'info\';\n                if (level === \'danger\') level = \'error\';\n                var el = document.createElement(\'div\');\n                el.className = \'toast toast-\' + level;\n                el.style.position = \'relative\';\n                el.innerHTML =\n                    (ICONS[level] || ICONS.info) +\n                    \'<span class="toast-body">\' + message + \'</span>\' +\n                    \'<button class="toast-close" aria-label="Dismiss">&times;</button>\' +\n                    \'<span class="toast-progress" style="animation-duration:\' + DURATION + \'ms"></span>\';\n                container.appendChild(el);\n                var dismiss = function () {\n                    if (el.classList.contains(\'toast-dismissing\')) return;\n                    el.classList.add(\'toast-dismissing\');\n                    el.addEventListener(\'animationend\', function () { el.remove(); });\n                };\n                el.querySelector(\'.toast-close\').addEventListener(\'click\', dismiss);\n                setTimeout(dismiss, DURATION);\n            };\n            \n            // Global loading spinner for slow requests (e.g. remote node communication)\n            var spinner = document.getElementById(\'global-spinner\');\n            var showSpinner = function () {\n                if (spinner) spinner.style.display = \'flex\';\n            };\n            document.querySelectorAll(\'form\').forEach(function (form) {\n                form.addEventListener(\'submit\', function () {\n                    // Short delay to prevent flashing on fast requests\n                    setTimeout(showSpinner, 300);\n                });\n            });\n            document.querySelectorAll(\'a\').forEach(function (link) {\n                link.addEventListener(\'click\', function (e) {\n                    // Ignore links that open in new tabs, anchor links, or JS handlers\n                    var href = link.getAttribute(\'href\');\n                    if (link.target === \'_blank\' || !href || href.startsWith(\'#\') || href.startsWith(\'javascript:\')) {\n                        return;\n                    }\n                    if (e.ctrlKey || e.metaKey || e.shiftKey) return;\n                    setTimeout(showSpinner, 300);\n                });\n            });\n        })();\n    </script>\n    \n</body>\n</html>'
+
+======================================================================
+FAIL: test_stream_shows_like_count (api.tests.test_api.UserStory7_4LikesVisibleOnPublicEntryTests.test_stream_shows_like_count)
+Stream page shows like count for entries.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 4556, in test_stream_shows_like_count
+    self.client.login(username="bob", password="pass123")
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : Couldn't find '1 like' in the following response
+b'<!DOCTYPE html>\n<html lang="en">\n<head>\n    <meta charset="UTF-8">\n    <meta name="viewport" content="width=device-width, initial-scale=1.0">\n    <title>My Feed - CMPUT 404</title>\n    \n    <link rel="stylesheet" href="/static/css/style.css">\n</head>\n<body>\n    <div id="global-spinner" class="spinner-overlay" style="display: none;" aria-hidden="true">\n        <div class="spinner"></div>\n    </div>\n    <div class="page-backdrop" aria-hidden="true"></div>\n    <header class="site-header">\n        <div class="site-header-inner">\n            <nav class="nav-links">\n                <a href="/">Home</a>\n                <a href="/public/">Explore</a>\n                \n                <a href="/stream/">My Feed</a>\n                <a href="/remote-authors/">Remote Authors</a>\n                <a href="/follow-requests/" class="nav-requests">Requests</a>\n                <a href="/profile/">My profile</a>\n                \n                <form method="post" action="/logout/" class="nav-logout-form">\n                    <input type="hidden" name="csrfmiddlewaretoken" value="qZR9nrAVbg3GlmdlayPpVwmUOrRSYFkjGnUv3OeOPbY7pPbNM8k63hl88qGNGNhs">\n                    <button type="submit">Logout</button>\n                </form>\n                \n                <a href="/api/authors/" class="nav-api"\n                    title="For developers and alternate clients\xe2\x80\x94manage entries in the browser above">API</a>\n            </nav>\n            <h1>SocialDistribution</h1>\n            <p>CMPUT 404 - Distributed Social Networking</p>\n        </div>\n    </header>\n    <div class="toast-container" id="toast-container"></div>\n    <main class="site-main">\n        \n<div class="timeline">\n    <div class="timeline-header">\n        <h2>My Feed</h2>\n        \n        <a href="/authors/abd7d9f1-0618-4104-92b2-63f4ab7c5ec6/entries/new/" class="btn">New entry</a>\n        \n    </div>\n    <p class="timeline-subtitle">Public entries from everyone on this node, plus unlisted entries from authors you follow, friends-only entries from your friends, and entries from remote authors you follow</p>\n\n\n    \n    <p class="timeline-empty">\n        \n        No stream entries available yet.\n        \n        You can <a href="/authors/abd7d9f1-0618-4104-92b2-63f4ab7c5ec6/entries/new/">create your own entry</a>\n        or <a href="/remote-authors/">browse remote authors</a> to follow.\n        \n        \n    </p>\n    \n\n    \n</div>\n\n\n    </main>\n    <script>\n        (function () {\n            var ICONS = {\n                success: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>\',\n                error: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/></svg>\',\n                info: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg>\',\n                warning: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>\'\n            };\n            var DURATION = 5000;\n            var container = document.getElementById(\'toast-container\');\n            window.showToast = function (message, level) {\n                level = level || \'info\';\n                if (level === \'danger\') level = \'error\';\n                var el = document.createElement(\'div\');\n                el.className = \'toast toast-\' + level;\n                el.style.position = \'relative\';\n                el.innerHTML =\n                    (ICONS[level] || ICONS.info) +\n                    \'<span class="toast-body">\' + message + \'</span>\' +\n                    \'<button class="toast-close" aria-label="Dismiss">&times;</button>\' +\n                    \'<span class="toast-progress" style="animation-duration:\' + DURATION + \'ms"></span>\';\n                container.appendChild(el);\n                var dismiss = function () {\n                    if (el.classList.contains(\'toast-dismissing\')) return;\n                    el.classList.add(\'toast-dismissing\');\n                    el.addEventListener(\'animationend\', function () { el.remove(); });\n                };\n                el.querySelector(\'.toast-close\').addEventListener(\'click\', dismiss);\n                setTimeout(dismiss, DURATION);\n            };\n            \n            // Global loading spinner for slow requests (e.g. remote node communication)\n            var spinner = document.getElementById(\'global-spinner\');\n            var showSpinner = function () {\n                if (spinner) spinner.style.display = \'flex\';\n            };\n            document.querySelectorAll(\'form\').forEach(function (form) {\n                form.addEventListener(\'submit\', function () {\n                    // Short delay to prevent flashing on fast requests\n                    setTimeout(showSpinner, 300);\n                });\n            });\n            document.querySelectorAll(\'a\').forEach(function (link) {\n                link.addEventListener(\'click\', function (e) {\n                    // Ignore links that open in new tabs, anchor links, or JS handlers\n                    var href = link.getAttribute(\'href\');\n                    if (link.target === \'_blank\' || !href || href.startsWith(\'#\') || href.startsWith(\'javascript:\')) {\n                        return;\n                    }\n                    if (e.ctrlKey || e.metaKey || e.shiftKey) return;\n                    setTimeout(showSpinner, 300);\n                });\n            });\n        })();\n    </script>\n    \n</body>\n</html>'
+
+======================================================================
+FAIL: test_stream_shows_zero_likes (api.tests.test_api.UserStory7_4LikesVisibleOnPublicEntryTests.test_stream_shows_zero_likes)
+Stream page shows 0 likes when entry has no likes.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/prishasarna/Desktop/w26-socialdistribution-project-olive/api/tests/test_api.py", line 4562, in test_stream_shows_zero_likes
+    self.client.login(username="bob", password="pass123")
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : Couldn't find '0 likes' in the following response
+b'<!DOCTYPE html>\n<html lang="en">\n<head>\n    <meta charset="UTF-8">\n    <meta name="viewport" content="width=device-width, initial-scale=1.0">\n    <title>My Feed - CMPUT 404</title>\n    \n    <link rel="stylesheet" href="/static/css/style.css">\n</head>\n<body>\n    <div id="global-spinner" class="spinner-overlay" style="display: none;" aria-hidden="true">\n        <div class="spinner"></div>\n    </div>\n    <div class="page-backdrop" aria-hidden="true"></div>\n    <header class="site-header">\n        <div class="site-header-inner">\n            <nav class="nav-links">\n                <a href="/">Home</a>\n                <a href="/public/">Explore</a>\n                \n                <a href="/stream/">My Feed</a>\n                <a href="/remote-authors/">Remote Authors</a>\n                <a href="/follow-requests/" class="nav-requests">Requests</a>\n                <a href="/profile/">My profile</a>\n                \n                <form method="post" action="/logout/" class="nav-logout-form">\n                    <input type="hidden" name="csrfmiddlewaretoken" value="c0egYyUbBi3GZazCAQWPt03HZQG2jrCZUdRlTAEnxxLBYQE28mHttaTHjVIQamXR">\n                    <button type="submit">Logout</button>\n                </form>\n                \n                <a href="/api/authors/" class="nav-api"\n                    title="For developers and alternate clients\xe2\x80\x94manage entries in the browser above">API</a>\n            </nav>\n            <h1>SocialDistribution</h1>\n            <p>CMPUT 404 - Distributed Social Networking</p>\n        </div>\n    </header>\n    <div class="toast-container" id="toast-container"></div>\n    <main class="site-main">\n        \n<div class="timeline">\n    <div class="timeline-header">\n        <h2>My Feed</h2>\n        \n        <a href="/authors/415e09f6-9775-4e89-9ecc-9810e3cf795e/entries/new/" class="btn">New entry</a>\n        \n    </div>\n    <p class="timeline-subtitle">Public entries from everyone on this node, plus unlisted entries from authors you follow, friends-only entries from your friends, and entries from remote authors you follow</p>\n\n\n    \n    <p class="timeline-empty">\n        \n        No stream entries available yet.\n        \n        You can <a href="/authors/415e09f6-9775-4e89-9ecc-9810e3cf795e/entries/new/">create your own entry</a>\n        or <a href="/remote-authors/">browse remote authors</a> to follow.\n        \n        \n    </p>\n    \n\n    \n</div>\n\n\n    </main>\n    <script>\n        (function () {\n            var ICONS = {\n                success: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>\',\n                error: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/></svg>\',\n                info: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg>\',\n                warning: \'<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>\'\n            };\n            var DURATION = 5000;\n            var container = document.getElementById(\'toast-container\');\n            window.showToast = function (message, level) {\n                level = level || \'info\';\n                if (level === \'danger\') level = \'error\';\n                var el = document.createElement(\'div\');\n                el.className = \'toast toast-\' + level;\n                el.style.position = \'relative\';\n                el.innerHTML =\n                    (ICONS[level] || ICONS.info) +\n                    \'<span class="toast-body">\' + message + \'</span>\' +\n                    \'<button class="toast-close" aria-label="Dismiss">&times;</button>\' +\n                    \'<span class="toast-progress" style="animation-duration:\' + DURATION + \'ms"></span>\';\n                container.appendChild(el);\n                var dismiss = function () {\n                    if (el.classList.contains(\'toast-dismissing\')) return;\n                    el.classList.add(\'toast-dismissing\');\n                    el.addEventListener(\'animationend\', function () { el.remove(); });\n                };\n                el.querySelector(\'.toast-close\').addEventListener(\'click\', dismiss);\n                setTimeout(dismiss, DURATION);\n            };\n            \n            // Global loading spinner for slow requests (e.g. remote node communication)\n            var spinner = document.getElementById(\'global-spinner\');\n            var showSpinner = function () {\n                if (spinner) spinner.style.display = \'flex\';\n            };\n            document.querySelectorAll(\'form\').forEach(function (form) {\n                form.addEventListener(\'submit\', function () {\n                    // Short delay to prevent flashing on fast requests\n                    setTimeout(showSpinner, 300);\n                });\n            });\n            document.querySelectorAll(\'a\').forEach(function (link) {\n                link.addEventListener(\'click\', function (e) {\n                    // Ignore links that open in new tabs, anchor links, or JS handlers\n                    var href = link.getAttribute(\'href\');\n                    if (link.target === \'_blank\' || !href || href.startsWith(\'#\') || href.startsWith(\'javascript:\')) {\n                        return;\n                    }\n                    if (e.ctrlKey || e.metaKey || e.shiftKey) return;\n                    setTimeout(showSpinner, 300);\n                });\n            });\n        })();\n    </script>\n    \n</body>\n</html>'
+
+----------------------------------------------------------------------
+Ran 592 tests in 815.461s
+
+FAILED (failures=6, errors=7)
+Destroying test database for alias 'default'...
+Found 654 test(s).
+System check identified no issues (0 silenced).

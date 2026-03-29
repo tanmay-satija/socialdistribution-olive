@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 import requests as http_requests
 
-from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, Node, are_friends
+from .models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, InboxItem, Node, are_friends
 
 User = get_user_model()
 
@@ -156,43 +156,40 @@ def profile_view(request, author_serial):
     if author.is_remote:
         is_following = False
         has_pending_request = False
+        is_friend = False
         if me and me.pk != author.pk:
             is_following = Follow.objects.filter(follower=me, following=author).exists()
             if not is_following:
                 has_pending_request = FollowRequest.objects.filter(
                     actor=me, object=author, status=FollowRequest.STATUS_PENDING,
                 ).exists()
+            if is_following:
+                is_friend = are_friends(me, author)
 
-        remote_entries = []
-        from .remote import fetch_remote_author_entries
-        try:
-            entries_data = fetch_remote_author_entries(author, page=1, size=20)
-            for ed in entries_data:
-                ct = ed.get("contentType", "text/plain")
-                entry_fqid = ed.get("id", "")
-                is_image = ct.startswith("image/") or ct == "application/base64"
-                image_url = (entry_fqid.rstrip("/") + "/image/") if is_image and entry_fqid else ""
-                remote_entries.append({
-                    "title": ed.get("title", "(no title)"),
-                    "content": ed.get("content", ""),
-                    "contentType": ct,
-                    "published": ed.get("published", ""),
-                    "visibility": ed.get("visibility", "PUBLIC"),
-                    "entry_url": ed.get("web", ed.get("id", "")),
-                    "is_image": is_image,
-                    "image_url": image_url,
-                })
-        except Exception:
-            pass
+        entries = Entry.objects.filter(author=author).exclude(
+            visibility=Entry.VISIBILITY_DELETED,
+        ).annotate(likes_count=Count("likes")).order_by("-published")
+        if me is None:
+            entries = entries.filter(visibility=Entry.VISIBILITY_PUBLIC)
+        else:
+            inbox_entry_ids = InboxItem.objects.filter(
+                recipient=me,
+                entry__author=author,
+                entry__isnull=False,
+            ).values_list("entry_id", flat=True)
+            entries = entries.filter(
+                Q(visibility=Entry.VISIBILITY_PUBLIC)
+                | Q(visibility__in=[Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS], id__in=inbox_entry_ids)
+            )
 
         return render(request, "profile.html", {
             "profile_author": author,
-            "entries": [],
-            "remote_entries": remote_entries,
+            "entries": entries[:20],
+            "remote_entries": [],
             "can_edit": False,
             "is_following": is_following,
             "has_pending_request": has_pending_request,
-            "is_friend": False,
+            "is_friend": is_friend,
             "is_remote": True,
             "show_follow_btn": me is not None and me.pk != author.pk,
             "followers_count": 0,
@@ -359,11 +356,21 @@ def entry_detail(request, author_serial, entry_serial):
         comment_like_action = request.POST.get("comment_like_action")
         if like_action in ("like", "unlike"):
             if like_action == "like":
-                Like.objects.get_or_create(author=me, entry=entry)
+                like_obj, created = Like.objects.get_or_create(author=me, entry=entry)
+                if created:
+                    if entry.author.is_remote:
+                        from .remote import send_like_to_remote_inbox
+                        send_like_to_remote_inbox(like_obj, request)
+                    else:
+                        from .remote import send_like_to_entry_audience
+                        send_like_to_entry_audience(like_obj, request)
                 messages.success(request, "You liked this entry.")
             else:
-                Like.objects.filter(author=me, entry=entry).delete()
-                messages.info(request, "Like removed.")
+                if entry.author.is_remote:
+                    messages.warning(request, "Remote nodes do not support unliking.")
+                else:
+                    Like.objects.filter(author=me, entry=entry).delete()
+                    messages.info(request, "Like removed.")
         elif comment_like_action in ("like", "unlike"):
             comment_id = request.POST.get("comment_id")
             try:
@@ -372,20 +379,44 @@ def entry_detail(request, author_serial, entry_serial):
                 comment = None
             if comment is not None:
                 if comment_like_action == "like":
-                    CommentLike.objects.get_or_create(author=me, comment=comment)
+                    clike_obj, created = CommentLike.objects.get_or_create(author=me, comment=comment)
+                    if created:
+                        # Notify the comment author if they are remote
+                        if comment.author.is_remote:
+                            from .remote import send_comment_like_to_remote_inbox
+                            send_comment_like_to_remote_inbox(clike_obj, request)
+                        
+                        # Notify the original entry author / audience
+                        if entry.author.is_remote:
+                            # Only if entry author is different from comment author (to avoid duplicate delivery)
+                            if entry.author_id != comment.author_id:
+                                from .remote import send_comment_like_to_remote_inbox
+                                send_comment_like_to_remote_inbox(clike_obj, request, target_author=entry.author)
+                        else:
+                            from .remote import send_comment_like_to_entry_audience
+                            send_comment_like_to_entry_audience(clike_obj, request)
                     messages.success(request, "You liked this comment.")
                 else:
-                    CommentLike.objects.filter(author=me, comment=comment).delete()
-                    messages.info(request, "Comment like removed.")
+                    if entry.author.is_remote:
+                        messages.warning(request, "Remote nodes do not support unliking.")
+                    else:
+                        CommentLike.objects.filter(author=me, comment=comment).delete()
+                        messages.info(request, "Comment like removed.")
         else:
             text = (request.POST.get("comment") or "").strip()
             if text:
-                Comment.objects.create(
+                comment_obj = Comment.objects.create(
                     author=me,
                     entry=entry,
                     comment=text,
                     contentType=Entry.CONTENT_PLAIN,
                 )
+                if entry.author.is_remote:
+                    from .remote import send_comment_to_remote_inbox
+                    send_comment_to_remote_inbox(comment_obj, request)
+                else:
+                    from .remote import send_comment_to_entry_audience
+                    send_comment_to_entry_audience(comment_obj, request)
                 messages.success(request, "Comment posted.")
         return redirect("web_entry_detail", author_serial=str(author.id), entry_serial=str(entry.id))
 
@@ -508,7 +539,8 @@ def follow_toggle(request, author_serial):
                 actor=me, object=target,
                 defaults={"status": FollowRequest.STATUS_PENDING},
             )
-            if not created and fr.status == FollowRequest.STATUS_DENIED:
+            # If they previously unfollowed or were denied, reset to pending
+            if not created and fr.status in [FollowRequest.STATUS_DENIED, FollowRequest.STATUS_UNFOLLOWED]:
                 fr.status = FollowRequest.STATUS_PENDING
                 fr.save()
             if target.is_remote:
@@ -531,7 +563,8 @@ def follow_toggle(request, author_serial):
                 messages.success(request, f"Follow request sent to {target.displayName}.")
     elif action == "unfollow":
         Follow.objects.filter(follower=me, following=target).delete()
-        FollowRequest.objects.filter(actor=me, object=target).delete()
+        # Instead of deleting, mark as UNFOLLOWED to hide their public posts from stream
+        FollowRequest.objects.filter(actor=me, object=target).update(status=FollowRequest.STATUS_UNFOLLOWED)
         messages.success(request, f"Unfollowed {target.displayName}.")
     elif action == "cancel_request":
         FollowRequest.objects.filter(
@@ -652,13 +685,25 @@ def follow_requests_view(request):
                 fr.save()
                 Follow.objects.get_or_create(follower=actor, following=me)
                 if actor.is_remote:
-                    from .remote import send_follow_acceptance_to_remote
+                    from .remote import send_follow_acceptance_to_remote, send_past_entries_to_new_follower
                     ok = send_follow_acceptance_to_remote(me, actor, request)
                     if not ok:
                         messages.warning(
                             request,
                             f"Approved locally but failed to notify {actor.displayName}'s node.",
                         )
+                    # Send past entries to the new remote follower
+                    send_past_entries_to_new_follower(me, actor, request)
+                
+                # US 6.6: If mutual (friends), sync historical friends-only posts
+                from .models import are_friends
+                if are_friends(me, actor):
+                    if actor.is_remote:
+                        from .remote import sync_remote_friend_posts, push_historical_friends_posts
+                        sync_remote_friend_posts(actor, request)
+                        push_historical_friends_posts(me, actor, request)
+
+
                 messages.success(request, f"Approved follow request from {actor.displayName}.")
             elif decision == "deny":
                 fr.status = FollowRequest.STATUS_DENIED
@@ -704,7 +749,7 @@ def my_stream(request):
     - Everyone sees PUBLIC entries in their stream (US 4.6).
     - Followers additionally see UNLISTED entries from authors they follow (US 4.2).
     - Friends additionally see FRIENDS entries from mutual followers (US 4.4).
-    - US 6.2: Entries from followed remote authors are fetched from their nodes.
+    - US 6.2: Remote entries are rendered from replicated local copies stored via inbox delivery.
     - (i)   All PUBLIC entries my node knows about.
     - (ii)  UNLISTED + FRIENDS-only entries from authors I follow / friends.
     - (iii) Shows the most recent version (queryset reads from DB directly).
@@ -718,12 +763,26 @@ def my_stream(request):
         follower_id__in=following_ids,
         following=me,
     ).values_list("follower_id", flat=True)
+    # US 6.1: Authors who were explicitly unfollowed (status=UNFOLLOWED) should be hidden.
+    unfollowed_ids = FollowRequest.objects.filter(
+        actor=me, status=FollowRequest.STATUS_UNFOLLOWED
+    ).values_list("object_id", flat=True)
+
+    remote_entry_ids = InboxItem.objects.filter(
+        recipient=me,
+        # ensure it's an entry delivery
+        entry__isnull=False,
+    ).values_list("entry_id", flat=True)
     qs = Entry.objects.exclude(
         visibility=Entry.VISIBILITY_DELETED,
+    ).exclude(
+        author_id__in=unfollowed_ids,
     ).filter(
-        Q(visibility=Entry.VISIBILITY_PUBLIC)
-        | Q(visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
-        | Q(visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
+        Q(author__remote_fqid="", visibility=Entry.VISIBILITY_PUBLIC)
+        | Q(author__remote_fqid="", visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
+        | Q(author__remote_fqid="", visibility=Entry.VISIBILITY_FRIENDS, author_id__in=friend_ids)
+        | Q(author__remote_fqid__gt="", visibility=Entry.VISIBILITY_PUBLIC)
+        | Q(author__remote_fqid__gt="", visibility__in=[Entry.VISIBILITY_UNLISTED, Entry.VISIBILITY_FRIENDS], id__in=remote_entry_ids)
     ).select_related("author").annotate(
         likes_count=Count("likes"),
     ).order_by("-published")
@@ -732,66 +791,13 @@ def my_stream(request):
     paginator = Paginator(qs, size)
     page = paginator.get_page(page_num)
 
-    remote_entries = _fetch_remote_stream_entries(me, following_ids)
-
     return render(request, "stream.html", {
         "entries": page.object_list,
-        "remote_entries": remote_entries,
+        "remote_entries": [],
         "page_obj": page,
         "paginator": paginator,
         "my_author": me,
     })
-
-
-def _fetch_remote_stream_entries(me, following_ids):
-    """
-    US 6.2: Fetch entries from remote authors the user follows.
-    Returns a list of dicts with keys needed by the template.
-    """
-    remote_followed = Author.objects.filter(
-        id__in=following_ids,
-    ).exclude(remote_fqid="")
-
-    if not remote_followed.exists():
-        return []
-
-    from .remote import fetch_remote_author_entries
-    import logging
-    logger = logging.getLogger(__name__)
-
-    all_remote_entries = []
-    for remote_author in remote_followed[:10]:
-        try:
-            entries = fetch_remote_author_entries(remote_author, page=1, size=5)
-            for entry_data in entries:
-                ct = entry_data.get("contentType", "text/plain")
-                entry_fqid = entry_data.get("id", "")
-                is_image = ct.startswith("image/") or ct == "application/base64"
-                image_url = (entry_fqid.rstrip("/") + "/image/") if is_image and entry_fqid else ""
-                all_remote_entries.append({
-                    "title": entry_data.get("title", "(no title)"),
-                    "content": entry_data.get("content", ""),
-                    "contentType": ct,
-                    "published": entry_data.get("published", ""),
-                    "visibility": entry_data.get("visibility", "PUBLIC"),
-                    "author_name": (entry_data.get("author", {}) or {}).get(
-                        "displayName", remote_author.displayName
-                    ),
-                    "author_id": str(remote_author.id),
-                    "author_profile_image": (entry_data.get("author", {}) or {}).get(
-                        "profileImage", ""
-                    ),
-                    "entry_url": entry_data.get("web", entry_data.get("id", "")),
-                    "is_remote": True,
-                    "is_image": is_image,
-                    "image_url": image_url,
-                    "remote_host": remote_author.host,
-                })
-        except Exception as exc:
-            logger.warning("Failed to fetch remote entries for %s: %s", remote_author, exc)
-
-    all_remote_entries.sort(key=lambda e: e.get("published", ""), reverse=True)
-    return all_remote_entries[:20]
 
 
 # ========== Remote Authors Discovery (US 6.2) ==========
@@ -1112,9 +1118,14 @@ def admin_node_edit(request, node_id):
             messages.success(request, f"Node '{name}' deleted.")
             return redirect("admin_nodes_list")
 
+        old_host = node.host
         node.host = request.POST.get("host", node.host).strip()
         if not node.host.endswith("/"):
             node.host += "/"
+            
+        old_prefix = old_host.rstrip("/")
+        new_prefix = node.host.rstrip("/")
+        
         node.display_name = request.POST.get("display_name", node.display_name).strip()
         node.username = request.POST.get("username", node.username).strip()
         node.password = request.POST.get("password", node.password).strip()
@@ -1122,6 +1133,26 @@ def admin_node_edit(request, node_id):
         node.our_password = request.POST.get("our_password", node.our_password).strip()
         node.is_active = "is_active" in request.POST
         node.save()
+        
+        if old_prefix != new_prefix and old_prefix:
+            # Cascade the URL update to all remote objects (US 6.2 Ngrok bugfix)
+            for a in Author.objects.filter(remote_fqid__startswith=old_prefix):
+                a.remote_fqid = a.remote_fqid.replace(old_prefix, new_prefix, 1)
+                a.host = node.host
+                a.save(update_fields=["remote_fqid", "host"])
+            for e in Entry.objects.filter(remote_fqid__startswith=old_prefix):
+                e.remote_fqid = e.remote_fqid.replace(old_prefix, new_prefix, 1)
+                e.save(update_fields=["remote_fqid"])
+            for c in Comment.objects.filter(remote_fqid__startswith=old_prefix):
+                c.remote_fqid = c.remote_fqid.replace(old_prefix, new_prefix, 1)
+                c.save(update_fields=["remote_fqid"])
+            for l in Like.objects.filter(remote_fqid__startswith=old_prefix):
+                l.remote_fqid = l.remote_fqid.replace(old_prefix, new_prefix, 1)
+                l.save(update_fields=["remote_fqid"])
+            for cl in CommentLike.objects.filter(remote_fqid__startswith=old_prefix):
+                cl.remote_fqid = cl.remote_fqid.replace(old_prefix, new_prefix, 1)
+                cl.save(update_fields=["remote_fqid"])
+                
         messages.success(request, f"Node '{node.display_name or node.host}' updated.")
         return redirect("admin_nodes_list")
 

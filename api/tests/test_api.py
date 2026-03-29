@@ -12,7 +12,7 @@ from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from ..models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, Node, are_friends
+from ..models import Author, Entry, Follow, FollowRequest, Comment, Like, CommentLike, InboxItem, Node, are_friends
 
 User = get_user_model()
 
@@ -1187,7 +1187,7 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Follow.objects.filter(follower=self.author_a, following=self.author_b).exists())
-        self.assertFalse(FollowRequest.objects.filter(actor=self.author_a, object=self.author_b).exists())
+        self.assertTrue(FollowRequest.objects.filter(actor=self.author_a, object=self.author_b, status=FollowRequest.STATUS_UNFOLLOWED).exists())
 
     def test_follow_toggle_requires_login(self):
         """Follow toggle redirects to login when not authenticated."""
@@ -1268,7 +1268,7 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
 
     def test_stream_shows_followed_authors_entries(self):
         """Stream shows entries from followed authors."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         self.client.login(username="alice", password="pass123")
         response = self.client.get("/stream/")
         self.assertEqual(response.status_code, 200)
@@ -1313,7 +1313,7 @@ class UserStory6_1FollowLocalAuthorsTests(TestCase):
             contentType=Entry.CONTENT_PLAIN,
             visibility=Entry.VISIBILITY_UNLISTED,
         )
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         self.client.login(username="alice", password="pass123")
         response = self.client.get("/stream/")
         self.assertContains(response, "Bob Unlisted Post")
@@ -3593,6 +3593,9 @@ class UserStory3_1StreamTests(TestCase):
         self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
         self.user_c = User.objects.create_user(username="carol", password="pass123")
         self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+        # Alice follows bob and carol to see their public posts in her stream
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
 
     def _make_friends(self, a, b):
         Follow.objects.get_or_create(follower=a, following=b)
@@ -3602,6 +3605,8 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_shows_public_from_unfollowed_author(self):
         """US 3.1(i): Public entries from authors I do NOT follow appear in stream."""
+        # Alice unfollows Carol specifically for this test
+        Follow.objects.filter(follower=self.author_a, following=self.author_c).delete()
         Entry.objects.create(
             author=self.author_c, title="Carol Public",
             content="hello", visibility=Entry.VISIBILITY_PUBLIC,
@@ -3612,7 +3617,7 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_shows_public_from_followed_author(self):
         """US 3.1(i): Public entries from authors I follow also appear in stream."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         Entry.objects.create(
             author=self.author_b, title="Bob Public",
             content="hello", visibility=Entry.VISIBILITY_PUBLIC,
@@ -3623,6 +3628,8 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_shows_all_public_when_not_following_anyone(self):
         """US 3.1(i): With no follows, stream still shows all public entries."""
+        # Alice unfollows everyone specifically for this test
+        Follow.objects.filter(follower=self.author_a).delete()
         Entry.objects.create(
             author=self.author_b, title="Bob Public",
             content="hi", visibility=Entry.VISIBILITY_PUBLIC,
@@ -3650,7 +3657,7 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_shows_unlisted_from_followed_author(self):
         """US 3.1(ii): Unlisted entries from followed authors appear in stream."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         Entry.objects.create(
             author=self.author_b, title="Bob Unlisted",
             content="unlisted", visibility=Entry.VISIBILITY_UNLISTED,
@@ -3661,6 +3668,8 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_hides_unlisted_from_non_followed_author(self):
         """US 3.1(ii): Unlisted entries from non-followed authors do NOT appear."""
+        # Alice unfollows Carol specifically for this test
+        Follow.objects.filter(follower=self.author_a, following=self.author_c).delete()
         Entry.objects.create(
             author=self.author_c, title="Carol Unlisted",
             content="unlisted", visibility=Entry.VISIBILITY_UNLISTED,
@@ -3682,7 +3691,7 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_hides_friends_only_from_non_friend(self):
         """US 3.1(ii): Friends-only entries hidden when only one-way follow."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        # Alice follows Bob in setUp, but Bob does NOT follow Alice (not friends)
         Entry.objects.create(
             author=self.author_b, title="Bob Friends Post",
             content="friends", visibility=Entry.VISIBILITY_FRIENDS,
@@ -3780,7 +3789,7 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_shows_latest_unlisted_after_edit(self):
         """US 3.1(iii): Edited unlisted entry shows latest version to followers."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         entry = Entry.objects.create(
             author=self.author_b, title="Unlisted Original",
             content="v1", visibility=Entry.VISIBILITY_UNLISTED,
@@ -3828,7 +3837,7 @@ class UserStory3_1StreamTests(TestCase):
 
     def test_stream_excludes_deleted_unlisted_entry(self):
         """US 3.1(iv): A deleted unlisted entry does NOT appear in stream."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         entry = Entry.objects.create(
             author=self.author_b, title="Unlisted Gone",
             content="ul", visibility=Entry.VISIBILITY_UNLISTED,
@@ -3957,6 +3966,9 @@ class UserStory3_1StreamAPITests(TestCase):
         self.author_b = Author.objects.create(user=self.user_b, displayName="Bob")
         self.user_c = User.objects.create_user(username="carol", password="pass123")
         self.author_c = Author.objects.create(user=self.user_c, displayName="Carol")
+        # Alice follows bob and carol for stream API tests
+        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.create(follower=self.author_a, following=self.author_c)
 
     def _make_friends(self, a, b):
         Follow.objects.get_or_create(follower=a, following=b)
@@ -3998,7 +4010,7 @@ class UserStory3_1StreamAPITests(TestCase):
 
     def test_api_stream_includes_unlisted_from_followed(self):
         """US 3.1(ii) API: Unlisted entries from followed authors appear."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         Entry.objects.create(
             author=self.author_b, title="Bob Unlisted API",
             content="ul", visibility=Entry.VISIBILITY_UNLISTED,
@@ -4010,6 +4022,8 @@ class UserStory3_1StreamAPITests(TestCase):
 
     def test_api_stream_excludes_unlisted_from_non_followed(self):
         """US 3.1(ii) API: Unlisted from non-followed authors are hidden."""
+        # Alice unfollows Carol specifically for this test
+        Follow.objects.filter(follower=self.author_a, following=self.author_c).delete()
         Entry.objects.create(
             author=self.author_c, title="Carol Unlisted API",
             content="ul", visibility=Entry.VISIBILITY_UNLISTED,
@@ -4018,6 +4032,36 @@ class UserStory3_1StreamAPITests(TestCase):
         data = self.client.get(_api("/stream/")).json()
         titles = [e["title"] for e in data["src"]]
         self.assertNotIn("Carol Unlisted API", titles)
+
+    def test_api_stream_remote_unlisted_requires_inbox_delivery(self):
+        """Remote unlisted entries are visible only when that local author actually received them."""
+        remote_author = Author.objects.create(
+            displayName="Remote Dana",
+            remote_fqid="https://remote.example.com/api/authors/dana",
+            host="https://remote.example.com/api/",
+        )
+        remote_entry = Entry.objects.create(
+            author=remote_author,
+            title="Remote Unlisted API",
+            content="ul",
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        self.client.login(username="alice", password="pass123")
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertNotIn("Remote Unlisted API", titles)
+
+        InboxItem.objects.create(
+            recipient=self.author_a,
+            sender=remote_author,
+            item_type=InboxItem.TYPE_ENTRY,
+            item_id="https://remote.example.com/api/authors/dana/entries/unlisted-1",
+            raw_payload={"type": "entry", "id": "https://remote.example.com/api/authors/dana/entries/unlisted-1"},
+            entry=remote_entry,
+        )
+        data = self.client.get(_api("/stream/")).json()
+        titles = [e["title"] for e in data["src"]]
+        self.assertIn("Remote Unlisted API", titles)
 
     def test_api_stream_includes_friends_only_from_friends(self):
         """US 3.1(ii) API: Friends-only from friends appear in stream."""
@@ -4033,7 +4077,7 @@ class UserStory3_1StreamAPITests(TestCase):
 
     def test_api_stream_excludes_friends_only_from_non_friend(self):
         """US 3.1(ii) API: Friends-only from non-friends are hidden."""
-        Follow.objects.create(follower=self.author_a, following=self.author_b)
+        Follow.objects.get_or_create(follower=self.author_a, following=self.author_b)
         Entry.objects.create(
             author=self.author_b, title="Bob Friends API",
             content="fr", visibility=Entry.VISIBILITY_FRIENDS,
@@ -4518,6 +4562,8 @@ class UserStory7_4LikesVisibleOnPublicEntryTests(TestCase):
             author=self.author_a, title="Alice Public Post",
             content="Hello world", visibility=Entry.VISIBILITY_PUBLIC,
         )
+        # Bob follows Alice so Alice's posts appear in Bob's stream
+        Follow.objects.create(follower=self.author_b, following=self.author_a)
 
     def test_entry_detail_shows_like_count(self):
         """Entry detail page displays like count."""
@@ -6049,13 +6095,13 @@ class UserStory8_5RESTfulInterfaceTests(TestCase):
         resp = self.client.get(_api(f"/authors/{self.author_b.id}/liked/"))
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
-        self.assertEqual(data["type"], "likes")
+        self.assertEqual(data["type"], "liked")
         self.assertGreaterEqual(data["count"], 1)
 
     def test_liked_list_includes_entry_likes(self):
         """Liked list includes entry likes."""
         resp = self.client.get(_api(f"/authors/{self.author_b.id}/liked/"))
-        types = [item["type"] for item in resp.json()["src"]]
+        types = [item["type"] for item in resp.json()["items"]]
         self.assertIn("like", types)
 
     def test_liked_list_includes_comment_likes(self):
@@ -6161,10 +6207,11 @@ class UserStory8_5RESTfulInterfaceTests(TestCase):
     # ---- Inbox ----
 
     def test_inbox_get_returns_200(self):
-        """GET /api/authors/{id}/inbox/ returns inbox (empty)."""
+        """GET /api/authors/{id}/inbox/ returns the inbox envelope."""
         resp = self.client.get(_api(f"/authors/{self.author_a.id}/inbox/"))
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["type"], "inbox")
+        self.assertEqual(resp.json()["items"], [])
 
     def test_inbox_get_requires_auth(self):
         """GET inbox requires authentication as the author."""
@@ -6187,6 +6234,31 @@ class UserStory8_5RESTfulInterfaceTests(TestCase):
         self.assertTrue(
             FollowRequest.objects.filter(actor=self.author_a, object=self.author_b).exists()
         )
+        self.assertTrue(
+            InboxItem.objects.filter(
+                recipient=self.author_b,
+                item_type=InboxItem.TYPE_FOLLOW,
+            ).exists()
+        )
+
+    def test_inbox_get_returns_persisted_items(self):
+        """GET inbox returns stored payloads in most-recent-first order."""
+        self.client.post(
+            _api(f"/authors/{self.author_b.id}/inbox/"),
+            data=json.dumps({
+                "type": "follow",
+                "actor": {"id": self._fqid(self.author_a)},
+                "object": {"id": self._fqid(self.author_b)},
+            }),
+            content_type="application/json",
+        )
+        self.client.logout()
+        self.client.login(username="bob", password="pass123")
+        resp = self.client.get(_api(f"/authors/{self.author_b.id}/inbox/"))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(len(data["items"]), 1)
+        self.assertEqual(data["items"][0]["type"], "follow")
 
     def test_inbox_post_like(self):
         """POST like object to inbox creates a like on the entry."""
@@ -6712,7 +6784,7 @@ class UserStory6_2RemoteUtilityTests(TestCase):
         request = factory.get("/")
         result = send_follow_to_remote_inbox(local_author, self.remote_author, request)
         self.assertTrue(result)
-        call_args = mock_req.call_args
+        call_args = mock_req.call_args_list[0]
         self.assertEqual(call_args[0][0], "POST")
         self.assertIn("/inbox/", call_args[0][1])
         sent_json = call_args[1]["json"]
@@ -7222,9 +7294,10 @@ class UserStory6_2WebFollowRemoteAuthorTests(TestCase):
                 follower=self.author_a, following=self.remote_author
             ).exists()
         )
-        self.assertFalse(
+        self.assertTrue(
             FollowRequest.objects.filter(
-                actor=self.author_a, object=self.remote_author
+                actor=self.author_a, object=self.remote_author,
+                status=FollowRequest.STATUS_UNFOLLOWED
             ).exists()
         )
 
@@ -7247,9 +7320,15 @@ class UserStory6_2WebFollowRemoteAuthorTests(TestCase):
             ).exists()
         )
 
-    @unittest.mock.patch("api.remote.fetch_remote_author_entries", return_value=[])
+    @unittest.mock.patch("api.remote.fetch_remote_author_entries")
     def test_remote_author_profile_page_loads(self, mock_fetch):
-        """Remote author profile page returns 200."""
+        """Remote author profile page renders local replicas without live remote fetches."""
+        Entry.objects.create(
+            author=self.remote_author,
+            title="Replicated Remote Entry",
+            content="Stored locally",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
         self.client.login(username="alice", password="pass123")
         resp = self.client.get(
             reverse("web_profile", kwargs={"author_serial": str(self.remote_author.id)})
@@ -7257,6 +7336,8 @@ class UserStory6_2WebFollowRemoteAuthorTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Remote Bob")
         self.assertContains(resp, "Remote Author")
+        self.assertContains(resp, "Replicated Remote Entry")
+        mock_fetch.assert_not_called()
 
 
 class UserStory6_2WebRemoteAuthorsDiscoveryTests(TestCase):
@@ -7351,57 +7432,73 @@ class UserStory6_2WebStreamRemoteEntriesTests(TestCase):
             host="https://remote.example.com/api/",
         )
 
-    @unittest.mock.patch("api.remote.fetch_remote_author_entries")
-    def test_stream_fetches_remote_entries(self, mock_fetch):
-        """Stream page fetches entries from followed remote authors."""
-        Follow.objects.create(follower=self.author_a, following=self.remote_author)
-        mock_fetch.return_value = [
-            {
-                "title": "Remote Post",
-                "content": "Hello from remote",
-                "contentType": "text/plain",
-                "published": "2026-03-21T12:00:00+00:00",
-                "visibility": "PUBLIC",
-                "author": {"displayName": "Remote Eve", "profileImage": ""},
-                "web": "https://remote.example.com/authors/eve/entries/123/",
-            },
-        ]
+    def test_stream_shows_remote_unlisted_entry_only_to_inbox_recipient(self):
+        """Remote unlisted entries appear only for the local recipient that actually received them."""
+        other_user = User.objects.create_user(username="bob", password="pass123")
+        other_author = Author.objects.create(
+            user=other_user,
+            displayName="Bob",
+            host="http://testserver/api/",
+        )
+        remote_entry = Entry.objects.create(
+            author=self.remote_author,
+            title="Inbox-only Remote Unlisted",
+            content="secret",
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        InboxItem.objects.create(
+            recipient=self.author_a,
+            sender=self.remote_author,
+            item_type=InboxItem.TYPE_ENTRY,
+            item_id="https://remote.example.com/api/authors/eve/entries/unlisted-1",
+            raw_payload={"type": "entry", "id": "https://remote.example.com/api/authors/eve/entries/unlisted-1"},
+            entry=remote_entry,
+        )
+
         self.client.login(username="alice", password="pass123")
         resp = self.client.get(reverse("my_stream"))
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Remote Post")
-        self.assertContains(resp, "Remote Eve")
-        mock_fetch.assert_called_once()
+        self.assertContains(resp, "Inbox-only Remote Unlisted")
 
-    @unittest.mock.patch("api.remote.fetch_remote_author_entries")
-    def test_stream_no_remote_when_not_following(self, mock_fetch):
-        """Stream does not call fetch_remote_author_entries when not following remote authors."""
-        self.client.login(username="alice", password="pass123")
+        self.client.logout()
+        self.client.login(username="bob", password="pass123")
         resp = self.client.get(reverse("my_stream"))
         self.assertEqual(resp.status_code, 200)
-        mock_fetch.assert_not_called()
+        self.assertNotContains(resp, "Inbox-only Remote Unlisted")
 
-    @unittest.mock.patch("api.remote.fetch_remote_author_entries")
-    def test_stream_remote_entries_in_context(self, mock_fetch):
-        """Stream passes remote_entries list in template context."""
-        Follow.objects.create(follower=self.author_a, following=self.remote_author)
-        mock_fetch.return_value = [
-            {
-                "title": "Entry 1",
-                "content": "body",
-                "contentType": "text/plain",
-                "published": "2026-03-21T10:00:00+00:00",
-                "visibility": "PUBLIC",
-                "author": {"displayName": "Remote Eve", "profileImage": ""},
-                "web": "",
-            },
-        ]
+    def test_remote_profile_shows_remote_unlisted_entry_only_to_inbox_recipient(self):
+        """Remote profile pages use local inbox receipts for non-public replicated entries."""
+        other_user = User.objects.create_user(username="charlie", password="pass123")
+        other_author = Author.objects.create(
+            user=other_user,
+            displayName="Charlie",
+            host="http://testserver/api/",
+        )
+        remote_entry = Entry.objects.create(
+            author=self.remote_author,
+            title="Remote Profile Unlisted",
+            content="profile secret",
+            visibility=Entry.VISIBILITY_UNLISTED,
+        )
+        InboxItem.objects.create(
+            recipient=self.author_a,
+            sender=self.remote_author,
+            item_type=InboxItem.TYPE_ENTRY,
+            item_id="https://remote.example.com/api/authors/eve/entries/unlisted-2",
+            raw_payload={"type": "entry", "id": "https://remote.example.com/api/authors/eve/entries/unlisted-2"},
+            entry=remote_entry,
+        )
+
         self.client.login(username="alice", password="pass123")
-        resp = self.client.get(reverse("my_stream"))
-        remote_entries = resp.context["remote_entries"]
-        self.assertEqual(len(remote_entries), 1)
-        self.assertEqual(remote_entries[0]["title"], "Entry 1")
-        self.assertTrue(remote_entries[0]["is_remote"])
+        resp = self.client.get(reverse("web_profile", kwargs={"author_serial": str(self.remote_author.id)}))
+        self.assertContains(resp, "Remote Profile Unlisted")
+
+        self.client.logout()
+        self.client.login(username="charlie", password="pass123")
+        resp = self.client.get(reverse("web_profile", kwargs={"author_serial": str(self.remote_author.id)}))
+        self.assertNotContains(resp, "Remote Profile Unlisted")
+
+
 
 
 class UserStory6_2AdminNodeManagementTests(TestCase):
@@ -8359,7 +8456,7 @@ class UserStory8_9HTTPBasicAuthNodeConnectionTests(TestCase):
 
         send_follow_to_remote_inbox(self.local_author, self.remote_author, request)
 
-        call_args = mock_request.call_args[0]
+        call_args = mock_request.call_args_list[0][0]
         self.assertEqual(call_args[0], "POST")
         self.assertIn("/inbox/", call_args[1])
 
@@ -8734,6 +8831,252 @@ class UserStory2_2RemoteEntryDistributionTests(TestCase):
         self.assertEqual(sent_data["author"]["type"], "author")
         self.assertIn("comments", sent_data)
         self.assertIn("likes", sent_data)
+
+
+class FederatedCommentAndLikePropagationTests(TestCase):
+    """Cross-node comment and like propagation stays attached to every entry replica."""
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(username="originuser", password="pass123")
+        self.author = Author.objects.create(user=self.user, displayName="Origin Author")
+        self.entry = Entry.objects.create(
+            author=self.author,
+            title="Origin Entry",
+            content="hello",
+            visibility=Entry.VISIBILITY_PUBLIC,
+        )
+        self.comment = Comment.objects.create(
+            author=self.author,
+            entry=self.entry,
+            comment="Origin comment",
+            contentType=Entry.CONTENT_PLAIN,
+        )
+
+        self.node_b = Node.objects.create(
+            host="https://node-b.example.com/api/",
+            display_name="Node B",
+            username="bout",
+            password="boutpass",
+            our_username="bin",
+            our_password="binpass",
+            is_active=True,
+        )
+        self.node_c = Node.objects.create(
+            host="https://node-c.example.com/api/",
+            display_name="Node C",
+            username="cout",
+            password="coutpass",
+            our_username="cin",
+            our_password="cinpass",
+            is_active=True,
+        )
+        self.remote_b = Author.objects.create(
+            displayName="Remote Bob",
+            remote_fqid="https://node-b.example.com/api/authors/bob",
+            host="https://node-b.example.com/api/",
+            user=None,
+        )
+        self.remote_c = Author.objects.create(
+            displayName="Remote Carol",
+            remote_fqid="https://node-c.example.com/api/authors/carol",
+            host="https://node-c.example.com/api/",
+            user=None,
+        )
+        Follow.objects.create(follower=self.remote_b, following=self.author)
+        Follow.objects.create(follower=self.remote_c, following=self.author)
+
+    def _basic_auth(self, username, password):
+        token = base64.b64encode(f"{username}:{password}".encode()).decode()
+        return {"HTTP_AUTHORIZATION": f"Basic {token}"}
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_api_comment_on_local_entry_sent_to_remote_followers(self, mock_request):
+        """Comments on a local entry are pushed to every remote recipient of that entry."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="originuser", password="pass123")
+
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/entries/{self.entry.id}/comments/"),
+            json.dumps({
+                "comment": "Distributed comment",
+                "contentType": "text/plain",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(mock_request.call_count, 2)
+        called_urls = [call.args[1] for call in mock_request.call_args_list]
+        self.assertIn("https://node-b.example.com/api/authors/bob/inbox/", called_urls)
+        self.assertIn("https://node-c.example.com/api/authors/carol/inbox/", called_urls)
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_web_comment_like_on_local_entry_sent_to_remote_followers(self, mock_request):
+        """Comment likes on a local entry are pushed to all remote recipients of that entry."""
+        mock_request.return_value = {"detail": "ok"}
+        self.client.login(username="originuser", password="pass123")
+
+        response = self.client.post(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": str(self.author.id),
+                "entry_serial": str(self.entry.id),
+            }),
+            {
+                "comment_like_action": "like",
+                "comment_id": str(self.comment.id),
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(CommentLike.objects.filter(author=self.author, comment=self.comment).exists())
+        self.assertEqual(mock_request.call_count, 2)
+        called_urls = [call.args[1] for call in mock_request.call_args_list]
+        self.assertIn("https://node-b.example.com/api/authors/bob/inbox/", called_urls)
+        self.assertIn("https://node-c.example.com/api/authors/carol/inbox/", called_urls)
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_inbox_remote_comment_like_rebroadcasts_to_other_remote_followers(self, mock_request):
+        """The entry origin stores a remote comment like and re-broadcasts it to other recipients."""
+        mock_request.return_value = {"detail": "ok"}
+        payload = {
+            "type": "like",
+            "id": "https://node-b.example.com/api/authors/bob/liked/like-1",
+            "author": {
+                "type": "author",
+                "id": self.remote_b.remote_fqid,
+                "host": self.remote_b.host,
+                "displayName": self.remote_b.displayName,
+            },
+            "object": f"http://testserver/api/authors/{self.comment.author.id}/commented/{self.comment.id}",
+        }
+
+        response = self.client.post(
+            _api(f"/authors/{self.author.id}/inbox/"),
+            json.dumps(payload),
+            content_type="application/json",
+            **self._basic_auth("bin", "binpass"),
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(CommentLike.objects.filter(author=self.remote_b, comment=self.comment).exists())
+        self.assertEqual(mock_request.call_count, 1)
+        self.assertEqual(
+            mock_request.call_args.args[1],
+            "https://node-c.example.com/api/authors/carol/inbox/",
+        )
+
+    def test_replica_inbox_accepts_comment_for_remote_entry_copy(self):
+        """Replica inboxes accept comments on remote entry copies instead of rejecting them."""
+        recipient_user = User.objects.create_user(username="replicauser", password="pass123")
+        recipient = Author.objects.create(user=recipient_user, displayName="Replica Recipient")
+        origin_node = Node.objects.create(
+            host="https://node-origin.example.com/api/",
+            display_name="Origin Node",
+            username="originout",
+            password="originoutpass",
+            our_username="originin",
+            our_password="origininpass",
+            is_active=True,
+        )
+        remote_origin = Author.objects.create(
+            displayName="Remote Origin",
+            remote_fqid="https://node-origin.example.com/api/authors/alice",
+            host="https://node-origin.example.com/api/",
+            user=None,
+        )
+        remote_commenter = Author.objects.create(
+            displayName="Remote Commenter",
+            remote_fqid="https://node-b.example.com/api/authors/commenter",
+            host="https://node-b.example.com/api/",
+            user=None,
+        )
+        entry = Entry.objects.create(
+            author=remote_origin,
+            title="Remote Copy",
+            content="copied",
+            visibility=Entry.VISIBILITY_PUBLIC,
+            remote_fqid="https://node-origin.example.com/api/authors/alice/entries/entry-1",
+        )
+        payload = {
+            "type": "comment",
+            "id": "https://node-b.example.com/api/authors/commenter/commented/comment-1",
+            "author": {
+                "type": "author",
+                "id": remote_commenter.remote_fqid,
+                "host": remote_commenter.host,
+                "displayName": remote_commenter.displayName,
+            },
+            "comment": "Replica-visible comment",
+            "contentType": "text/plain",
+            "entry": entry.remote_fqid,
+        }
+
+        response = self.client.post(
+            _api(f"/authors/{recipient.id}/inbox/"),
+            json.dumps(payload),
+            content_type="application/json",
+            **self._basic_auth(origin_node.our_username, origin_node.our_password),
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(Comment.objects.filter(entry=entry, author=remote_commenter).exists())
+
+    @unittest.mock.patch("api.remote._make_request")
+    def test_web_comment_like_on_remote_entry_targets_entry_origin(self, mock_request):
+        """A comment like on a remote entry is sent to the entry origin even if the comment author is local."""
+        mock_request.return_value = {"detail": "ok"}
+        liker_user = User.objects.create_user(username="likeruser", password="pass123")
+        liker = Author.objects.create(user=liker_user, displayName="Local Liker")
+        commenter_user = User.objects.create_user(username="commenteruser", password="pass123")
+        commenter = Author.objects.create(user=commenter_user, displayName="Local Commenter")
+        origin_node = Node.objects.create(
+            host="https://node-origin-two.example.com/api/",
+            display_name="Origin Node Two",
+            username="origin2out",
+            password="origin2outpass",
+            our_username="origin2in",
+            our_password="origin2inpass",
+            is_active=True,
+        )
+        remote_origin = Author.objects.create(
+            displayName="Remote Entry Author",
+            remote_fqid="https://node-origin-two.example.com/api/authors/alice",
+            host="https://node-origin-two.example.com/api/",
+            user=None,
+        )
+        remote_entry = Entry.objects.create(
+            author=remote_origin,
+            title="Remote Entry",
+            content="from elsewhere",
+            visibility=Entry.VISIBILITY_PUBLIC,
+            remote_fqid="https://node-origin-two.example.com/api/authors/alice/entries/entry-2",
+        )
+        local_comment = Comment.objects.create(
+            author=commenter,
+            entry=remote_entry,
+            comment="Local replica comment",
+            contentType=Entry.CONTENT_PLAIN,
+        )
+
+        self.client.login(username="likeruser", password="pass123")
+        response = self.client.post(
+            reverse("web_entry_detail", kwargs={
+                "author_serial": str(remote_origin.id),
+                "entry_serial": str(remote_entry.id),
+            }),
+            {
+                "comment_like_action": "like",
+                "comment_id": str(local_comment.id),
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(mock_request.call_count, 1)
+        self.assertEqual(
+            mock_request.call_args.args[1],
+            "https://node-origin-two.example.com/api/authors/alice/inbox/",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -9147,65 +9490,7 @@ class UserStory5_2PushImagesToRemoteNodesTests(TestCase):
         self.assertEqual(resp["Content-Type"], "image/png")
         self.assertEqual(resp.content, img_bytes)
 
-    def test_remote_stream_image_url_constructed(self):
-        """
-        _fetch_remote_stream_entries builds an image_url for image entries
-        from the entry's FQID so templates can render them.
-        """
-        from api.views_web import _fetch_remote_stream_entries
 
-        Follow.objects.create(follower=self.author, following=self.remote_follower)
-
-        with unittest.mock.patch("api.remote.fetch_remote_author_entries") as mock_fetch:
-            mock_fetch.return_value = [{
-                "id": "https://remote-node.example.com/api/authors/viewer1/entries/abc123",
-                "title": "A Photo",
-                "content": "base64stuff",
-                "contentType": "image/jpeg;base64",
-                "published": "2026-01-01T00:00:00+00:00",
-                "visibility": "PUBLIC",
-                "author": {"displayName": "Remote Viewer"},
-            }]
-
-            following_ids = Follow.objects.filter(
-                follower=self.author,
-            ).values_list("following_id", flat=True)
-
-            results = _fetch_remote_stream_entries(self.author, following_ids)
-
-        self.assertEqual(len(results), 1)
-        self.assertTrue(results[0]["is_image"])
-        self.assertEqual(
-            results[0]["image_url"],
-            "https://remote-node.example.com/api/authors/viewer1/entries/abc123/image/",
-        )
-
-    def test_remote_stream_non_image_has_no_image_url(self):
-        """Non-image remote entries should not have is_image=True."""
-        from api.views_web import _fetch_remote_stream_entries
-
-        Follow.objects.create(follower=self.author, following=self.remote_follower)
-
-        with unittest.mock.patch("api.remote.fetch_remote_author_entries") as mock_fetch:
-            mock_fetch.return_value = [{
-                "id": "https://remote-node.example.com/api/authors/viewer1/entries/txt1",
-                "title": "A Text Post",
-                "content": "Just some text",
-                "contentType": "text/plain",
-                "published": "2026-01-01T00:00:00+00:00",
-                "visibility": "PUBLIC",
-                "author": {"displayName": "Remote Viewer"},
-            }]
-
-            following_ids = Follow.objects.filter(
-                follower=self.author,
-            ).values_list("following_id", flat=True)
-
-            results = _fetch_remote_stream_entries(self.author, following_ids)
-
-        self.assertEqual(len(results), 1)
-        self.assertFalse(results[0]["is_image"])
-        self.assertEqual(results[0]["image_url"], "")
 
 
 class UserStory8_6AdminAddNodesToShareTests(TestCase):
