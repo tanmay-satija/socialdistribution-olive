@@ -11,6 +11,7 @@ import json
 import uuid as uuid_mod
 from urllib.parse import unquote
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Q
 from django.http import HttpResponse
@@ -253,7 +254,7 @@ def authors_list(request):
     """GET [local, remote]: retrieve all profiles (paginated). User stories: identity, multiple authors."""
     page_num = max(1, int(request.GET.get("page", 1)))
     size = max(1, min(100, int(request.GET.get("size", 10))))
-    qs = Author.objects.all().order_by("displayName")
+    qs = Author.objects.filter(remote_fqid="").order_by("displayName")
     paginator = Paginator(qs, size)
     page = paginator.get_page(page_num)
     authors = [build_author_obj(a, request) for a in page.object_list]
@@ -598,21 +599,21 @@ def _resolve_entry_from_fqid(entry_fqid, request=None):
 
     serial = _extract_serial_from_fqid(normalized)
     author_fqid = _extract_entry_author_fqid(normalized)
-    author = _resolve_author_from_fqid(author_fqid, request=request) if author_fqid else None
-    if author is not None:
-        entry = Entry.objects.select_related("author").filter(
-            id=serial,
-            author=author,
-            remote_fqid__isnull=True,
-        ).first()
-        if entry is not None and _matches_local_entry_fqid(normalized, entry, request):
-            return entry
-
     try:
+        author = _resolve_author_from_fqid(author_fqid, request=request) if author_fqid else None
+        if author is not None:
+            entry = Entry.objects.select_related("author").filter(
+                id=serial,
+                author=author,
+                remote_fqid__isnull=True,
+            ).first()
+            if entry is not None and _matches_local_entry_fqid(normalized, entry, request):
+                return entry
+
         entry = Entry.objects.select_related("author").filter(id=serial, remote_fqid__isnull=True).first()
-    except ValueError:
+        return entry if entry is not None and _matches_local_entry_fqid(normalized, entry, request) else None
+    except (ValueError, ValidationError):
         return None
-    return entry if entry is not None and _matches_local_entry_fqid(normalized, entry, request) else None
 
 
 def _resolve_comment_from_fqid(comment_fqid, request=None):
@@ -628,41 +629,41 @@ def _resolve_comment_from_fqid(comment_fqid, request=None):
         return comment
 
     serial = _extract_serial_from_fqid(normalized)
-    author_fqid = _extract_comment_author_fqid(normalized)
-    if author_fqid:
-        author = _resolve_author_from_fqid(author_fqid, request=request)
-        if author is not None:
-            comment = Comment.objects.select_related("author", "entry", "entry__author").filter(
-                id=serial,
-                author=author,
-                remote_fqid__isnull=True,
-            ).first()
-            if comment is not None and _matches_local_comment_fqid(normalized, comment, request):
-                return comment
-
-    entry_fqid = _extract_comment_entry_fqid(normalized)
-    if entry_fqid:
-        entry = _resolve_entry_from_fqid(entry_fqid, request=request)
-        if entry is not None:
-            comment = Comment.objects.select_related("author", "entry", "entry__author").filter(
-                id=serial,
-                entry=entry,
-                remote_fqid__isnull=True,
-            ).first()
-            if comment is not None and _matches_local_comment_fqid(normalized, comment, request):
-                return comment
-
     try:
+        author_fqid = _extract_comment_author_fqid(normalized)
+        if author_fqid:
+            author = _resolve_author_from_fqid(author_fqid, request=request)
+            if author is not None:
+                comment = Comment.objects.select_related("author", "entry", "entry__author").filter(
+                    id=serial,
+                    author=author,
+                    remote_fqid__isnull=True,
+                ).first()
+                if comment is not None and _matches_local_comment_fqid(normalized, comment, request):
+                    return comment
+
+        entry_fqid = _extract_comment_entry_fqid(normalized)
+        if entry_fqid:
+            entry = _resolve_entry_from_fqid(entry_fqid, request=request)
+            if entry is not None:
+                comment = Comment.objects.select_related("author", "entry", "entry__author").filter(
+                    id=serial,
+                    entry=entry,
+                    remote_fqid__isnull=True,
+                ).first()
+                if comment is not None and _matches_local_comment_fqid(normalized, comment, request):
+                    return comment
+
         comment = Comment.objects.select_related("author", "entry", "entry__author").filter(
             id=serial,
             remote_fqid__isnull=True,
         ).first()
-    except ValueError:
+        if comment is None:
+            return None
+        if normalized == serial or _matches_local_comment_fqid(normalized, comment, request):
+            return comment
+    except (ValueError, ValidationError):
         return None
-    if comment is None:
-        return None
-    if normalized == serial or _matches_local_comment_fqid(normalized, comment, request):
-        return comment
     return None
 
 
@@ -686,11 +687,29 @@ def _resolve_like_from_fqid(like_fqid, request=None):
 
     serial = _extract_serial_from_fqid(normalized)
     author_fqid = _extract_like_author_fqid(normalized)
-    author = _resolve_author_from_fqid(author_fqid, request=request) if author_fqid else None
-    if author is not None:
+    try:
+        author = _resolve_author_from_fqid(author_fqid, request=request) if author_fqid else None
+        if author is not None:
+            like = Like.objects.select_related("author", "entry", "entry__author").filter(
+                id=serial,
+                author=author,
+                remote_fqid__isnull=True,
+            ).first()
+            if like is not None and _matches_local_like_fqid(normalized, like, request):
+                return like
+            clike = CommentLike.objects.select_related(
+                "author", "comment", "comment__entry", "comment__entry__author",
+            ).filter(
+                id=serial,
+                author=author,
+                remote_fqid__isnull=True,
+            ).first()
+            if clike is not None and _matches_local_like_fqid(normalized, clike, request):
+                return clike
+            return None
+
         like = Like.objects.select_related("author", "entry", "entry__author").filter(
             id=serial,
-            author=author,
             remote_fqid__isnull=True,
         ).first()
         if like is not None and _matches_local_like_fqid(normalized, like, request):
@@ -699,29 +718,13 @@ def _resolve_like_from_fqid(like_fqid, request=None):
             "author", "comment", "comment__entry", "comment__entry__author",
         ).filter(
             id=serial,
-            author=author,
             remote_fqid__isnull=True,
         ).first()
         if clike is not None and _matches_local_like_fqid(normalized, clike, request):
             return clike
         return None
-
-    try:
-        like = Like.objects.select_related("author", "entry", "entry__author").filter(
-            id=serial,
-            remote_fqid__isnull=True,
-        ).first()
-        if like is not None and _matches_local_like_fqid(normalized, like, request):
-            return like
-        clike = CommentLike.objects.select_related(
-            "author", "comment", "comment__entry", "comment__entry__author",
-        ).filter(
-            id=serial,
-            remote_fqid__isnull=True,
-        ).first()
-    except ValueError:
+    except (ValueError, ValidationError):
         return None
-    return clike if clike is not None and _matches_local_like_fqid(normalized, clike, request) else None
 
 
 # ----- Following (US 6.1) -----
