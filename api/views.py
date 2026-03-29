@@ -485,8 +485,13 @@ def stream(request):
         following=req_author,
     ).values_list("follower_id", flat=True)
     remote_entry_ids = _inbox_entry_ids_for_recipient(req_author)
+    unfollowed_ids = FollowRequest.objects.filter(
+        actor=req_author, status=FollowRequest.STATUS_UNFOLLOWED
+    ).values_list("object_id", flat=True)
     qs = Entry.objects.exclude(
         visibility=Entry.VISIBILITY_DELETED,
+    ).exclude(
+        author_id__in=unfollowed_ids,
     ).filter(
         Q(author__remote_fqid="", visibility=Entry.VISIBILITY_PUBLIC)
         | Q(author__remote_fqid="", visibility=Entry.VISIBILITY_UNLISTED, author_id__in=following_ids)
@@ -519,6 +524,12 @@ def _extract_author_serial_from_fqid(fqid):
     """
     stripped = _normalize_incoming_fqid(fqid)
     return stripped.rsplit("/", 1)[-1]
+
+
+def _extract_serial_from_fqid(fqid):
+    """Extract the last path segment (UUID) from a FQID."""
+    decoded = _normalize_incoming_fqid(fqid)
+    return decoded.rsplit("/", 1)[-1]
 
 
 def _resolve_local_author_from_fqid(fqid, request=None):
@@ -771,9 +782,14 @@ def following_detail(request, author_serial, foreign_author_id):
             actor=author, object=target,
             defaults={"status": FollowRequest.STATUS_PENDING},
         )
-        if not created and fr.status == FollowRequest.STATUS_DENIED:
+        if not created and fr.status in [FollowRequest.STATUS_DENIED, FollowRequest.STATUS_UNFOLLOWED]:
             fr.status = FollowRequest.STATUS_PENDING
             fr.save()
+
+        if target.is_remote:
+            from .remote import send_follow_to_remote_inbox
+            send_follow_to_remote_inbox(author, target, request)
+
         return JsonResponse({
             "type": "follow",
             "summary": f"{author.displayName} wants to follow {target.displayName}",
@@ -785,7 +801,7 @@ def following_detail(request, author_serial, foreign_author_id):
         if not _author_can_edit(request, author):
             return JsonResponse({"detail": "Authentication required."}, status=403)
         Follow.objects.filter(follower=author, following=target).delete()
-        FollowRequest.objects.filter(actor=author, object=target).delete()
+        FollowRequest.objects.filter(actor=author, object=target).update(status=FollowRequest.STATUS_UNFOLLOWED)
         return JsonResponse({"detail": "Unfollowed."}, status=200)
 
 
@@ -1560,12 +1576,12 @@ def liked_list(request, author_serial):
 
     api_base = request.build_absolute_uri("/api/").rstrip("/")
     return JsonResponse({
-        "type": "liked",
+        "type": "likes",
         "id": f"{api_base}/authors/{author_serial}/liked",
         "page_number": page_num,
         "size": size,
         "count": len(items),
-        "items": page_items,
+        "src": page_items,
     })
 
 
@@ -1591,12 +1607,6 @@ def liked_detail(request, author_serial, like_serial):
 
 
 # ----- FQID-based lookups -----
-
-
-def _extract_serial_from_fqid(fqid):
-    """Extract the last path segment (UUID) from a FQID."""
-    decoded = _normalize_incoming_fqid(fqid)
-    return decoded.rsplit("/", 1)[-1]
 
 
 @require_http_methods(["GET"])

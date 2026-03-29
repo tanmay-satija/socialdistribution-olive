@@ -238,7 +238,7 @@ def sync_remote_friend_posts(remote_author, request):
         entry_serial = entry_fqid.rstrip("/").rsplit("/", 1)[-1]
         try:
             entry_uuid = uuid_mod.UUID(entry_serial)
-        except:
+        except (ValueError, TypeError):
             entry_uuid = uuid_mod.uuid4()
         
         Entry.objects.get_or_create(
