@@ -51,7 +51,7 @@ This document describes the REST API for SocialDistribution, a distributed socia
 
 ### `GET /api/authors/`
 
-**When to use:** To retrieve a paginated list of all author profiles on the node. Use this when building an authors directory, public timeline, or when a client needs to discover authors.
+**When to use:** To retrieve a paginated list of all native author profiles hosted on this node. Use this when building an authors directory, public timeline, or when a client needs to discover authors native to this node.
 
 **How to use:** Send a GET request. Optionally include `page` and `size` query parameters for pagination.
 
@@ -1494,12 +1494,12 @@ Host: localhost:8000
 
 ```json
 {
-  "type": "likes",
+  "type": "liked",
   "id": "http://localhost:8000/api/authors/111/liked",
   "page_number": 1,
   "size": 10,
   "count": 3,
-  "src": [
+  "items": [
     {
       "type": "like",
       "author": {
