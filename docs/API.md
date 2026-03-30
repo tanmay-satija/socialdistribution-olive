@@ -1,8 +1,8 @@
 # SocialDistribution API Documentation
 
-**CMPUT 404 - Project Part 3 (Distributed)**
+**CMPUT 404 - Project Part 4 (Federation)**
 
-This document describes the REST API for SocialDistribution, a distributed social networking platform. It covers all endpoints implemented across Part 1 (Halfway Prototype), Part 2 (Centralized Prototype), and Part 3 (Distributed / Connected Nodes).
+This document describes the REST API for SocialDistribution, a distributed social networking platform. It covers all endpoints implemented across Part 1 (Halfway Prototype), Part 2 (Centralized Prototype), Part 3 (Distributed / Connected Nodes), and Part 4 (Federation with external teams).
 
 ---
 
@@ -10,7 +10,7 @@ This document describes the REST API for SocialDistribution, a distributed socia
 
 | Property | Value |
 |----------|-------|
-| **Base URL** | `http://localhost:8000` (local) / Heroku deployment URL (production) |
+| **Base URL** | `http://localhost:8000` (local) / `https://socialdist-3a179dac7e61.herokuapp.com` (production) |
 | **API Prefix** | `/api/` |
 | **Authentication** | **Session-based** (Django auth) for local users. **HTTP Basic Auth** for node-to-node communication (Part 3). Log in via `POST /login/`; log out via `POST /logout/` (web UI provides forms). |
 | **Content Type** | `application/json` for request/response bodies |
@@ -43,7 +43,8 @@ This document describes the REST API for SocialDistribution, a distributed socia
 22. [User Stories Covered (Part 1)](#user-stories-covered-part-1)
 23. [User Stories Covered (Part 2)](#user-stories-covered-part-2)
 24. [User Stories Covered (Part 3)](#user-stories-covered-part-3)
-25. [Validation: User Stories vs Code](#validation-user-stories-vs-code)
+25. [User Stories Covered (Part 4)](#user-stories-covered-part-4)
+26. [Validation: User Stories vs Code](#validation-user-stories-vs-code)
 
 ---
 
@@ -2190,6 +2191,34 @@ GET /api/authors/?page=4&size=40
 | US 8.9 | As a node admin, node-to-node connections use HTTP Basic Auth | `_make_request()` uses `auth=(username, password)`; no tokens |
 | US 8.10 | Disable node-to-node interfaces for bad connections | `Node.is_active` flag; admin panel toggle; blocks inbound auth + outbound requests |
 | US 8.16 | Remote API objects must be identified by their FQID | FQID resolution in inbox handlers; `remote_fqid` fields on models |
+
+---
+
+## User Stories Covered (Part 4)
+
+Part 4 extends Part 3 by federating with 3 external teams. All node-to-node communication uses HTTP Basic Auth. Connected nodes:
+
+| Team | Node URL |
+|------|----------|
+| Goldenrod | `https://project-goldenrod-14cd0545de04.herokuapp.com/api/` |
+| Slategrey | `https://socialdis-e38af8bf27a5.herokuapp.com/api/` |
+| Turquoise | `https://socialdistribution-swayam-efe67e3b995d.herokuapp.com/api/` |
+
+| ID | User Story | Status | Notes |
+|----|------------|--------|-------|
+| US 2.2 | Send new entries to remote followers | Done | Verified with Goldenrod |
+| US 2.3 | Re-send edited entries to remote followers | Done | `send_entry_to_followers()` called on PUT |
+| US 2.5 | Re-send deleted entries to remote followers | Done | `send_deleted_entry_to_followers()` called on DELETE |
+| US 5.2 | Push images to users on other nodes | Done | Base64 image entries distributed via same path |
+| US 6.2 | Follow remote authors across all 3 federated nodes | Done | Follow requests delivered to remote inboxes |
+| US 7.x | Likes/comments forwarded to remote entry author's inbox | Done | Re-broadcast to all remote followers |
+| US 8.4 | Connect to remote nodes via URL, username, password | Done | Admin panel `/admin-panel/nodes/` |
+| US 8.6 | Add nodes to share with | Done | 3 nodes added and active |
+| US 8.7 | Remove nodes and stop sharing | Done | Deactivate/delete via admin panel |
+| US 8.8 | Prevent nodes without valid credentials from connecting | Done | `NodeBasicAuthentication` in `api/authentication.py` |
+| US 8.9 | Node-to-node HTTP Basic Auth | Done | Outbound via `_make_request()`; inbound via `NodeBasicAuthentication` |
+| US 8.10 | Disable bad node connections | Done | `Node.is_active` flag; toggled from admin panel |
+| US 8.16 | All remote objects identified by FQID | Done | `remote_fqid` on all models; FQID resolution endpoints |
 
 ---
 

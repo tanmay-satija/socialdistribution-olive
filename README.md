@@ -10,10 +10,21 @@ Make a distributed social network!
 
 ## Part 4 Status (Federation)
 
-**Ready for Team-to-Team Coordination:**
-- **Federation Ready:** The node includes all required inbox, distribution, and authentication logic for Part 4.
-- **Node Management:** Use the `/admin-panel/` to add and test connections with other teams.
-- **Verification:** Both local and remote user stories (Follows, Likes, Comments, Entries) are verified working.
+**Federated with 3 external teams:**
+
+| Team | Node URL | Status |
+|------|----------|--------|
+| Goldenrod | `https://project-goldenrod-14cd0545de04.herokuapp.com/api/` | Active — syncing entries |
+| Slategrey | `https://socialdis-e38af8bf27a5.herokuapp.com/api/` | Active — inbox connected |
+| Turquoise | `https://socialdistribution-swayam-efe67e3b995d.herokuapp.com/api/` | Active — inbox connected |
+
+**Implemented for Part 4:**
+- **Node-to-Node Auth (US 8.8, 8.9):** All inbound requests from remote nodes authenticated via HTTP Basic Auth. Each connected node has separate inbound and outbound credentials managed through the admin panel.
+- **Remote Following (US 6.2):** Local authors can follow remote authors across all 3 federated nodes. Follow requests are delivered to remote inboxes. Remote authors are browsable via the Remote Authors page.
+- **Entry Federation (US 2.2, 2.3, 2.5):** Public and unlisted entries are pushed to remote followers' inboxes on creation, edit, and deletion. Friends-only entries are sent to mutual followers only.
+- **Likes & Comments Federation (US 7.x):** Likes and comments on remote entries are forwarded to the entry author's inbox. Likes and comments received on local entries are re-broadcast to all remote followers.
+- **Image Distribution (US 5.2):** Base64-encoded image entries are distributed to remote followers alongside text entries.
+- **Node Management (US 8.4, 8.6, 8.7, 8.10):** Nodes can be added, edited, tested, deactivated, and removed via the admin panel at `/admin-panel/nodes/`. Deactivating a node immediately blocks all inbound and outbound communication.
 
 ## Part 3 Status (Distributed / Connected Nodes)
 
@@ -48,13 +59,13 @@ Make a distributed social network!
 
 ## API Documentation
 
-- **[Full API Documentation](docs/API.md)** — REST API reference covering Parts 1–3 with when/how/why, request/response examples, authentication details, and JSON field descriptions for all endpoints.
+- **[Full API Documentation](docs/API.md)** — REST API reference covering Parts 1–4 with when/how/why, request/response examples, authentication details, and JSON field descriptions for all endpoints.
 
 ### Service Information (for HTTP clients)
 
 | Property | Value |
 |----------|-------|
-| **Service address** | `http://localhost:8000` (local) / Heroku deployment URL (production) |
+| **Service address** | `http://localhost:8000` (local) / `https://socialdist-3a179dac7e61.herokuapp.com` (production) |
 | **API prefix** | `/api/` |
 | **Authentication (local users)** | Session-based (cookies). Log in via `POST /login/` or the web UI at `/login/`. Log out via `POST /logout/`. For programmatic access, HTTP Basic Auth against Django user accounts also works (e.g. `curl -u username:password`). |
 | **Authentication (remote nodes)** | HTTP Basic Auth with credentials registered in the Node admin panel. See [Node-to-Node Authentication](docs/API.md#node-to-node-authentication). |
