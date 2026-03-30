@@ -14,9 +14,9 @@ Make a distributed social network!
 
 | Team | Node URL | Status |
 |------|----------|--------|
-| Goldenrod | `https://project-goldenrod-14cd0545de04.herokuapp.com/api/` | Active — syncing entries |
-| Slategrey | `https://socialdis-e38af8bf27a5.herokuapp.com/api/` | Active — inbox connected |
-| Turquoise | `https://socialdistribution-swayam-efe67e3b995d.herokuapp.com/api/` | Active — inbox connected |
+| Goldenrod | `https://project-goldenrod-14cd0545de04.herokuapp.com` |
+| Slategrey | `https://socialdis-e38af8bf27a5.herokuapp.com/` | 
+| Turquoise | `https://socialdistribution-swayam-efe67e3b995d.herokuapp.com/` | 
 
 **Implemented for Part 4:**
 - **Node-to-Node Auth (US 8.8, 8.9):** All inbound requests from remote nodes authenticated via HTTP Basic Auth. Each connected node has separate inbound and outbound credentials managed through the admin panel.
