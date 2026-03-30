@@ -14,7 +14,7 @@ Make a distributed social network!
 
 | Team | Node URL | Status |
 |------|----------|--------|
-| Goldenrod | `https://project-goldenrod-14cd0545de04.herokuapp.com` |
+| Goldenrod | `https://project-goldenrod-14cd0545de04.herokuapp.com/` |
 | Slategrey | `https://socialdis-e38af8bf27a5.herokuapp.com/` | 
 | Turquoise | `https://socialdistribution-swayam-efe67e3b995d.herokuapp.com/` | 
 
