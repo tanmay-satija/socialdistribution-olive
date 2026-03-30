@@ -4,7 +4,7 @@ API URL configuration for SocialDistribution.
 Matches the API spec structure. Implement views in api/views.py.
 """
 
-from django.urls import path
+from django.urls import path, re_path
 
 from . import views
 
@@ -40,7 +40,7 @@ urlpatterns = [
     # Follow requests
     path("authors/<str:author_serial>/follow_requests/", views.follow_requests_list),
     # Inbox
-    path("authors/<str:author_serial>/inbox/", views.inbox_post),
+    re_path(r"^authors/(?P<author_serial>[^/]+)/inbox/?$", views.inbox_post),
     # Entries by author
     path(
         "authors/<str:author_serial>/entries/",
