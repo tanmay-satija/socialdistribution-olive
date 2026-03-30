@@ -804,7 +804,7 @@ def following_detail(request, author_serial, foreign_author_id):
         if not _author_can_edit(request, author):
             return JsonResponse({"detail": "Authentication required."}, status=403)
         Follow.objects.filter(follower=author, following=target).delete()
-        FollowRequest.objects.filter(actor=author, object=target).update(status=FollowRequest.STATUS_UNFOLLOWED)
+        FollowRequest.objects.filter(actor=author, object=target).delete()
         return JsonResponse({"detail": "Unfollowed."}, status=200)
 
 
@@ -1579,12 +1579,12 @@ def liked_list(request, author_serial):
 
     api_base = request.build_absolute_uri("/api/").rstrip("/")
     return JsonResponse({
-        "type": "likes",
+        "type": "liked",
         "id": f"{api_base}/authors/{author_serial}/liked",
         "page_number": page_num,
         "size": size,
         "count": len(items),
-        "src": page_items,
+        "items": page_items,
     })
 
 
