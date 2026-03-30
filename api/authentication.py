@@ -57,13 +57,12 @@ class NodeBasicAuthentication(BaseAuthentication):
         except (ValueError, UnicodeDecodeError):
             return None
 
-        try:
-            node = Node.objects.get(
-                our_username=username,
-                our_password=password,
-                is_active=True,
-            )
-        except Node.DoesNotExist:
+        node = Node.objects.filter(
+            our_username=username,
+            our_password=password,
+            is_active=True,
+        ).first()
+        if node is None:
             return None
 
         return (_NodeUser(node), node)
