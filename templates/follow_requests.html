@@ -1,72 +1,76 @@
 {% extends "base.html" %}
 {% block title %}Follow Requests{% endblock %}
 {% block content %}
-<div class="follow-requests-page">
-    <h2>Follow Requests</h2>
+<div class="panel">
+    <h2 class="panel__title">Follow Requests</h2>
     {% if pending_requests %}
-    <ul class="follow-requests-list">
+    <ul class="follow-list">
         {% for fr in pending_requests %}
-        <li class="follow-request-card">
-            <div class="follow-request-info">
-                <a href="{% url 'web_profile' author_serial=fr.actor.id %}" class="follow-request-author">
-                    {% if fr.actor.profileImage %}
-                    <img src="{{ fr.actor.profileImage }}" alt="" class="follow-request-avatar">
-                    {% else %}
-                    <div class="follow-request-avatar-placeholder"></div>
-                    {% endif %}
-                    <span class="follow-request-name">{{ fr.actor.displayName|default:fr.actor.id }}</span>
+        <li class="follow-item">
+            <div class="follow-item__info">
+                <a href="{% url 'web_profile' author_serial=fr.actor.id %}" class="follow-item__author">
+                    <div class="avatar avatar--md" data-name="{{ fr.actor.displayName|default:fr.actor.id }}">
+                        {% if fr.actor.profileImage %}
+                        <img src="{{ fr.actor.profileImage }}" alt="" class="avatar__img">
+                        {% endif %}
+                    </div>
+                    <span class="follow-item__name">{{ fr.actor.displayName|default:fr.actor.id }}</span>
                 </a>
-                <span class="follow-request-date">{{ fr.created|date:"Y-m-d H:i" }}</span>
+                <span class="follow-item__date">{{ fr.created|date:"Y-m-d H:i" }}</span>
             </div>
-            <div class="follow-request-actions">
+            <div class="follow-item__actions">
                 <form method="post" action="{% url 'web_follow_requests' %}" class="inline-form">
                     {% csrf_token %}
                     <input type="hidden" name="actor_id" value="{{ fr.actor.id }}">
                     <input type="hidden" name="decision" value="approve">
-                    <button type="submit" class="btn btn-approve">Approve</button>
+                    <button type="submit" class="btn btn--sm btn--success">Approve</button>
                 </form>
                 <form method="post" action="{% url 'web_follow_requests' %}" class="inline-form">
                     {% csrf_token %}
                     <input type="hidden" name="actor_id" value="{{ fr.actor.id }}">
                     <input type="hidden" name="decision" value="deny">
-                    <button type="submit" class="btn btn-deny">Deny</button>
+                    <button type="submit" class="btn btn--sm btn--danger">Deny</button>
                 </form>
             </div>
         </li>
         {% endfor %}
     </ul>
     {% else %}
-    <p class="follow-empty">No pending follow requests.</p>
+    <div class="empty-state">
+        <div class="empty-state__icon">&#128077;</div>
+        <p class="empty-state__title">No pending follow requests</p>
+        <p class="empty-state__text">You're all caught up!</p>
+    </div>
     {% endif %}
 </div>
 
 {% if suggested_authors %}
 <aside class="suggested-panel">
     <h3>People you might want to follow</h3>
-    <ul class="suggested-list">
+    <ul class="follow-list">
         {% for author in suggested_authors %}
-        <li class="suggested-item">
-            <a href="{% url 'web_profile' author_serial=author.id %}" class="suggested-author">
-                {% if author.profileImage %}
-                <img src="{{ author.profileImage }}" alt="" class="suggested-avatar">
-                {% else %}
-                <span class="suggested-avatar-placeholder"></span>
-                {% endif %}
-                <span class="suggested-name">{{ author.displayName|default:author.id }}</span>
+        <li class="follow-item">
+            <a href="{% url 'web_profile' author_serial=author.id %}" class="follow-item__author">
+                <div class="avatar avatar--md" data-name="{{ author.displayName|default:author.id }}">
+                    {% if author.profileImage %}
+                    <img src="{{ author.profileImage }}" alt="" class="avatar__img">
+                    {% endif %}
+                </div>
+                <span class="follow-item__name">{{ author.displayName|default:author.id }}</span>
             </a>
             {% if author.has_pending_request %}
             <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="inline-form">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="cancel_request">
                 <input type="hidden" name="next" value="{% url 'web_follow_requests' %}">
-                <button type="submit" class="btn btn-small btn-requested">Requested</button>
+                <button type="submit" class="btn btn--sm btn--requested">Requested</button>
             </form>
             {% else %}
             <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="inline-form">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="follow">
                 <input type="hidden" name="next" value="{% url 'web_follow_requests' %}">
-                <button type="submit" class="btn btn-small btn-follow">Follow</button>
+                <button type="submit" class="btn btn--sm btn--follow">Follow</button>
             </form>
             {% endif %}
         </li>

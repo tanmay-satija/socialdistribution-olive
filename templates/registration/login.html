@@ -1,23 +1,30 @@
 {% extends "base.html" %}
 {% block title %}Login{% endblock %}
 {% block content %}
-<h2>Login</h2>
-{% if form.errors %}
-<p class="error">Invalid username or password. If you recently signed up, your account may still be awaiting admin approval.</p>
-{% endif %}
-<form method="post" action="{% url 'login' %}">
-    {% csrf_token %}
-    <p>
-        <label for="id_username">Username</label>
-        <input type="text" name="username" id="id_username" required autofocus>
+<div class="panel auth-form">
+    <h2 class="auth-form__title">Login</h2>
+    {% if form.errors %}
+    <div class="messages">
+        <p class="error">Invalid username or password. If you recently signed up, your account may still be awaiting admin approval.</p>
+    </div>
+    {% endif %}
+    <form method="post" action="{% url 'login' %}">
+        {% csrf_token %}
+        <div class="form-group">
+            <label for="id_username">Username</label>
+            <input type="text" name="username" id="id_username" required autofocus>
+        </div>
+        <div class="form-group">
+            <label for="id_password">Password</label>
+            <input type="password" name="password" id="id_password" required>
+        </div>
+        <button type="submit" class="btn">Login</button>
+        <input type="hidden" name="next" value="{{ next }}">
+    </form>
+    <p class="auth-form__footer">
+        Don't have an account? <a href="{% url 'signup' %}">Sign up</a>
+        &middot;
+        <a href="{% url 'home' %}">Back to home</a>
     </p>
-    <p>
-        <label for="id_password">Password</label>
-        <input type="password" name="password" id="id_password" required>
-    </p>
-    <button type="submit">Login</button>
-    <input type="hidden" name="next" value="{{ next }}">
-</form>
-<p>Don't have an account? <a href="{% url 'signup' %}">Sign up</a></p>
-<p><a href="{% url 'home' %}">Back to home</a></p>
+</div>
 {% endblock %}

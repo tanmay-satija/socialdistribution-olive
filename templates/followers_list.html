@@ -1,43 +1,43 @@
 {% extends "base.html" %}
 {% block title %}Followers – {{ profile_author.displayName|default:profile_author.id }}{% endblock %}
 {% block content %}
-<div class="follow-page">
-    <h2>
+<div class="panel">
+    <h2 class="panel__title">
         <a href="{% url 'web_profile' author_serial=profile_author.id %}">{{ profile_author.displayName|default:profile_author.id }}</a>'s
         followers
     </h2>
     {% if follower_authors %}
     <ul class="follow-list">
         {% for author in follower_authors %}
-        <li class="follow-list-item">
-            <a href="{% url 'web_profile' author_serial=author.id %}" class="follow-list-author">
-                {% if author.profileImage %}
-                <img src="{{ author.profileImage }}" alt="" class="follow-list-avatar">
-                {% else %}
-                <div class="follow-list-avatar-placeholder"></div>
-                {% endif %}
-                <span class="follow-list-name">{{ author.displayName|default:author.id }}</span>
+        <li class="follow-item">
+            <a href="{% url 'web_profile' author_serial=author.id %}" class="follow-item__author">
+                <div class="avatar avatar--md" data-name="{{ author.displayName|default:author.id }}">
+                    {% if author.profileImage %}
+                    <img src="{{ author.profileImage }}" alt="" class="avatar__img">
+                    {% endif %}
+                </div>
+                <span class="follow-item__name">{{ author.displayName|default:author.id }}</span>
             </a>
             {% if author.is_friend_of_profile %}
-            <span class="friends-badge">Friends</span>
+            <span class="badge badge--friends">Friends</span>
             {% endif %}
             {% if is_own and author.is_friend_of_profile %}
-            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-list-action">
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-item__actions">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="unfollow">
                 <input type="hidden" name="next" value="{% url 'web_followers_list' author_serial=profile_author.id %}">
-                <button type="submit" class="btn btn-small btn-unfriend"
+                <button type="submit" class="btn btn--sm btn--unfriend"
                         onclick="return confirm('Unfriend {{ author.displayName|default:author.id }}?\n\nThis will unfollow them and end your friendship.')">Unfriend</button>
             </form>
             {% elif is_own and not author.is_friend_of_profile %}
                 {% if author.viewer_pending %}
-                <span class="btn btn-small btn-requested">Requested</span>
+                <span class="btn btn--sm btn--requested">Requested</span>
                 {% else %}
-                <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-list-action">
+                <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-item__actions">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="follow">
                     <input type="hidden" name="next" value="{% url 'web_followers_list' author_serial=profile_author.id %}">
-                    <button type="submit" class="btn btn-small btn-follow">Follow back</button>
+                    <button type="submit" class="btn btn--sm btn--follow">Follow back</button>
                 </form>
                 {% endif %}
             {% endif %}
@@ -45,7 +45,9 @@
         {% endfor %}
     </ul>
     {% else %}
-    <p class="follow-empty">No followers yet.</p>
+    <div class="empty-state">
+        <p class="empty-state__title">No followers yet</p>
+    </div>
     {% endif %}
 </div>
 {% endblock %}

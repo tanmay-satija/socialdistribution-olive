@@ -1,7 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Entry not available{% endblock %}
 {% block content %}
-<h2>Entry not available</h2>
-<p>This entry is not publicly available. It may be friends-only or deleted.</p>
-<p><a href="{% url 'web_profile' author_serial=profile_author.id %}">← Back to {{ profile_author.displayName|default:"author" }}'s profile</a></p>
+<div class="panel">
+    <div class="empty-state">
+        <div class="empty-state__icon">&#128274;</div>
+        <h2 class="empty-state__title">Entry not available</h2>
+        <p class="empty-state__text">This entry is not publicly available. It may be friends-only or deleted.</p>
+        <a href="{% url 'web_profile' author_serial=profile_author.id %}" class="btn btn--secondary">&larr; Back to {{ profile_author.displayName|default:"author" }}'s profile</a>
+    </div>
+</div>
 {% endblock %}

@@ -1,31 +1,31 @@
 {% extends "base.html" %}
 {% block title %}Friends – {{ profile_author.displayName|default:profile_author.id }}{% endblock %}
 {% block content %}
-<div class="follow-page">
-    <h2>
+<div class="panel">
+    <h2 class="panel__title">
         <a href="{% url 'web_profile' author_serial=profile_author.id %}">{{ profile_author.displayName|default:profile_author.id }}</a>'s
         friends
     </h2>
-    <p class="friends-list-subtitle">Friends are authors who mutually follow each other. Unfriending removes your follow, so they can no longer see your friends-only entries.</p>
+    <p class="panel__subtitle">Friends are authors who mutually follow each other. Unfriending removes your follow, so they can no longer see your friends-only entries.</p>
     {% if friends %}
     <ul class="follow-list">
         {% for friend in friends %}
-        <li class="follow-list-item">
-            <a href="{% url 'web_profile' author_serial=friend.id %}" class="follow-list-author">
-                {% if friend.profileImage %}
-                <img src="{{ friend.profileImage }}" alt="" class="follow-list-avatar">
-                {% else %}
-                <div class="follow-list-avatar-placeholder"></div>
-                {% endif %}
-                <span class="follow-list-name">{{ friend.displayName|default:friend.id }}</span>
+        <li class="follow-item">
+            <a href="{% url 'web_profile' author_serial=friend.id %}" class="follow-item__author">
+                <div class="avatar avatar--md" data-name="{{ friend.displayName|default:friend.id }}">
+                    {% if friend.profileImage %}
+                    <img src="{{ friend.profileImage }}" alt="" class="avatar__img">
+                    {% endif %}
+                </div>
+                <span class="follow-item__name">{{ friend.displayName|default:friend.id }}</span>
             </a>
-            <span class="friends-badge">Friends</span>
+            <span class="badge badge--friends">Friends</span>
             {% if is_own %}
-            <form method="post" action="{% url 'web_follow_toggle' author_serial=friend.id %}" class="follow-list-action">
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=friend.id %}" class="follow-item__actions">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="unfollow">
                 <input type="hidden" name="next" value="{% url 'web_friends_list' author_serial=profile_author.id %}">
-                <button type="submit" class="btn btn-small btn-unfriend"
+                <button type="submit" class="btn btn--sm btn--unfriend"
                         onclick="return confirm('Unfriend {{ friend.displayName|default:friend.id }}?\n\nThis will unfollow them and end your friendship. They will no longer be able to see your friends-only entries, and you will no longer see theirs.')">Unfriend</button>
             </form>
             {% endif %}
@@ -33,7 +33,10 @@
         {% endfor %}
     </ul>
     {% else %}
-    <p class="follow-empty">No friends yet. Friends are formed when two authors mutually follow each other.</p>
+    <div class="empty-state">
+        <p class="empty-state__title">No friends yet</p>
+        <p class="empty-state__text">Friends are formed when two authors mutually follow each other.</p>
+    </div>
     {% endif %}
 </div>
 {% endblock %}

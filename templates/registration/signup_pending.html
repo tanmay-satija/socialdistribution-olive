@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Sign-up Pending{% endblock %}
 {% block content %}
-<section class="home-panel">
-    <h2>Account created — awaiting approval</h2>
-    <p>Your account has been created, but a node administrator must approve it before you can log in.</p>
-    <p>Please check back later or contact your node admin.</p>
-    <div class="home-actions">
+<div class="panel auth-form">
+    <div class="empty-state">
+        <div class="empty-state__icon">&#9203;</div>
+        <h2 class="empty-state__title">Account created &mdash; awaiting approval</h2>
+        <p class="empty-state__text">Your account has been created, but a node administrator must approve it before you can log in. Please check back later or contact your node admin.</p>
         <a href="{% url 'login' %}" class="btn">Go to Login</a>
     </div>
-</section>
+</div>
 {% endblock %}

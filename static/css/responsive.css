@@ -1,0 +1,155 @@
+/* Responsive breakpoints */
+
+@media (max-width: 1024px) {
+  .content {
+    padding: var(--space-6) var(--space-5);
+  }
+}
+
+@media (max-width: 768px) {
+  .nav-toggle {
+    display: flex;
+  }
+
+  .sidebar {
+    transform: translateX(-100%);
+  }
+
+  .sidebar--open {
+    transform: translateX(0);
+  }
+
+  .layout__main {
+    margin-left: 0;
+  }
+
+  .content {
+    padding: var(--space-8) var(--space-4) var(--space-6);
+  }
+
+  .profile-hero {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+
+  .profile-hero__stats {
+    justify-content: center;
+  }
+
+  .profile-hero__actions {
+    justify-content: center;
+  }
+
+  .card__header {
+    flex-direction: column;
+  }
+
+  .card__actions {
+    margin-left: 0;
+  }
+
+  .follow-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .follow-item__actions {
+    width: 100%;
+  }
+
+  .follow-item__actions .btn,
+  .follow-item__actions button {
+    flex: 1;
+  }
+
+  .share-bar {
+    grid-template-columns: 1fr;
+  }
+
+  .stream__header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .home-hero__actions {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .home-hero__actions .btn {
+    width: 100%;
+    max-width: 280px;
+  }
+
+  .admin-stats {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  }
+
+  .admin-table {
+    font-size: var(--font-size-xs);
+  }
+
+  .admin-table th,
+  .admin-table td {
+    padding: var(--space-2);
+  }
+
+  .entry-detail__nav {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .auth-form {
+    margin: var(--space-6) auto;
+    padding: 0 var(--space-2);
+  }
+}
+
+@media (max-width: 480px) {
+  .content {
+    padding: var(--space-6) var(--space-3) var(--space-5);
+  }
+
+  .panel {
+    padding: var(--space-4);
+  }
+
+  .card {
+    padding: var(--space-4);
+  }
+
+  .admin-panel {
+    padding: var(--space-4);
+  }
+
+  h2 {
+    font-size: var(--font-size-xl);
+  }
+
+  .toast-container {
+    top: auto;
+    bottom: var(--space-4);
+    right: var(--space-3);
+    left: var(--space-3);
+    max-width: none;
+  }
+
+  .pagination {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .toast--dismissing {
+    animation: none;
+    transform: none;
+    opacity: 1;
+  }
+
+  .toast-progress {
+    display: none;
+  }
+}

@@ -2,79 +2,98 @@
 {% load entry_filters %}
 {% block title %}My Feed{% endblock %}
 {% block content %}
-<div class="timeline">
-    <div class="timeline-header">
-        <h2>My Feed</h2>
+<div class="panel">
+    <div class="stream__header">
+        <div>
+            <h2 class="panel__title">My Feed</h2>
+            <p class="panel__subtitle">Public entries, unlisted from authors you follow, and friends-only from your friends.</p>
+        </div>
         {% if my_author %}
         <a href="{% url 'web_entry_create' author_serial=my_author.id %}" class="btn">New entry</a>
         {% endif %}
     </div>
-    <p class="timeline-subtitle">Public entries from everyone on this node, plus unlisted entries from authors you follow, friends-only entries from your friends, and entries from remote authors you follow</p>
-
 
     {% for entry in entries %}
-    <article class="timeline-entry">
-        <div class="timeline-entry-header">
-            <h3><a href="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a></h3>
+    <article class="card">
+        <div class="card__header">
+            <div class="card__author">
+                <div class="avatar avatar--md" data-name="{{ entry.author.displayName|default:entry.author.id }}">
+                    {% if entry.author.profileImage %}
+                    <img src="{{ entry.author.profileImage }}" alt="" class="avatar__img">
+                    {% endif %}
+                </div>
+                <div class="card__author-info">
+                    <a href="{% url 'web_profile' author_serial=entry.author.id %}" class="card__author-name">{{ entry.author.displayName|default:entry.author.id }}</a>
+                    <div class="card__meta">
+                        <time data-timestamp="{{ entry.published|date:'c' }}" data-timestamp-full="{{ entry.published|date:'Y-m-d H:i' }}">{{ entry.published|date:"Y-m-d H:i" }}</time>
+                        {% if entry.visibility == "FRIENDS" %}
+                        <span class="card__meta-sep"></span>
+                        <span class="badge badge--friends">Friends</span>
+                        {% endif %}
+                        <span class="card__meta-sep"></span>
+                        <span>{{ entry.likes_count }} like{{ entry.likes_count|pluralize }}</span>
+                    </div>
+                </div>
+            </div>
             {% if entry.visibility == "FRIENDS" %}
-            <form method="post" action="{% url 'web_follow_toggle' author_serial=entry.author.id %}" class="stream-unfollow-form">
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=entry.author.id %}" class="inline-form">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="unfollow">
                 <input type="hidden" name="next" value="/stream/">
-                <button type="submit" class="btn btn-small btn-unfriend"
+                <button type="submit" class="btn btn--sm btn--unfriend"
                         onclick="return confirm('Unfriend {{ entry.author.displayName|default:entry.author.id }}?\n\nThis will unfollow them and end your friendship. You will no longer see their friends-only entries.')">Unfriend</button>
             </form>
             {% else %}
-            <form method="post" action="{% url 'web_follow_toggle' author_serial=entry.author.id %}" class="stream-unfollow-form">
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=entry.author.id %}" class="inline-form">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="unfollow">
                 <input type="hidden" name="next" value="/stream/">
-                <button type="submit" class="btn btn-small btn-unfollow">Unfollow</button>
+                <button type="submit" class="btn btn--sm btn--unfollow">Unfollow</button>
             </form>
             {% endif %}
         </div>
-        <p class="meta">
-            by <a href="{% url 'web_profile' author_serial=entry.author.id %}">{{ entry.author.displayName|default:entry.author.id }}</a>
-            · {{ entry.published|date:"Y-m-d H:i" }}
-            {% if entry.visibility == "FRIENDS" %}· <span class="badge badge-friends">Friends</span>{% endif %}
-            · <span class="likes-count">{{ entry.likes_count }} like{{ entry.likes_count|pluralize }}</span>
-        </p>
+
+        <h3 class="card__title"><a href="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a></h3>
+
         {% if entry.description %}
-        <p class="timeline-description">{{ entry.description }}</p>
+        <p class="card__description">{{ entry.description }}</p>
         {% endif %}
+
         {% if entry.is_image %}
-        <figure>
+        <div class="card__image">
             <img src="/api/authors/{{ entry.author.id }}/entries/{{ entry.id }}/image/" alt="{{ entry.description|default:entry.title }}">
-        </figure>
+        </div>
         {% elif entry.contentType == "text/markdown" %}
-        <div class="entry-content markdown">{{ entry.content|truncatewords:50|markdown_to_html }}</div>
+        <div class="card__content card__content--markdown">{{ entry.content|truncatewords:50|markdown_to_html }}</div>
         {% else %}
-        <div class="entry-content">{{ entry.content|truncatewords:50|linebreaks }}</div>
+        <div class="card__content card__content--plain">{{ entry.content|truncatewords:50|linebreaks }}</div>
         {% endif %}
     </article>
     {% empty %}
-    <p class="timeline-empty">
-        {% if not remote_entries %}
-        No stream entries available yet.
-        {% if my_author %}
-        You can <a href="{% url 'web_entry_create' author_serial=my_author.id %}">create your own entry</a>
-        or <a href="{% url 'web_remote_authors' %}">browse remote authors</a> to follow.
-        {% endif %}
-        {% endif %}
-    </p>
+    <div class="empty-state">
+        <div class="empty-state__icon">&#128240;</div>
+        <p class="empty-state__title">No entries in your feed yet</p>
+        <p class="empty-state__text">
+            {% if my_author %}
+            <a href="{% url 'web_entry_create' author_serial=my_author.id %}">Create your own entry</a>
+            or <a href="{% url 'web_remote_authors' %}">browse remote authors</a> to follow.
+            {% else %}
+            Start by following some authors.
+            {% endif %}
+        </p>
+    </div>
     {% endfor %}
 
     {% if paginator.num_pages > 1 %}
-    <div class="pagination">
+    <nav class="pagination" aria-label="Feed pages">
         {% if page_obj.has_previous %}
-        <a href="?page={{ page_obj.previous_page_number }}" class="btn btn-small">&laquo; Prev</a>
+        <a href="?page={{ page_obj.previous_page_number }}" class="btn btn--sm btn--secondary">&laquo; Prev</a>
         {% endif %}
-        <span class="pagination-info">Page {{ page_obj.number }} of {{ paginator.num_pages }}</span>
+        <span class="pagination__info">Page {{ page_obj.number }} of {{ paginator.num_pages }}</span>
         {% if page_obj.has_next %}
-        <a href="?page={{ page_obj.next_page_number }}" class="btn btn-small">Next &raquo;</a>
+        <a href="?page={{ page_obj.next_page_number }}" class="btn btn--sm btn--secondary">Next &raquo;</a>
         {% endif %}
-    </div>
+    </nav>
     {% endif %}
 </div>
-
 {% endblock %}

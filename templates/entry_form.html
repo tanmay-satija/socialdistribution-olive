@@ -1,129 +1,132 @@
 {% extends "base.html" %}
 {% block title %}{% if is_edit %}Edit entry{% else %}New entry{% endif %}{% endblock %}
 {% block content %}
-<h2>{% if is_edit %}Edit entry{% else %}New entry{% endif %}</h2>
-<form method="post" id="entry-form">
-    {% csrf_token %}
-    <p>
-        <label for="title">Title</label>
-        <input type="text" name="title" id="title" value="{{ entry.title|default:'' }}" maxlength="255" required>
-    </p>
-    <p>
-        <label for="description">Description (brief)</label>
-        <input type="text" name="description" id="description" value="{{ entry.description|default:'' }}" maxlength="255">
-    </p>
-    <p>
-        <label for="content_type">Content type</label>
-        <select name="content_type" id="content_type">
-            <option value="text/plain" {% if entry and entry.contentType == "text/plain" or not entry %}selected{% endif %}>Plain text</option>
-            <option value="text/markdown" {% if entry and entry.contentType == "text/markdown" %}selected{% endif %}>CommonMark</option>
-            <option value="image/png;base64" {% if entry and entry.contentType == "image/png;base64" %}selected{% endif %}>Image (PNG, base64)</option>
-            <option value="image/jpeg;base64" {% if entry and entry.contentType == "image/jpeg;base64" %}selected{% endif %}>Image (JPEG, base64)</option>
-        </select>
-    </p>
-    <p id="content-wrap">
-        <label for="content">Content</label>
-        <textarea name="content" id="content" rows="8" cols="60">{{ entry.content|default:'' }}</textarea>
-        <span class="hint" id="hint-image">For images: paste base64 data (e.g. from a data URL) or use the file input below.</span>
-        <span class="markdown-help" id="hint-markdown" style="display:none;">
-            <strong>CommonMark tips:</strong>
-            Link to an image: <code>![alt text](https://example.com/photo.jpg)</code>
-            &middot; Bold: <code>**bold**</code>
-            &middot; Italic: <code>*italic*</code>
-            &middot; Link: <code>[text](url)</code>
-            &middot; Heading: <code># Heading</code>
-        </span>
-    </p>
-    <div id="preview-wrap" style="display:none;">
-        <button type="button" id="preview-btn" class="btn btn-small preview-toggle">Show preview</button>
-        <div id="markdown-preview" class="markdown-preview" style="display:none;"></div>
-    </div>
-    <p id="file-wrap" style="display: none;">
-        <label for="image_file">Image file</label>
-        <input type="file" id="image_file" accept="image/png,image/jpeg">
-    </p>
-    <p>
-        <label for="visibility">Visibility</label>
-        <select name="visibility" id="visibility">
-            <option value="PUBLIC" {% if entry.visibility == "PUBLIC" or not entry %}selected{% endif %}>Public</option>
-            <option value="UNLISTED" {% if entry.visibility == "UNLISTED" %}selected{% endif %}>Unlisted – followers see in stream, anyone with link can view</option>
-            <option value="FRIENDS" {% if entry.visibility == "FRIENDS" %}selected{% endif %}>Friends only</option>
-        </select>
-    </p>
-    <button type="submit">{% if is_edit %}Save{% else %}Create{% endif %}</button>
-</form>
-    <p><a href="{% url 'web_profile' author_serial=profile_author.id %}">Cancel</a></p>
+<div class="panel entry-form">
+    <h2 class="panel__title">{% if is_edit %}Edit entry{% else %}New entry{% endif %}</h2>
+    <form method="post" id="entry-form">
+        {% csrf_token %}
+        <div class="form-group">
+            <label for="title">Title</label>
+            <input type="text" name="title" id="title" value="{{ entry.title|default:'' }}" maxlength="255" required>
+        </div>
+        <div class="form-group">
+            <label for="description">Description (brief)</label>
+            <input type="text" name="description" id="description" value="{{ entry.description|default:'' }}" maxlength="255">
+        </div>
+        <div class="form-group">
+            <label for="content_type">Content type</label>
+            <select name="content_type" id="content_type">
+                <option value="text/plain" {% if entry and entry.contentType == "text/plain" or not entry %}selected{% endif %}>Plain text</option>
+                <option value="text/markdown" {% if entry and entry.contentType == "text/markdown" %}selected{% endif %}>CommonMark</option>
+                <option value="image/png;base64" {% if entry and entry.contentType == "image/png;base64" %}selected{% endif %}>Image (PNG, base64)</option>
+                <option value="image/jpeg;base64" {% if entry and entry.contentType == "image/jpeg;base64" %}selected{% endif %}>Image (JPEG, base64)</option>
+            </select>
+        </div>
+        <div class="form-group" id="content-wrap">
+            <label for="content">Content</label>
+            <textarea name="content" id="content" rows="8">{{ entry.content|default:'' }}</textarea>
+            <span class="hint" id="hint-image">For images: paste base64 data (e.g. from a data URL) or use the file input below.</span>
+            <span class="markdown-help is-hidden" id="hint-markdown">
+                <strong>CommonMark tips:</strong>
+                Link to an image: <code>![alt text](https://example.com/photo.jpg)</code>
+                &middot; Bold: <code>**bold**</code>
+                &middot; Italic: <code>*italic*</code>
+                &middot; Link: <code>[text](url)</code>
+                &middot; Heading: <code># Heading</code>
+            </span>
+        </div>
+        <div class="form-group is-hidden" id="preview-wrap">
+            <button type="button" id="preview-btn" class="btn btn--sm btn--secondary entry-form__preview-toggle">Show preview</button>
+            <div id="markdown-preview" class="markdown-preview is-hidden"></div>
+        </div>
+        <div class="form-group is-hidden" id="file-wrap">
+            <label for="image_file">Image file</label>
+            <input type="file" id="image_file" accept="image/png,image/jpeg">
+        </div>
+        <div class="form-group">
+            <label for="visibility">Visibility</label>
+            <select name="visibility" id="visibility">
+                <option value="PUBLIC" {% if entry.visibility == "PUBLIC" or not entry %}selected{% endif %}>Public</option>
+                <option value="UNLISTED" {% if entry.visibility == "UNLISTED" %}selected{% endif %}>Unlisted &ndash; followers see in stream, anyone with link can view</option>
+                <option value="FRIENDS" {% if entry.visibility == "FRIENDS" %}selected{% endif %}>Friends only</option>
+            </select>
+        </div>
+        <div class="form-actions">
+            <button type="submit" class="btn">{% if is_edit %}Save{% else %}Create{% endif %}</button>
+            <a href="{% url 'web_profile' author_serial=profile_author.id %}" class="btn btn--secondary">Cancel</a>
+        </div>
+    </form>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
 <script>
-(function() {
-    var sel = document.getElementById('content_type');
-    var fileWrap = document.getElementById('file-wrap');
-    var contentWrap = document.getElementById('content-wrap');
-    var content = document.getElementById('content');
-    var fileInput = document.getElementById('image_file');
-    var previewWrap = document.getElementById('preview-wrap');
-    var previewBtn = document.getElementById('preview-btn');
-    var previewDiv = document.getElementById('markdown-preview');
-    var hintImage = document.getElementById('hint-image');
-    var hintMarkdown = document.getElementById('hint-markdown');
+(function () {
+    var sel = document.getElementById("content_type");
+    var fileWrap = document.getElementById("file-wrap");
+    var content = document.getElementById("content");
+    var fileInput = document.getElementById("image_file");
+    var previewWrap = document.getElementById("preview-wrap");
+    var previewBtn = document.getElementById("preview-btn");
+    var previewDiv = document.getElementById("markdown-preview");
+    var hintImage = document.getElementById("hint-image");
+    var hintMarkdown = document.getElementById("hint-markdown");
     var previewVisible = false;
 
     function toggle() {
         var v = sel.value;
-        var isImage = v.indexOf('image/') === 0 || v === 'application/base64';
-        var isMarkdown = v === 'text/markdown';
-        fileWrap.style.display = isImage ? 'block' : 'none';
-        previewWrap.style.display = isMarkdown ? 'block' : 'none';
-        hintImage.style.display = isImage ? 'inline' : 'none';
-        hintMarkdown.style.display = isMarkdown ? 'block' : 'none';
+        var isImage = v.indexOf("image/") === 0 || v === "application/base64";
+        var isMarkdown = v === "text/markdown";
+        fileWrap.classList.toggle("is-hidden", !isImage);
+        previewWrap.classList.toggle("is-hidden", !isMarkdown);
+        hintImage.classList.toggle("is-hidden", !isImage);
+        hintMarkdown.classList.toggle("is-hidden", !isMarkdown);
         if (!isMarkdown) {
-            previewDiv.style.display = 'none';
+            previewDiv.classList.add("is-hidden");
             previewVisible = false;
-            previewBtn.textContent = 'Show preview';
+            previewBtn.textContent = "Show preview";
         }
     }
 
     function renderPreview() {
-        if (!previewVisible) return;
-        var raw = content.value || '';
+        if (!previewVisible) { return; }
+        var raw = content.value || "";
         var html = marked.parse(raw);
         previewDiv.innerHTML = DOMPurify.sanitize(html, {
-            ALLOWED_TAGS: ['p','br','strong','em','u','ol','ul','li',
-                           'h1','h2','h3','h4','h5','h6','a','code','pre',
-                           'blockquote','hr','img'],
-            ALLOWED_ATTR: ['href','title','src','alt']
+            ALLOWED_TAGS: ["p", "br", "strong", "em", "u", "ol", "ul", "li",
+                           "h1", "h2", "h3", "h4", "h5", "h6", "a", "code", "pre",
+                           "blockquote", "hr", "img"],
+            ALLOWED_ATTR: ["href", "title", "src", "alt"]
         });
     }
 
-    previewBtn.addEventListener('click', function() {
+    previewBtn.addEventListener("click", function () {
         previewVisible = !previewVisible;
-        previewDiv.style.display = previewVisible ? 'block' : 'none';
-        previewBtn.textContent = previewVisible ? 'Hide preview' : 'Show preview';
-        if (previewVisible) renderPreview();
+        previewDiv.classList.toggle("is-hidden", !previewVisible);
+        previewBtn.textContent = previewVisible ? "Hide preview" : "Show preview";
+        if (previewVisible) { renderPreview(); }
     });
 
-    content.addEventListener('input', renderPreview);
-
-    sel.addEventListener('change', toggle);
+    content.addEventListener("input", renderPreview);
+    sel.addEventListener("change", toggle);
     toggle();
-    if (sel.value === 'text/markdown' && content.value) {
+
+    if (sel.value === "text/markdown" && content.value) {
         previewVisible = true;
-        previewDiv.style.display = 'block';
-        previewBtn.textContent = 'Hide preview';
+        previewDiv.classList.remove("is-hidden");
+        previewBtn.textContent = "Hide preview";
         renderPreview();
     }
 
-    fileInput.addEventListener('change', function() {
+    fileInput.addEventListener("change", function () {
         var f = fileInput.files[0];
-        if (!f) return;
+        if (!f) { return; }
         var r = new FileReader();
-        r.onload = function() {
+        r.onload = function () {
             var dataUrl = r.result;
-            var base64 = dataUrl.split(',')[1] || '';
+            var base64 = dataUrl.split(",")[1] || "";
             content.value = base64;
-            if (f.type === 'image/png') sel.value = 'image/png;base64';
-            else if (f.type === 'image/jpeg') sel.value = 'image/jpeg;base64';
+            if (f.type === "image/png") { sel.value = "image/png;base64"; }
+            else if (f.type === "image/jpeg") { sel.value = "image/jpeg;base64"; }
         };
         r.readAsDataURL(f);
     });

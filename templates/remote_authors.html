@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Remote Authors - SocialDistribution{% endblock %}
 {% block content %}
-<div class="remote-authors-page">
-    <h2>Remote Authors</h2>
-    <p class="meta">Browse authors from connected remote nodes and follow them.</p>
+<div class="panel">
+    <h2 class="panel__title">Remote Authors</h2>
+    <p class="panel__subtitle">Browse authors from connected remote nodes and follow them.</p>
 
     {% if nodes %}
-    <form method="get" action="{% url 'web_remote_authors' %}" class="node-filter-form">
+    <form method="get" action="{% url 'web_remote_authors' %}" class="node-filter">
         <label for="node-select">Filter by node:</label>
         <select name="node" id="node-select" onchange="this.form.submit()">
             <option value="">All nodes</option>
@@ -22,51 +22,55 @@
     {% if remote_authors %}
     <ul class="follow-list">
         {% for author in remote_authors %}
-        <li class="follow-list-item">
-            <a href="{% url 'web_profile' author_serial=author.id %}" class="follow-list-author">
-                {% if author.profileImage %}
-                <img src="{{ author.profileImage }}" alt="" class="follow-list-avatar">
-                {% else %}
-                <div class="follow-list-avatar-placeholder"></div>
-                {% endif %}
-                <div class="remote-author-info">
-                    <span class="follow-list-name">{{ author.displayName|default:author.id }}</span>
-                    <span class="remote-host-badge">{{ author.host|truncatechars:40 }}</span>
+        <li class="follow-item">
+            <a href="{% url 'web_profile' author_serial=author.id %}" class="follow-item__author">
+                <div class="avatar avatar--md" data-name="{{ author.displayName|default:author.id }}">
+                    {% if author.profileImage %}
+                    <img src="{{ author.profileImage }}" alt="" class="avatar__img">
+                    {% endif %}
+                </div>
+                <div class="follow-item__info">
+                    <span class="follow-item__name">{{ author.displayName|default:author.id }}</span>
+                    <span class="follow-item__host">{{ author.host|truncatechars:40 }}</span>
                 </div>
             </a>
             {% if author.viewer_follows %}
-            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-list-action">
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-item__actions">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="unfollow">
                 <input type="hidden" name="next" value="{% url 'web_remote_authors' %}">
-                <button type="submit" class="btn btn-small btn-unfollow">Unfollow</button>
+                <button type="submit" class="btn btn--sm btn--unfollow">Unfollow</button>
             </form>
             {% elif author.viewer_pending %}
-            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-list-action">
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-item__actions">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="cancel_request">
                 <input type="hidden" name="next" value="{% url 'web_remote_authors' %}">
-                <button type="submit" class="btn btn-small btn-requested">Requested</button>
+                <button type="submit" class="btn btn--sm btn--requested">Requested</button>
             </form>
             {% else %}
-            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-list-action">
+            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="follow-item__actions">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="follow">
                 <input type="hidden" name="next" value="{% url 'web_remote_authors' %}">
-                <button type="submit" class="btn btn-small btn-follow">Follow</button>
+                <button type="submit" class="btn btn--sm btn--follow">Follow</button>
             </form>
             {% endif %}
         </li>
         {% endfor %}
     </ul>
     {% else %}
-    <p class="follow-empty">
-        {% if nodes %}
-        No remote authors found. The connected nodes may not have any authors yet.
-        {% else %}
-        No remote nodes are configured. Ask your node admin to add remote nodes.
-        {% endif %}
-    </p>
+    <div class="empty-state">
+        <div class="empty-state__icon">&#127760;</div>
+        <p class="empty-state__title">No remote authors found</p>
+        <p class="empty-state__text">
+            {% if nodes %}
+            The connected nodes may not have any authors yet.
+            {% else %}
+            No remote nodes are configured. Ask your node admin to add remote nodes.
+            {% endif %}
+        </p>
+    </div>
     {% endif %}
 </div>
 {% endblock %}

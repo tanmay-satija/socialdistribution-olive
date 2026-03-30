@@ -5,8 +5,8 @@
     <h2>{% if is_edit %}Edit Node: {{ node.display_name|default:node.host }}{% else %}Connect to Remote Node{% endif %}</h2>
     <p class="muted">{% if is_edit %}Update the connection settings for this remote node.{% else %}Enter the remote node's API URL and the credentials your node will use to authenticate. That's all you need to get connected.{% endif %}</p>
     <nav class="admin-nav">
-        <a href="{% url 'admin_dashboard' %}" class="btn btn-sm">Dashboard</a>
-        <a href="{% url 'admin_nodes_list' %}" class="btn btn-sm">Back to Nodes</a>
+        <a href="{% url 'admin_dashboard' %}" class="btn btn--sm">Dashboard</a>
+        <a href="{% url 'admin_nodes_list' %}" class="btn btn--sm">Back to Nodes</a>
     </nav>
 
     <form method="post" class="admin-form" id="node-form">
@@ -33,10 +33,10 @@
             </div>
         </fieldset>
 
-        <div class="form-actions" style="margin-bottom: 1.25rem;">
-            <button type="button" id="test-connection-btn" class="btn btn-secondary">Test Connection</button>
+        <div class="form-actions">
+            <button type="button" id="test-connection-btn" class="btn btn--secondary">Test Connection</button>
         </div>
-        <div id="connection-result" class="connection-result" style="display:none;"></div>
+        <div id="connection-result" class="connection-result is-hidden"></div>
 
         <details class="node-advanced-settings"{% if is_edit or form_data.display_name or form_data.our_username or form_data.our_password %} open{% endif %}>
             <summary>Optional settings</summary>
@@ -75,7 +75,7 @@
         <div class="form-actions">
             <button type="submit" class="btn">{% if is_edit %}Save Changes{% else %}Add Node{% endif %}</button>
             {% if is_edit %}
-            <button type="submit" name="action" value="delete" class="btn btn-danger"
+            <button type="submit" name="action" value="delete" class="btn btn--danger"
                     onclick="return confirm('Delete this node? This cannot be undone.')">Delete Node</button>
             {% endif %}
         </div>
@@ -84,59 +84,59 @@
 
 <script>
 (function () {
-    var testBtn = document.getElementById('test-connection-btn');
-    var resultDiv = document.getElementById('connection-result');
-    var csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+    var testBtn = document.getElementById("test-connection-btn");
+    var resultDiv = document.getElementById("connection-result");
+    var csrfToken = document.querySelector("[name=csrfmiddlewaretoken]").value;
 
-    testBtn.addEventListener('click', function () {
-        var host = document.getElementById('host').value.trim();
-        var username = document.getElementById('username').value.trim();
-        var password = document.getElementById('password').value.trim();
+    testBtn.addEventListener("click", function () {
+        var host = document.getElementById("host").value.trim();
+        var username = document.getElementById("username").value.trim();
+        var password = document.getElementById("password").value.trim();
 
         if (!host || !username || !password) {
-            resultDiv.style.display = 'block';
-            resultDiv.className = 'connection-result connection-fail';
-            resultDiv.textContent = 'Please fill in the URL, username, and password first.';
+            resultDiv.classList.remove("is-hidden");
+            resultDiv.className = "connection-result connection-result--fail";
+            resultDiv.textContent = "Please fill in the URL, username, and password first.";
             return;
         }
 
         testBtn.disabled = true;
-        testBtn.textContent = 'Testing\u2026';
-        resultDiv.style.display = 'block';
-        resultDiv.className = 'connection-result connection-pending';
-        resultDiv.textContent = 'Connecting to remote node\u2026';
+        testBtn.textContent = "Testing\u2026";
+        resultDiv.classList.remove("is-hidden");
+        resultDiv.className = "connection-result connection-result--pending";
+        resultDiv.textContent = "Connecting to remote node\u2026";
 
         var formData = new FormData();
-        formData.append('host', host);
-        formData.append('username', username);
-        formData.append('password', password);
+        formData.append("host", host);
+        formData.append("username", username);
+        formData.append("password", password);
 
-        fetch('{% url "admin_node_test" %}', {
-            method: 'POST',
-            headers: {'X-CSRFToken': csrfToken},
-            body: formData,
+        fetch("{% url 'admin_node_test' %}", {
+            method: "POST",
+            headers: {"X-CSRFToken": csrfToken},
+            body: formData
         })
         .then(function (resp) { return resp.json(); })
         .then(function (data) {
             testBtn.disabled = false;
-            testBtn.textContent = 'Test Connection';
+            testBtn.textContent = "Test Connection";
             if (data.ok) {
-                resultDiv.className = 'connection-result connection-ok';
-                resultDiv.textContent = 'Connection successful!';
-                var nameField = document.getElementById('display_name');
+                resultDiv.className = "connection-result connection-result--ok";
+                resultDiv.textContent = "Connection successful!";
+                var nameField = document.getElementById("display_name");
                 if (data.display_name_hint && !nameField.value.trim()) {
                     nameField.value = data.display_name_hint;
                 }
             } else {
-                resultDiv.className = 'connection-result connection-fail';
-                resultDiv.textContent = 'Connection failed: ' + (data.detail || 'Unknown error');
+                resultDiv.className = "connection-result connection-result--fail";
+                resultDiv.textContent = "Connection failed: " + (data.detail || "Unknown error");
             }
         })
         .catch(function () {
             testBtn.disabled = false;
-            testBtn.textContent = 'Test Connection';
-            resultDiv.className = 'connection-result connection-fail';
-            resultDiv.textContent = 'Could not reach the test endpoint. Please try again.';
+            testBtn.textContent = "Test Connection";
+            resultDiv.className = "connection-result connection-result--fail";
+            resultDiv.textContent = "Could not reach the test endpoint. Please try again.";
         });
     });
 })();

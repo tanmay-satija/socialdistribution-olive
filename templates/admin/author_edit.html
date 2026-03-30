@@ -4,8 +4,8 @@
 <section class="admin-panel">
     <h2>Edit Author</h2>
     <nav class="admin-nav">
-        <a href="{% url 'admin_dashboard' %}" class="btn btn-sm">Dashboard</a>
-        <a href="{% url 'admin_authors_list' %}" class="btn btn-sm">Manage Authors</a>
+        <a href="{% url 'admin_dashboard' %}" class="btn btn--sm">Dashboard</a>
+        <a href="{% url 'admin_authors_list' %}" class="btn btn--sm">Manage Authors</a>
     </nav>
 
     <div class="admin-author-header">
@@ -17,9 +17,9 @@
             {% if author.user %}
             <p class="muted">Username: {{ author.user.username }}
                 {% if author.user.is_active %}
-                <span class="badge badge-active">Active</span>
+                <span class="badge badge--active">Active</span>
                 {% else %}
-                <span class="badge badge-inactive">Inactive</span>
+                <span class="badge badge--inactive">Inactive</span>
                 {% endif %}
             </p>
             {% else %}
@@ -50,7 +50,7 @@
         <div class="form-actions">
             <button type="submit" class="btn">Save Changes</button>
             {% if author.user and not author.user.is_staff %}
-            <button type="submit" name="action" value="delete" class="btn btn-danger" onclick="return confirm('Are you sure you want to permanently delete this author and their user account? This cannot be undone.')">Delete Author</button>
+            <button type="submit" name="action" value="delete" class="btn btn--danger" onclick="return confirm('Are you sure you want to permanently delete this author and their user account? This cannot be undone.')">Delete Author</button>
             {% endif %}
         </div>
     </form>
@@ -63,10 +63,10 @@
             <input type="hidden" name="next" value="{% url 'admin_author_edit' author_serial=author.id %}">
             {% if author.user.is_active %}
             <p>This account is <strong>active</strong>. The user can log in and interact.</p>
-            <button type="submit" class="btn btn-danger">Deactivate Account</button>
+            <button type="submit" class="btn btn--danger">Deactivate Account</button>
             {% else %}
             <p>This account is <strong>inactive</strong>. The user cannot log in.</p>
-            <button type="submit" class="btn btn-success">Activate Account</button>
+            <button type="submit" class="btn btn--success">Activate Account</button>
             {% endif %}
         </form>
     </div>

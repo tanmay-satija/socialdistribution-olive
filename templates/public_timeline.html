@@ -2,48 +2,67 @@
 {% load entry_filters %}
 {% block title %}Explore - Public entries{% endblock %}
 {% block content %}
-<section class="timeline">
-    <h2>Explore public entries</h2>
-    <p class="timeline-subtitle">All public entries from every author on this node, most recent first.</p>
+<div class="panel">
+    <h2 class="panel__title">Explore public entries</h2>
+    <p class="panel__subtitle">All public entries from every author on this node, most recent first.</p>
 
     {% for entry in entries %}
-    <article class="timeline-entry">
-        <div class="timeline-entry-header">
-            <h3><a href="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a></h3>
+    <article class="card">
+        <div class="card__header">
+            <div class="card__author">
+                <div class="avatar avatar--md" data-name="{{ entry.author.displayName|default:entry.author.id }}">
+                    {% if entry.author.profileImage %}
+                    <img src="{{ entry.author.profileImage }}" alt="" class="avatar__img">
+                    {% endif %}
+                </div>
+                <div class="card__author-info">
+                    <a href="{% url 'web_profile' author_serial=entry.author.id %}" class="card__author-name">{{ entry.author.displayName|default:entry.author.id }}</a>
+                    <div class="card__meta">
+                        <time data-timestamp="{{ entry.published|date:'c' }}" data-timestamp-full="{{ entry.published|date:'Y-m-d H:i' }}">{{ entry.published|date:"Y-m-d H:i" }}</time>
+                        <span class="card__meta-sep"></span>
+                        <span class="badge badge--public">Public</span>
+                        <span class="card__meta-sep"></span>
+                        <span>{{ entry.likes_count }} like{{ entry.likes_count|pluralize }}</span>
+                    </div>
+                </div>
+            </div>
         </div>
-        <p class="meta">
-            <a href="{% url 'web_profile' author_serial=entry.author.id %}">{{ entry.author.displayName|default:entry.author.id }}</a>
-            · {{ entry.published|date:"Y-m-d H:i" }}
-            · <span class="likes-count">{{ entry.likes_count }} like{{ entry.likes_count|pluralize }}</span>
-        </p>
+
+        <h3 class="card__title"><a href="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a></h3>
+
         {% if entry.description %}
-        <p class="timeline-description">{{ entry.description }}</p>
+        <p class="card__description">{{ entry.description }}</p>
         {% endif %}
+
         {% if entry.is_image %}
-        <figure>
+        <div class="card__image">
             <img src="/api/authors/{{ entry.author.id }}/entries/{{ entry.id }}/image/"
                  alt="{{ entry.description|default:entry.title }}" loading="lazy">
-        </figure>
+        </div>
         {% elif entry.contentType == "text/markdown" %}
-        <div class="entry-content markdown">{{ entry.content|truncatewords:60|markdown_to_html }}</div>
+        <div class="card__content card__content--markdown">{{ entry.content|truncatewords:60|markdown_to_html }}</div>
         {% else %}
-        <div class="entry-content">{{ entry.content|truncatewords:60|linebreaks }}</div>
+        <div class="card__content card__content--plain">{{ entry.content|truncatewords:60|linebreaks }}</div>
         {% endif %}
     </article>
     {% empty %}
-    <p class="timeline-empty">No public entries yet. Be the first to post!</p>
+    <div class="empty-state">
+        <div class="empty-state__icon">&#128064;</div>
+        <p class="empty-state__title">No public entries yet</p>
+        <p class="empty-state__text">Be the first to post!</p>
+    </div>
     {% endfor %}
 
     {% if paginator.num_pages > 1 %}
     <nav class="pagination" aria-label="Timeline pages">
         {% if page_obj.has_previous %}
-        <a href="?page={{ page_obj.previous_page_number }}&size={{ paginator.per_page }}" class="btn btn-small">← Newer</a>
+        <a href="?page={{ page_obj.previous_page_number }}&size={{ paginator.per_page }}" class="btn btn--sm btn--secondary">&larr; Newer</a>
         {% endif %}
-        <span class="pagination-info">Page {{ page_obj.number }} of {{ paginator.num_pages }}</span>
+        <span class="pagination__info">Page {{ page_obj.number }} of {{ paginator.num_pages }}</span>
         {% if page_obj.has_next %}
-        <a href="?page={{ page_obj.next_page_number }}&size={{ paginator.per_page }}" class="btn btn-small">Older →</a>
+        <a href="?page={{ page_obj.next_page_number }}&size={{ paginator.per_page }}" class="btn btn--sm btn--secondary">Older &rarr;</a>
         {% endif %}
     </nav>
     {% endif %}
-</section>
+</div>
 {% endblock %}
