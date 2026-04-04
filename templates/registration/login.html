@@ -1,30 +1,112 @@
-{% extends "base.html" %}
-{% block title %}Login{% endblock %}
-{% block content %}
-<div class="panel auth-form">
-    <h2 class="auth-form__title">Login</h2>
-    {% if form.errors %}
-    <div class="messages">
-        <p class="error">Invalid username or password. If you recently signed up, your account may still be awaiting admin approval.</p>
-    </div>
-    {% endif %}
-    <form method="post" action="{% url 'login' %}">
+<!DOCTYPE html>
+{% load static %}
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign in to SocialDistribution</title>
+  <link rel="stylesheet" href="{% static 'css/variables.css' %}">
+  <link rel="stylesheet" href="{% static 'css/login.css' %}">
+</head>
+<body>
+
+  <div class="login-wrapper">
+
+    <!-- 1. Logo header -->
+    <header class="login-header">
+      <div class="login-logo" aria-hidden="true">
+        <span class="material-symbols-outlined">hub</span>
+      </div>
+      <h1 class="login-title">Sign in to SocialDistribution</h1>
+    </header>
+
+    <!-- 2. Auth card -->
+    <div class="login-card">
+
+      {% if form.errors %}
+      <div class="login-error" role="alert">
+        Invalid username or password. Please try again.
+      </div>
+      {% endif %}
+
+      <form class="login-form" method="post" action="{% url 'login' %}">
         {% csrf_token %}
-        <div class="form-group">
-            <label for="id_username">Username</label>
-            <input type="text" name="username" id="id_username" required autofocus>
-        </div>
-        <div class="form-group">
-            <label for="id_password">Password</label>
-            <input type="password" name="password" id="id_password" required>
-        </div>
-        <button type="submit" class="btn">Login</button>
         <input type="hidden" name="next" value="{{ next }}">
-    </form>
-    <p class="auth-form__footer">
-        Don't have an account? <a href="{% url 'signup' %}">Sign up</a>
-        &middot;
-        <a href="{% url 'home' %}">Back to home</a>
-    </p>
-</div>
-{% endblock %}
+
+        <!-- Username -->
+        <div class="form-group">
+          <label class="form-label" for="id_username">Username</label>
+          <input
+            class="form-input"
+            type="text"
+            name="username"
+            id="id_username"
+            placeholder="node_primary"
+            autocomplete="username"
+            autofocus
+            required
+          >
+        </div>
+
+        <!-- Password -->
+        <div class="form-group">
+          <div class="form-label-row">
+            <label class="form-label" for="id_password">Password</label>
+            <a href="#" class="forgot-link">Forgot?</a>
+          </div>
+          <input
+            class="form-input"
+            type="password"
+            name="password"
+            id="id_password"
+            placeholder="••••••••"
+            autocomplete="current-password"
+            required
+          >
+        </div>
+
+        <!-- Submit -->
+        <button class="login-btn" type="submit">Sign In</button>
+
+      </form>
+
+      <!-- Divider -->
+      <div class="login-divider" aria-hidden="true">
+        <span class="login-divider__label">Or continue with</span>
+      </div>
+
+      <!-- Social buttons -->
+      <div class="social-buttons">
+        <button class="social-btn" type="button" aria-label="Sign in with SSO">
+          <span class="material-symbols-outlined">cloud</span>
+        </button>
+        <button class="social-btn" type="button" aria-label="Sign in with token">
+          <span class="material-symbols-outlined">key</span>
+        </button>
+      </div>
+
+    </div>
+    <!-- /login-card -->
+
+    <!-- 3. Footer -->
+    <footer class="login-footer">
+      <p class="login-footer__text">
+        Don't have an account?
+        <a href="{% url 'signup' %}" class="login-footer__link">Request access</a>
+      </p>
+      <nav class="login-footer__meta" aria-label="Legal links">
+        <a href="#" class="login-footer__meta-link">Privacy</a>
+        <a href="#" class="login-footer__meta-link">Terms</a>
+        <a href="#" class="login-footer__meta-link">Documentation</a>
+      </nav>
+    </footer>
+
+  </div>
+  <!-- /login-wrapper -->
+
+  <!-- 4. Decorative elements -->
+  <div class="login-gradient-bar" aria-hidden="true"></div>
+  <div class="login-blob" aria-hidden="true"></div>
+
+</body>
+</html>
