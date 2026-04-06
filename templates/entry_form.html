@@ -1,135 +1,165 @@
-{% extends "base.html" %}
-{% block title %}{% if is_edit %}Edit entry{% else %}New entry{% endif %}{% endblock %}
+{% extends "base_topbar.html" %}
+{% load static %}
+
+{% block title %}{% if is_edit %}Edit Entry{% else %}New Entry{% endif %}{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/entry_form.css' %}">
+{% endblock %}
+
+{% block mobile_nav_create_active %}mobile-nav__item--active{% endblock %}
+
 {% block content %}
-<div class="panel entry-form">
-    <h2 class="panel__title">{% if is_edit %}Edit entry{% else %}New entry{% endif %}</h2>
-    <form method="post" id="entry-form">
-        {% csrf_token %}
-        <div class="form-group">
-            <label for="title">Title</label>
-            <input type="text" name="title" id="title" value="{{ entry.title|default:'' }}" maxlength="255" required>
-        </div>
-        <div class="form-group">
-            <label for="description">Description (brief)</label>
-            <input type="text" name="description" id="description" value="{{ entry.description|default:'' }}" maxlength="255">
-        </div>
-        <div class="form-group">
-            <label for="content_type">Content type</label>
-            <select name="content_type" id="content_type">
-                <option value="text/plain" {% if entry and entry.contentType == "text/plain" or not entry %}selected{% endif %}>Plain text</option>
-                <option value="text/markdown" {% if entry and entry.contentType == "text/markdown" %}selected{% endif %}>CommonMark</option>
-                <option value="image/png;base64" {% if entry and entry.contentType == "image/png;base64" %}selected{% endif %}>Image (PNG, base64)</option>
-                <option value="image/jpeg;base64" {% if entry and entry.contentType == "image/jpeg;base64" %}selected{% endif %}>Image (JPEG, base64)</option>
-            </select>
-        </div>
-        <div class="form-group" id="content-wrap">
-            <label for="content">Content</label>
-            <textarea name="content" id="content" rows="8">{{ entry.content|default:'' }}</textarea>
-            <span class="hint" id="hint-image">For images: paste base64 data (e.g. from a data URL) or use the file input below.</span>
-            <span class="markdown-help is-hidden" id="hint-markdown">
-                <strong>CommonMark tips:</strong>
-                Link to an image: <code>![alt text](https://example.com/photo.jpg)</code>
-                &middot; Bold: <code>**bold**</code>
-                &middot; Italic: <code>*italic*</code>
-                &middot; Link: <code>[text](url)</code>
-                &middot; Heading: <code># Heading</code>
-            </span>
-        </div>
-        <div class="form-group is-hidden" id="preview-wrap">
-            <button type="button" id="preview-btn" class="btn btn--sm btn--secondary entry-form__preview-toggle">Show preview</button>
-            <div id="markdown-preview" class="markdown-preview is-hidden"></div>
-        </div>
-        <div class="form-group is-hidden" id="file-wrap">
-            <label for="image_file">Image file</label>
-            <input type="file" id="image_file" accept="image/png,image/jpeg">
-        </div>
-        <div class="form-group">
-            <label for="visibility">Visibility</label>
-            <select name="visibility" id="visibility">
-                <option value="PUBLIC" {% if entry.visibility == "PUBLIC" or not entry %}selected{% endif %}>Public</option>
-                <option value="UNLISTED" {% if entry.visibility == "UNLISTED" %}selected{% endif %}>Unlisted &ndash; followers see in stream, anyone with link can view</option>
-                <option value="FRIENDS" {% if entry.visibility == "FRIENDS" %}selected{% endif %}>Friends only</option>
-            </select>
-        </div>
-        <div class="form-actions">
-            <button type="submit" class="btn">{% if is_edit %}Save{% else %}Create{% endif %}</button>
-            <a href="{% url 'web_profile' author_serial=profile_author.id %}" class="btn btn--secondary">Cancel</a>
-        </div>
-    </form>
-</div>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
-<script>
-(function () {
-    var sel = document.getElementById("content_type");
-    var fileWrap = document.getElementById("file-wrap");
-    var content = document.getElementById("content");
-    var fileInput = document.getElementById("image_file");
-    var previewWrap = document.getElementById("preview-wrap");
-    var previewBtn = document.getElementById("preview-btn");
-    var previewDiv = document.getElementById("markdown-preview");
-    var hintImage = document.getElementById("hint-image");
-    var hintMarkdown = document.getElementById("hint-markdown");
-    var previewVisible = false;
+<main class="entry-form-page">
+    <div class="entry-form-container">
 
-    function toggle() {
-        var v = sel.value;
-        var isImage = v.indexOf("image/") === 0 || v === "application/base64";
-        var isMarkdown = v === "text/markdown";
-        fileWrap.classList.toggle("is-hidden", !isImage);
-        previewWrap.classList.toggle("is-hidden", !isMarkdown);
-        hintImage.classList.toggle("is-hidden", !isImage);
-        hintMarkdown.classList.toggle("is-hidden", !isMarkdown);
-        if (!isMarkdown) {
-            previewDiv.classList.add("is-hidden");
-            previewVisible = false;
-            previewBtn.textContent = "Show preview";
-        }
-    }
+        <!-- Page title -->
+        <div class="entry-form-page__title">
+            {% if is_edit %}
+            <h1>Edit Entry</h1>
+            <p>Update your story and republish to your network.</p>
+            {% else %}
+            <h1>New Entry</h1>
+            <p>Curate your thoughts and share them with your network.</p>
+            {% endif %}
+        </div>
 
-    function renderPreview() {
-        if (!previewVisible) { return; }
-        var raw = content.value || "";
-        var html = marked.parse(raw);
-        previewDiv.innerHTML = DOMPurify.sanitize(html, {
-            ALLOWED_TAGS: ["p", "br", "strong", "em", "u", "ol", "ul", "li",
-                           "h1", "h2", "h3", "h4", "h5", "h6", "a", "code", "pre",
-                           "blockquote", "hr", "img"],
-            ALLOWED_ATTR: ["href", "title", "src", "alt"]
-        });
-    }
+        <!-- Form card -->
+        <div class="entry-form-card">
+            <form method="post"
+                  action="{% if is_edit %}{% url 'web_entry_edit' author_serial=profile_author.id entry_serial=entry.id %}{% else %}{% url 'web_entry_create' author_serial=profile_author.id %}{% endif %}">
+                {% csrf_token %}
 
-    previewBtn.addEventListener("click", function () {
-        previewVisible = !previewVisible;
-        previewDiv.classList.toggle("is-hidden", !previewVisible);
-        previewBtn.textContent = previewVisible ? "Hide preview" : "Show preview";
-        if (previewVisible) { renderPreview(); }
-    });
+                <!-- 1. Title -->
+                <div class="form-group">
+                    <label class="form-label" for="id_title">Title</label>
+                    <input class="form-input form-input--large"
+                           type="text"
+                           name="title"
+                           id="id_title"
+                           placeholder="The title of your story"
+                           value="{{ entry.title|default:'' }}"
+                           maxlength="255"
+                           required>
+                </div>
 
-    content.addEventListener("input", renderPreview);
-    sel.addEventListener("change", toggle);
-    toggle();
+                <!-- 2. Short Description -->
+                <div class="form-group">
+                    <label class="form-label" for="id_description">Short Description</label>
+                    <input class="form-input"
+                           type="text"
+                           name="description"
+                           id="id_description"
+                           placeholder="A brief hook for your readers"
+                           value="{{ entry.description|default:'' }}"
+                           maxlength="255">
+                </div>
 
-    if (sel.value === "text/markdown" && content.value) {
-        previewVisible = true;
-        previewDiv.classList.remove("is-hidden");
-        previewBtn.textContent = "Hide preview";
-        renderPreview();
-    }
+                <!-- 3. Content Format segmented control -->
+                <div class="form-group">
+                    <label class="form-label">Content Format</label>
+                    <div class="segmented-control" role="group" aria-label="Content format">
+                        <button type="button"
+                                class="seg-btn"
+                                data-format="text/plain">
+                            Plain Text
+                        </button>
+                        <button type="button"
+                                class="seg-btn"
+                                data-format="text/markdown">
+                            Markdown
+                        </button>
+                        <button type="button"
+                                class="seg-btn"
+                                data-format="application/base64">
+                            Image
+                        </button>
+                    </div>
+                    <!-- Stores the actual content_type value submitted to the view -->
+                    <input type="hidden"
+                           name="content_type"
+                           id="content_type_input"
+                           value="{{ entry.contentType|default:'text/plain' }}">
+                </div>
 
-    fileInput.addEventListener("change", function () {
-        var f = fileInput.files[0];
-        if (!f) { return; }
-        var r = new FileReader();
-        r.onload = function () {
-            var dataUrl = r.result;
-            var base64 = dataUrl.split(",")[1] || "";
-            content.value = base64;
-            if (f.type === "image/png") { sel.value = "image/png;base64"; }
-            else if (f.type === "image/jpeg") { sel.value = "image/jpeg;base64"; }
-        };
-        r.readAsDataURL(f);
-    });
-})();
-</script>
+                <!-- 4. Story content textarea (Plain Text / Markdown) -->
+                <div class="form-group" id="text-content">
+                    <label class="form-label" for="id_content">Story Content</label>
+                    <textarea class="form-input form-input--textarea"
+                              name="content"
+                              id="id_content"
+                              placeholder="Start writing here..."
+                              rows="8">{{ entry.content|default:'' }}</textarea>
+                </div>
+
+                <!-- 5. Image upload zone (shown only when Image tab active) -->
+                <div class="form-group" id="image-content" hidden>
+                    <label class="form-label">Upload Image</label>
+                    <div class="image-drop-zone" id="drop-zone">
+                        <span class="material-symbols-outlined image-drop-zone__icon"
+                              aria-hidden="true">cloud_upload</span>
+                        <p class="image-drop-zone__primary">Drop image here</p>
+                        <p class="image-drop-zone__secondary">or click to browse local files</p>
+                        <input type="file"
+                               accept="image/png,image/jpeg"
+                               class="image-drop-zone__input"
+                               aria-label="Upload image">
+                    </div>
+                </div>
+
+                <!-- 6. Visibility pill group -->
+                <div class="form-group">
+                    <label class="form-label">Visibility</label>
+                    <div class="visibility-group" role="group" aria-label="Visibility">
+                        <button type="button" class="vis-btn" data-value="PUBLIC">
+                            <span class="material-symbols-outlined" aria-hidden="true">public</span>
+                            PUBLIC
+                        </button>
+                        <button type="button" class="vis-btn" data-value="FRIENDS">
+                            <span class="material-symbols-outlined" aria-hidden="true">group</span>
+                            FRIENDS
+                        </button>
+                        <button type="button" class="vis-btn" data-value="UNLISTED">
+                            <span class="material-symbols-outlined" aria-hidden="true">lock_open</span>
+                            UNLISTED
+                        </button>
+                    </div>
+                    <input type="hidden"
+                           name="visibility"
+                           id="visibility_input"
+                           value="{{ entry.visibility|default:'PUBLIC' }}">
+                </div>
+
+                <!-- 7. Form actions -->
+                <div class="form-actions">
+                    <a href="{% url 'web_profile' author_serial=profile_author.id %}"
+                       class="btn-cancel">Cancel</a>
+                    <button type="submit" class="btn-publish">
+                        {% if is_edit %}Save Changes{% else %}Publish Entry{% endif %}
+                    </button>
+                </div>
+
+            </form>
+        </div><!-- /.entry-form-card -->
+
+        <!-- Decorative bottom cards -->
+        <div class="entry-form-tips">
+            <div class="tips-card">
+                <span class="material-symbols-outlined tips-card__icon"
+                      aria-hidden="true">tips_and_updates</span>
+                <h4 class="tips-card__title">Writing Tips</h4>
+                <p class="tips-card__body">Focus on a single theme to keep your readers
+                engaged. Premium entries often include high-quality cover images.</p>
+            </div>
+            <div class="tips-card tips-card--image" aria-hidden="true">
+                <p class="tips-card--image__text">Your stories define the network culture.</p>
+            </div>
+        </div>
+
+    </div><!-- /.entry-form-container -->
+</main>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/entry_form.js' %}"></script>
 {% endblock %}
