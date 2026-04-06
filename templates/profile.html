@@ -1,188 +1,184 @@
-{% extends "base.html" %}
-{% load entry_filters %}
-{% block title %}{{ profile_author.displayName|default:profile_author.id }}{% endblock %}
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}{{ profile_author.displayName }} · Profile{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/profile.css' %}">
+{% endblock %}
+
+{# Suppress the right sidebar on the profile page #}
+{% block right_sidebar %}{% endblock %}
+
 {% block content %}
-<div class="panel">
-    <div class="profile-hero">
-        <div class="profile-hero__avatar">
-            <div class="avatar avatar--xl" data-name="{{ profile_author.displayName|default:profile_author.id }}">
-                {% if profile_author.profileImage %}
-                <img src="{{ profile_author.profileImage }}" alt="" class="avatar__img">
-                {% endif %}
-            </div>
-        </div>
-        <div class="profile-hero__info">
-            <h2 class="profile-hero__name">
-                {{ profile_author.displayName|default:profile_author.id }}
-                {% if is_remote %}
-                <span class="badge badge--remote">Remote</span>
-                {% endif %}
-                {% if is_friend %}
-                <span class="badge badge--friends">Friends</span>
-                {% endif %}
-            </h2>
 
-            {% if profile_author.description %}
-            <p class="profile-hero__bio">{{ profile_author.description }}</p>
-            {% endif %}
+{# ── Profile Hero ── #}
+<section class="profile-hero">
 
-            {% if profile_author.github %}
-            <p class="profile-hero__github">
-                <a href="{{ profile_author.github }}" rel="noopener">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-                    {{ profile_author.github }}
-                </a>
-            </p>
-            {% endif %}
+  {% if can_edit %}
+  <a href="{% url 'web_profile_edit' author_serial=profile_author.id %}"
+     class="profile-hero__edit-btn">
+    <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+    <span class="edit-label">Edit Profile</span>
+  </a>
+  {% endif %}
 
-            {% if is_remote %}
-            <p class="meta">Host: <code>{{ profile_author.host }}</code></p>
-            {% endif %}
-
-            {% if not is_remote %}
-            <div class="profile-hero__stats">
-                <a href="{% url 'web_followers_list' author_serial=profile_author.id %}" class="profile-hero__stat">
-                    <span class="profile-hero__stat-count">{{ followers_count }}</span>
-                    <span class="profile-hero__stat-label"> follower{{ followers_count|pluralize }}</span>
-                </a>
-                <a href="{% url 'web_following_list' author_serial=profile_author.id %}" class="profile-hero__stat">
-                    <span class="profile-hero__stat-count">{{ following_count }}</span>
-                    <span class="profile-hero__stat-label"> following</span>
-                </a>
-                <a href="{% url 'web_friends_list' author_serial=profile_author.id %}" class="profile-hero__stat">
-                    <span class="profile-hero__stat-count">{{ friends_count }}</span>
-                    <span class="profile-hero__stat-label"> friend{{ friends_count|pluralize }}</span>
-                </a>
-            </div>
-            {% endif %}
-
-            <div class="profile-hero__actions">
-                {% if show_follow_btn %}
-                <form method="post" action="{% url 'web_follow_toggle' author_serial=profile_author.id %}" class="inline-form">
-                    {% csrf_token %}
-                    {% if is_following and is_friend %}
-                    <input type="hidden" name="action" value="unfollow">
-                    <button type="submit" class="btn btn--unfriend"
-                            onclick="return confirm('Unfriend {{ profile_author.displayName|default:profile_author.id }}?\n\nThis will unfollow them and end your friendship.')">Unfriend</button>
-                    {% elif is_following %}
-                    <input type="hidden" name="action" value="unfollow">
-                    <button type="submit" class="btn btn--unfollow">Unfollow</button>
-                    {% elif has_pending_request %}
-                    <input type="hidden" name="action" value="cancel_request">
-                    <button type="submit" class="btn btn--requested">Requested</button>
-                    {% else %}
-                    <input type="hidden" name="action" value="follow">
-                    <button type="submit" class="btn btn--follow">Follow</button>
-                    {% endif %}
-                </form>
-                {% endif %}
-
-                {% if can_edit %}
-                <a href="{% url 'web_profile_edit' author_serial=profile_author.id %}" class="btn btn--secondary">Edit profile</a>
-                <a href="{% url 'web_entry_create' author_serial=profile_author.id %}" class="btn">New entry</a>
-                {% if profile_author.github %}
-                <form method="post" action="{% url 'web_import_github' author_serial=profile_author.id %}" class="inline-form">
-                    {% csrf_token %}
-                    <button type="submit" class="btn btn--secondary">Import from GitHub</button>
-                </form>
-                {% endif %}
-                {% if pending_requests_count > 0 %}
-                <a href="{% url 'web_follow_requests' %}" class="btn btn--warning">Follow requests ({{ pending_requests_count }})</a>
-                {% endif %}
-                {% endif %}
-            </div>
-        </div>
-    </div>
-</div>
-
-<section class="entries-section">
-    {% if is_remote and entries %}
-    <h3 class="profile__entries-title">Entries from this remote author</h3>
-    {% for entry in entries %}
-    <article class="card">
-        <div class="card__header">
-            <h4 class="card__title">
-                <a href="{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a>
-            </h4>
-            <button type="button" class="btn btn--sm btn--secondary"
-                    data-copy-link="{{ request.scheme }}://{{ request.get_host }}{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}"
-                    aria-label="Copy link to this entry">Copy link</button>
-        </div>
-        <div class="card__meta">
-            <span>{{ entry.contentType }}</span>
-            <span class="card__meta-sep"></span>
-            <time data-timestamp="{{ entry.published|date:'c' }}" data-timestamp-full="{{ entry.published|date:'Y-m-d H:i' }}">{{ entry.published|date:"Y-m-d H:i" }}</time>
-            <span class="card__meta-sep"></span>
-            <span class="badge badge--{{ entry.visibility|lower }}">{{ entry.visibility }}</span>
-            <span class="card__meta-sep"></span>
-            <span>{{ entry.likes_count }} like{{ entry.likes_count|pluralize }}</span>
-        </div>
-        {% if entry.is_image %}
-        <div class="card__image">
-            <img src="/api/authors/{{ profile_author.id }}/entries/{{ entry.id }}/image/" alt="{{ entry.description|default:entry.title }}" loading="lazy">
-        </div>
-        {% elif entry.contentType == "text/markdown" %}
-        <div class="card__content card__content--markdown">{{ entry.content|markdown_to_html }}</div>
-        {% else %}
-        <div class="card__content card__content--plain">{{ entry.content|linebreaks }}</div>
-        {% endif %}
-    </article>
-    {% empty %}
-    <div class="empty-state">
-        <div class="empty-state__icon">&#128225;</div>
-        <p class="empty-state__title">No entries available</p>
-        <p class="empty-state__text">New entries will appear here when they are shared to your node.</p>
-    </div>
-    {% endfor %}
+  <div class="profile-hero__avatar-wrap">
+    {% if profile_author.profileImage %}
+    <img class="profile-hero__avatar"
+         src="{{ profile_author.profileImage }}"
+         alt="{{ profile_author.displayName }}">
     {% else %}
-    <h3 class="profile__entries-title">{% if can_edit %}Your entries{% elif is_friend %}Entries{% else %}Public entries{% endif %}</h3>
+    <div class="profile-hero__avatar profile-hero__avatar--placeholder"
+         role="img"
+         aria-label="{{ profile_author.displayName }}">
+      {{ profile_author.displayName|slice:":1"|upper }}
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="profile-hero__identity">
+    <h1 class="profile-hero__name">{{ profile_author.displayName }}</h1>
+    {% if profile_author.github %}
+    <a class="profile-hero__github"
+       href="{{ profile_author.github }}"
+       target="_blank"
+       rel="noopener noreferrer">
+      <span class="material-symbols-outlined" aria-hidden="true">link</span>
+      {{ profile_author.github|cut:"https://" }}
+    </a>
+    {% endif %}
+  </div>
+
+  {% if profile_author.description %}
+  <p class="profile-hero__bio">{{ profile_author.description }}</p>
+  {% endif %}
+
+  <div class="profile-stats">
+    <div class="profile-stats__item">
+      <span class="profile-stats__number">{{ entries|length }}</span>
+      <span class="profile-stats__label">Entries</span>
+    </div>
+    <div class="profile-stats__item profile-stats__item--bordered">
+      <span class="profile-stats__number">{{ following_count }}</span>
+      <span class="profile-stats__label">Following</span>
+    </div>
+    <div class="profile-stats__item">
+      <span class="profile-stats__number">{{ followers_count }}</span>
+      <span class="profile-stats__label">Followers</span>
+    </div>
+  </div>
+
+  {% if show_follow_btn %}
+    {% if is_following %}
+    <form method="post"
+          action="{% url 'web_follow_toggle' author_serial=profile_author.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="unfollow">
+      <button type="submit"
+              class="profile-hero__follow-btn profile-hero__follow-btn--following">
+        Following
+      </button>
+    </form>
+    {% elif has_pending_request %}
+    <form method="post"
+          action="{% url 'web_follow_toggle' author_serial=profile_author.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="cancel_request">
+      <button type="submit"
+              class="profile-hero__follow-btn profile-hero__follow-btn--pending">
+        Request Pending
+      </button>
+    </form>
+    {% else %}
+    <form method="post"
+          action="{% url 'web_follow_toggle' author_serial=profile_author.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="follow">
+      <button type="submit" class="profile-hero__follow-btn">
+        Follow
+      </button>
+    </form>
+    {% endif %}
+  {% endif %}
+
+</section>
+
+{# ── Entries Grid ── #}
+<section class="profile-entries" aria-label="Author's entries">
+
+  <div class="profile-entries__header">
+    <h2 class="profile-entries__title">Public Entries</h2>
+    <div class="profile-entries__view-toggle" role="group" aria-label="View options">
+      <button class="view-toggle-btn view-toggle-btn--active"
+              aria-label="Grid view"
+              aria-pressed="true"
+              id="btn-grid">
+        <span class="material-symbols-outlined" aria-hidden="true">grid_view</span>
+      </button>
+      <button class="view-toggle-btn"
+              aria-label="List view"
+              aria-pressed="false"
+              id="btn-list">
+        <span class="material-symbols-outlined" aria-hidden="true">view_day</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="profile-entries__grid" id="entries-grid">
     {% for entry in entries %}
-    <article class="card">
-        <div class="card__header">
-            <h4 class="card__title">
-                <a href="{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}">{{ entry.title|default:"(no title)" }}</a>
-            </h4>
-            <button type="button" class="btn btn--sm btn--secondary"
-                    data-copy-link="{{ request.scheme }}://{{ request.get_host }}{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}"
-                    aria-label="Copy link to this entry">Copy link</button>
+    <article class="profile-entry-card">
+
+      <div class="profile-entry-card__top">
+        <div class="profile-entry-card__meta">
+          <span>{{ entry.published|date:"M d, Y" }}</span>
+          <span class="profile-entry-card__dot" aria-hidden="true">·</span>
+          <span>{{ entry.visibility|capfirst }}</span>
         </div>
-        <div class="card__meta">
-            <time data-timestamp="{{ entry.published|date:'c' }}" data-timestamp-full="{{ entry.published|date:'Y-m-d H:i' }}">{{ entry.published|date:"Y-m-d H:i" }}</time>
-            <span class="card__meta-sep"></span>
-            <span class="badge badge--{{ entry.visibility|lower }}">{{ entry.visibility }}</span>
-            <span class="card__meta-sep"></span>
-            <span>{{ entry.likes_count }} like{{ entry.likes_count|pluralize }}</span>
-        </div>
-        {% if entry.is_image %}
-        <div class="card__image">
-            <img src="/api/authors/{{ profile_author.id }}/entries/{{ entry.id }}/image/" alt="{{ entry.description|default:entry.title }}">
-        </div>
-        {% elif entry.contentType == "text/markdown" %}
-        <div class="card__content card__content--markdown">{{ entry.content|markdown_to_html }}</div>
+        {% if entry.visibility == "PUBLIC" %}
+        <span class="material-symbols-outlined profile-entry-card__icon"
+              aria-label="Public" title="Public">public</span>
+        {% elif entry.visibility == "FRIENDS" %}
+        <span class="material-symbols-outlined profile-entry-card__icon"
+              aria-label="Friends only" title="Friends only">favorite</span>
         {% else %}
-        <div class="card__content card__content--plain">{{ entry.content|linebreaks }}</div>
+        <span class="material-symbols-outlined profile-entry-card__icon"
+              aria-label="Unlisted" title="Unlisted">notes</span>
         {% endif %}
-        {% if can_edit %}
-        <div class="card__footer">
-            <div class="card__actions">
-                <a href="{% url 'web_entry_edit' author_serial=profile_author.id entry_serial=entry.id %}" class="btn btn--sm btn--secondary">Edit</a>
-                <form method="post" action="{% url 'web_entry_delete' author_serial=profile_author.id entry_serial=entry.id %}" class="inline-form">
-                    {% csrf_token %}
-                    <button type="submit" class="btn btn--sm btn--danger" onclick="return confirm('Are you sure you want to delete this entry?')">Delete</button>
-                </form>
-            </div>
-        </div>
+      </div>
+
+      <h3 class="profile-entry-card__title">
+        <a href="{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}">
+          {{ entry.title }}
+        </a>
+      </h3>
+
+      <div class="profile-entry-card__thumb">
+        {% if entry.contentType == 'image/png;base64' or entry.contentType == 'image/jpeg;base64' %}
+        <img src="/api/authors/{{ profile_author.id }}/entries/{{ entry.id }}/image/"
+             alt="{{ entry.title }}">
+        {% else %}
+        <div class="profile-entry-card__thumb-placeholder" aria-hidden="true"></div>
         {% endif %}
+      </div>
+
+      <p class="profile-entry-card__excerpt">
+        {{ entry.content|truncatechars:140 }}
+      </p>
+
     </article>
     {% empty %}
-    <div class="empty-state">
-        <div class="empty-state__icon">&#9997;&#65039;</div>
-        <p class="empty-state__title">No entries yet</p>
-        {% if can_edit %}
-        <p class="empty-state__text"><a href="{% url 'web_entry_create' author_serial=profile_author.id %}" class="btn">Create your first entry</a></p>
-        {% endif %}
+    <div class="profile-entries__empty">
+      <span class="material-symbols-outlined" aria-hidden="true">article</span>
+      <p>No public entries yet.</p>
     </div>
     {% endfor %}
-    {% endif %}
+  </div>
+
 </section>
+
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/profile.js' %}"></script>
 {% endblock %}

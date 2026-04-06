@@ -368,6 +368,15 @@
   .right-sidebar { display: none; }
 }
 
+/* Profile page: no right sidebar — main content expands to fill */
+.page-wrapper--no-right-sidebar .right-sidebar {
+  display: none;
+}
+
+.page-wrapper--no-right-sidebar .main-content {
+  max-width: calc(var(--page-max) - var(--nav-width));
+}
+
 @media (max-width: 700px) {
   .nav-sidebar {
     position: fixed;
