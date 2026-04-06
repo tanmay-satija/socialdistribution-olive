@@ -1,0 +1,88 @@
+{% load static %}
+
+<h1 class="nav-logo">SocialDistribution</h1>
+
+{% if user.is_authenticated and user.author_profile %}
+<div class="user-mini-card">
+    {% if user.author_profile.profileImage %}
+    <img class="user-mini-card__avatar"
+         src="{{ user.author_profile.profileImage }}"
+         alt="{{ user.author_profile.displayName|default:user.username }}">
+    {% else %}
+    <div class="user-mini-card__avatar user-mini-card__avatar--placeholder" aria-hidden="true">
+        {{ user.author_profile.displayName|default:user.username|slice:":1"|upper }}
+    </div>
+    {% endif %}
+    <div class="user-mini-card__text">
+        <span class="user-mini-card__name">{{ user.author_profile.displayName|default:user.username }}</span>
+        <span class="user-mini-card__handle">@{{ user.username }}</span>
+    </div>
+</div>
+{% endif %}
+
+<nav class="nav-links" aria-label="Primary navigation">
+
+    <a href="{% url 'my_stream' %}"
+       class="nav-link {% if request.resolver_match.url_name == 'my_stream' %}nav-link--active{% endif %}">
+        <span class="material-symbols-outlined" aria-hidden="true">dynamic_feed</span>
+        <span class="nav-label">Stream</span>
+    </a>
+
+    <a href="{% url 'public_timeline' %}"
+       class="nav-link {% if request.resolver_match.url_name == 'public_timeline' %}nav-link--active{% endif %}">
+        <span class="material-symbols-outlined" aria-hidden="true">explore</span>
+        <span class="nav-label">Explore</span>
+    </a>
+
+    <a href="{% url 'my_profile' %}"
+       class="nav-link {% if request.resolver_match.url_name == 'my_profile' or request.resolver_match.url_name == 'web_profile' %}nav-link--active{% endif %}">
+        <span class="material-symbols-outlined" aria-hidden="true">account_circle</span>
+        <span class="nav-label">My Profile</span>
+    </a>
+
+    {% if user.is_authenticated and user.author_profile %}
+    <a href="{% url 'web_following_list' author_serial=user.author_profile.id %}"
+       class="nav-link {% if request.resolver_match.url_name == 'web_following_list' %}nav-link--active{% endif %}">
+        <span class="material-symbols-outlined" aria-hidden="true">group</span>
+        <span class="nav-label">Following</span>
+    </a>
+
+    <a href="{% url 'web_followers_list' author_serial=user.author_profile.id %}"
+       class="nav-link {% if request.resolver_match.url_name == 'web_followers_list' %}nav-link--active{% endif %}">
+        <span class="material-symbols-outlined" aria-hidden="true">group_add</span>
+        <span class="nav-label">Followers</span>
+    </a>
+    {% endif %}
+
+    <a href="{% url 'web_follow_requests' %}"
+       class="nav-link {% if request.resolver_match.url_name == 'web_follow_requests' %}nav-link--active{% endif %}">
+        <span class="material-symbols-outlined" aria-hidden="true">notifications_active</span>
+        <span class="nav-label">Follow Requests</span>
+        {% if pending_follow_requests_count %}
+        <span class="nav-badge" aria-label="{{ pending_follow_requests_count }} pending requests">{{ pending_follow_requests_count }}</span>
+        {% endif %}
+    </a>
+
+</nav>
+
+{% if user.is_authenticated and user.author_profile %}
+<a class="btn-create" href="{% url 'web_entry_create' author_serial=user.author_profile.id %}">
+    <span class="material-symbols-outlined" aria-hidden="true">add_circle</span>
+    Create Entry
+</a>
+{% endif %}
+
+<div class="nav-logout-wrapper">
+    {% if user.is_authenticated %}
+    <form method="post" action="{% url 'logout' %}">
+        {% csrf_token %}
+        <button type="submit" class="nav-logout" aria-label="Log out">
+            <span class="material-symbols-outlined" aria-hidden="true">logout</span>
+            Logout
+        </button>
+    </form>
+    {% else %}
+    <a href="{% url 'login' %}" class="nav-link">Log in</a>
+    <a href="{% url 'signup' %}" class="nav-link">Sign up</a>
+    {% endif %}
+</div>

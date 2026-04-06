@@ -1,0 +1,55 @@
+{% if user.is_authenticated %}
+
+<div class="sidebar-card">
+    <h4 class="sidebar-card__label">Who to Follow</h4>
+    {% for author in suggested_authors %}
+    <div class="follow-suggestion">
+        {% if author.profileImage %}
+        <img class="follow-suggestion__avatar"
+             src="{{ author.profileImage }}"
+             alt="{{ author.displayName }}">
+        {% else %}
+        <div class="follow-suggestion__avatar follow-suggestion__avatar--placeholder" aria-hidden="true">
+            {{ author.displayName|slice:":1"|upper }}
+        </div>
+        {% endif %}
+        <div class="follow-suggestion__info">
+            <span class="follow-suggestion__name">{{ author.displayName }}</span>
+            <span class="follow-suggestion__handle">@{{ author.user.username|default:author.displayName }}</span>
+        </div>
+        <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="follow">
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <button type="submit" class="btn-follow">Follow</button>
+        </form>
+    </div>
+    {% empty %}
+    <p class="sidebar-card__empty">No suggestions yet</p>
+    {% endfor %}
+</div>
+
+<div class="sidebar-card">
+    <h4 class="sidebar-card__label">Trending</h4>
+    {% for entry in trending_entries %}
+    <a class="trending-item" href="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">
+        <span class="trending-item__category">{{ entry.contentType|default:"General" }}</span>
+        <span class="trending-item__title">{{ entry.title }}</span>
+        <span class="trending-item__count">{{ entry.likes_count|default:0 }} likes this week</span>
+    </a>
+    {% empty %}
+    <p class="sidebar-card__empty">Nothing trending yet</p>
+    {% endfor %}
+</div>
+
+{% endif %}
+
+<footer class="sidebar-footer">
+    <div class="sidebar-footer__links">
+        <a href="#">Privacy Policy</a>
+        <a href="#">Terms of Service</a>
+        <a href="#">Cookie Policy</a>
+        <a href="#">Accessibility</a>
+    </div>
+    <p>&copy; 2024 SocialDistribution</p>
+</footer>

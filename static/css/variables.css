@@ -80,4 +80,21 @@
   /* Transitions */
   --transition-fast: 120ms ease;
   --transition-base: 200ms ease;
+  --transition: 200ms ease;
+
+  /* Aliases used by the stream / 3-column layout */
+  --color-text-primary: #1e293b;
+  --color-primary-action: #3b82f6;
+  --color-surface-low: #f1f5f9;
+  --color-surface-container: #f8fafc;
+
+  /* Page shell dimensions */
+  --page-max: 1440px;
+  --nav-width: 260px;
+  --right-sidebar-width: 320px;
+  --feed-max: 680px;
+
+  /* Card tokens */
+  --radius-card: 1.125rem;
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.07), 0 1px 3px rgba(0, 0, 0, 0.04);
 }

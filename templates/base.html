@@ -5,10 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}SocialDistribution{% endblock %} - CMPUT 404</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'css/variables.css' %}">
-    <link rel="stylesheet" href="{% static 'css/base.css' %}">
+    <link rel="stylesheet" href="{% static 'css/variables.css' %}?v=2">
+    <link rel="stylesheet" href="{% static 'css/base.css' %}?v=2">
     <link rel="stylesheet" href="{% static 'css/layout.css' %}">
     <link rel="stylesheet" href="{% static 'css/components.css' %}">
+    <link rel="stylesheet" href="{% static 'css/stream.css' %}">
     <link rel="stylesheet" href="{% static 'css/pages.css' %}">
     <link rel="stylesheet" href="{% static 'css/admin.css' %}">
     <link rel="stylesheet" href="{% static 'css/responsive.css' %}">
@@ -18,128 +19,37 @@
         <div class="spinner"></div>
     </div>
 
-    <button class="nav-toggle" id="nav-toggle" type="button"
-            aria-label="Toggle navigation" aria-expanded="false">
-        <span class="nav-toggle__bar"></span>
-        <span class="nav-toggle__bar"></span>
-        <span class="nav-toggle__bar"></span>
-    </button>
+    <div class="toast-container" id="toast-container"></div>
 
-    <div class="layout">
-        <nav class="sidebar" id="sidebar" aria-label="Main navigation">
-            <div class="sidebar__header">
-                <a href="{% url 'home' %}" class="sidebar__brand">
-                    <span class="sidebar__logo">SD</span>
-                    <span class="sidebar__title">Social<wbr>Distribution</span>
-                </a>
-            </div>
+    <div class="page-wrapper">
 
-            {% if user.is_authenticated and user.author_profile %}
-            <div class="sidebar__user">
-                <div class="avatar avatar--md" data-name="{{ user.author_profile.displayName|default:user.username }}">
-                    {% if user.author_profile.profileImage %}
-                    <img src="{{ user.author_profile.profileImage }}" alt="" class="avatar__img">
+        <aside class="nav-sidebar" id="nav-sidebar" aria-label="Main navigation">
+            {% include 'partials/nav.html' %}
+        </aside>
+
+        <main class="main-content" id="main-content">
+            {% block content %}
+            <div class="home-hero">
+                <h1 class="home-hero__title">Build your social space.</h1>
+                <p class="home-hero__text">Write entries, follow authors, and keep track of your feed from one clean dashboard.</p>
+                <div class="home-hero__actions">
+                    <a href="{% url 'public_timeline' %}" class="btn">Explore public entries</a>
+                    {% if user.is_authenticated %}
+                    <a href="{% url 'my_stream' %}" class="btn btn--secondary">Open My Feed</a>
+                    <a href="{% url 'my_profile' %}" class="btn btn--secondary">Go to My Profile</a>
+                    {% else %}
+                    <a href="{% url 'login' %}" class="btn btn--secondary">Login to continue</a>
+                    <a href="{% url 'signup' %}" class="btn btn--secondary">Sign up</a>
                     {% endif %}
                 </div>
-                <div class="sidebar__user-info">
-                    <span class="sidebar__user-name">{{ user.author_profile.displayName|default:user.username }}</span>
-                </div>
             </div>
-            {% endif %}
+            {% endblock %}
+        </main>
 
-            <ul class="sidebar__nav">
-                <li>
-                    <a href="{% url 'public_timeline' %}" class="sidebar__link">
-                        <svg class="sidebar__link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
-                        Explore
-                    </a>
-                </li>
-                {% if user.is_authenticated %}
-                <li>
-                    <a href="{% url 'my_stream' %}" class="sidebar__link">
-                        <svg class="sidebar__link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a9 9 0 0 1 9 9"></path><path d="M4 4a16 16 0 0 1 16 16"></path><circle cx="5" cy="19" r="1"></circle></svg>
-                        Stream
-                    </a>
-                </li>
-                <li>
-                    <a href="{% url 'my_profile' %}" class="sidebar__link">
-                        <svg class="sidebar__link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-                        My Profile
-                    </a>
-                </li>
-                {% if user.author_profile %}
-                <li>
-                    <a href="{% url 'web_entry_create' author_serial=user.author_profile.id %}" class="sidebar__link">
-                        <svg class="sidebar__link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                        Create Entry
-                    </a>
-                </li>
-                {% endif %}
-                <li>
-                    <a href="{% url 'web_follow_requests' %}" class="sidebar__link">
-                        <svg class="sidebar__link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="20" y1="8" x2="20" y2="14"></line><line x1="23" y1="11" x2="17" y2="11"></line></svg>
-                        Follow Requests
-                        {% if pending_follow_requests_count %}
-                        <span class="sidebar__badge">{{ pending_follow_requests_count }}</span>
-                        {% endif %}
-                    </a>
-                </li>
-                <li>
-                    <a href="{% url 'web_remote_authors' %}" class="sidebar__link">
-                        <svg class="sidebar__link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-                        Remote Authors
-                    </a>
-                </li>
-                {% if user.is_staff %}
-                <li>
-                    <a href="{% url 'admin_dashboard' %}" class="sidebar__link sidebar__link--admin">
-                        <svg class="sidebar__link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-                        Admin
-                    </a>
-                </li>
-                {% endif %}
-                {% endif %}
-            </ul>
+        <aside class="right-sidebar" aria-label="Supplementary content">
+            {% include 'partials/right_sidebar.html' %}
+        </aside>
 
-            <div class="sidebar__footer">
-                {% if user.is_authenticated %}
-                <form method="post" action="{% url 'logout' %}" class="sidebar__logout">
-                    {% csrf_token %}
-                    <button type="submit">
-                        <svg class="sidebar__link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
-                        Logout
-                    </button>
-                </form>
-                {% else %}
-                <a href="{% url 'login' %}" class="sidebar__link">Login</a>
-                <a href="{% url 'signup' %}" class="sidebar__link">Sign up</a>
-                {% endif %}
-            </div>
-        </nav>
-
-        <div class="layout__overlay" id="layout-overlay"></div>
-
-        <div class="layout__main">
-            <div class="toast-container" id="toast-container"></div>
-            <div class="content">
-                {% block content %}
-                <div class="home-hero">
-                    <h1 class="home-hero__title">Build your social space.</h1>
-                    <p class="home-hero__text">Write entries, follow authors, and keep track of your feed from one clean dashboard.</p>
-                    <div class="home-hero__actions">
-                        <a href="{% url 'public_timeline' %}" class="btn">Explore public entries</a>
-                        {% if user.is_authenticated %}
-                        <a href="{% url 'my_stream' %}" class="btn btn--secondary">Open My Feed</a>
-                        <a href="{% url 'my_profile' %}" class="btn btn--secondary">Go to My Profile</a>
-                        {% else %}
-                        <a href="{% url 'login' %}" class="btn btn--secondary">Login to continue</a>
-                        <a href="{% url 'signup' %}" class="btn btn--secondary">Sign up</a>
-                        {% endif %}
-                    </div>
-                </div>
-                {% endblock %}
-            </div>
-        </div>
     </div>
 
     <script src="{% static 'js/utils.js' %}"></script>
