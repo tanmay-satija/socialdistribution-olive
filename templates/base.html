@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="{% static 'css/pages.css' %}">
     <link rel="stylesheet" href="{% static 'css/admin.css' %}">
     <link rel="stylesheet" href="{% static 'css/responsive.css' %}">
+    {% block extra_css %}{% endblock %}
 </head>
 <body>
     <div id="global-spinner" class="spinner-overlay" aria-hidden="true">
@@ -47,7 +48,9 @@
         </main>
 
         <aside class="right-sidebar" aria-label="Supplementary content">
+            {% block right_sidebar %}
             {% include 'partials/right_sidebar.html' %}
+            {% endblock %}
         </aside>
 
     </div>

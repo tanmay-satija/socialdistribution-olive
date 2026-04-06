@@ -1,145 +1,290 @@
-{% extends "base.html" %}
+{% extends 'base.html' %}
+{% load static %}
 {% load entry_filters %}
-{% block title %}{{ entry.title|default:"Entry" }} - {{ profile_author.displayName|default:profile_author.id }}{% endblock %}
+
+{% block title %}{{ entry.title }}{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/entry_detail.css' %}">
+{% endblock %}
+
 {% block content %}
-<article class="panel">
-    <div class="entry-detail__header">
-        <h2 class="entry-detail__title">{{ entry.title|default:"(no title)" }}</h2>
-        <div class="entry-detail__meta">
-            <div class="avatar avatar--sm" data-name="{{ entry.author.displayName|default:entry.author.id }}">
-                {% if entry.author.profileImage %}
-                <img src="{{ entry.author.profileImage }}" alt="" class="avatar__img">
-                {% endif %}
+
+<a class="entry-detail__back" href="{% url 'my_stream' %}">
+    <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+    Back to Stream
+</a>
+
+<article class="entry-detail">
+
+    <h1 class="entry-detail__title">{{ entry.title }}</h1>
+
+    <div class="entry-detail__meta-row">
+
+        <div class="entry-detail__author">
+            {% if entry.author.profileImage %}
+            <img class="entry-detail__author-avatar"
+                 src="{{ entry.author.profileImage }}"
+                 alt="{{ entry.author.displayName }}">
+            {% else %}
+            <div class="entry-detail__author-avatar entry-detail__author-avatar--placeholder" aria-hidden="true">
+                {{ entry.author.displayName|slice:":1"|upper }}
             </div>
-            <a href="{% url 'web_profile' author_serial=entry.author.id %}">{{ entry.author.displayName|default:entry.author.id }}</a>
-            <span class="card__meta-sep"></span>
-            <time data-timestamp="{{ entry.published|date:'c' }}" data-timestamp-full="{{ entry.published|date:'Y-m-d H:i' }}">{{ entry.published|date:"Y-m-d H:i" }}</time>
-            <span class="card__meta-sep"></span>
-            <span class="badge badge--{{ entry.visibility|lower }}">{{ entry.visibility }}</span>
+            {% endif %}
+            <div class="entry-detail__author-info">
+                <span class="entry-detail__author-name">{{ entry.author.displayName }}</span>
+                <span class="entry-detail__author-handle">
+                    @{% if entry.author.user %}{{ entry.author.user.username|upper }}{% else %}{{ entry.author.displayName|upper }}{% endif %}
+                </span>
+            </div>
         </div>
+
+        <div class="entry-detail__meta">
+            <span class="badge badge--{{ entry.visibility|lower }}">{{ entry.visibility }}</span>
+            <span class="entry-detail__date">Published {{ entry.published|date:"M d, Y" }}</span>
+        </div>
+
     </div>
 
-    <div class="share-bar" aria-label="Share this entry">
-        <span class="share-bar__label">Link</span>
-        <input type="text" id="share-link" class="share-bar__input" readonly
-            value="{{ request.scheme }}://{{ request.get_host }}{% url 'web_entry_detail' author_serial=profile_author.id entry_serial=entry.id %}">
-        <button type="button" class="btn btn--sm btn--secondary" data-copy-target="share-link">Copy link</button>
-    </div>
-
-    {% if entry.is_image %}
-    <div class="share-bar" aria-label="Use this image in CommonMark">
-        <span class="share-bar__label">Markdown</span>
-        <input type="text" id="markdown-snippet" class="share-bar__input" readonly
-            value="![{{ entry.description|default:entry.title }}]({{ request.scheme }}://{{ request.get_host }}/api/authors/{{ profile_author.id }}/entries/{{ entry.id }}/image/)">
-        <button type="button" class="btn btn--sm btn--secondary" data-copy-target="markdown-snippet">Copy markdown</button>
-    </div>
-    {% endif %}
-
-    {% if entry.description %}
-    <p class="card__description">{{ entry.description }}</p>
+    {% if entry.contentType == 'image/png;base64' or entry.contentType == 'image/jpeg;base64' %}
+    <img class="entry-detail__cover"
+         src="/api/authors/{{ entry.author.id }}/entries/{{ entry.id }}/image/"
+         alt="{{ entry.title }}">
     {% endif %}
 
     <div class="entry-detail__body">
-        {% if entry.is_image %}
-        <figure>
-            <img src="/api/authors/{{ profile_author.id }}/entries/{{ entry.id }}/image/"
-                alt="{{ entry.description|default:entry.title }}">
-        </figure>
-        {% elif entry.contentType == "text/markdown" %}
-        <div class="card__content card__content--markdown">{{ entry.content|markdown_to_html }}</div>
+        {% if entry.contentType == 'text/markdown' %}
+            {{ entry.content|markdown_to_html }}
         {% else %}
-        <div class="card__content card__content--plain">{{ entry.content|linebreaks }}</div>
+            {{ entry.content|linebreaks }}
         {% endif %}
     </div>
 
-    <section class="entry-detail__likes">
-        <h3>Likes</h3>
-        <p class="entry-detail__likes-count">
-            {{ likes_count|default:0 }} like{{ likes_count|default:0|pluralize }}
-        </p>
-        {% if request.user.is_authenticated %}
-        <form method="post" class="inline-form">
-            {% csrf_token %}
-            {% if user_has_liked %}
-            <input type="hidden" name="like_action" value="unlike">
-            <button type="submit" class="btn btn--secondary"
-                {% if profile_author.is_remote %}disabled title="Remote nodes do not support unliking"{% endif %}>
-                {% if profile_author.is_remote %}Liked{% else %}Unlike{% endif %}
-            </button>
-            {% else %}
-            <input type="hidden" name="like_action" value="like">
-            <button type="submit" class="btn">Like</button>
-            {% endif %}
-        </form>
-        {% else %}
-        <p class="meta"><a href="{% url 'login' %}?next={{ request.path }}">Log in</a> to like this entry.</p>
-        {% endif %}
-    </section>
+    <div class="entry-detail__actions">
 
-    <section class="entry-detail__comments">
-        <h3>Comments</h3>
-        {% if comments %}
-        {% for c in comments %}
-        <article class="comment">
-            <div class="comment__header">
-                <div class="avatar avatar--sm" data-name="{{ c.author.displayName|default:c.author.id }}">
-                    {% if c.author.profileImage %}
-                    <img src="{{ c.author.profileImage }}" alt="" class="avatar__img">
+        <div class="entry-detail__actions-left">
+
+            <form method="post"
+                  action="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">
+                {% csrf_token %}
+                <input type="hidden" name="like_action"
+                       value="{% if user_has_liked %}unlike{% else %}like{% endif %}">
+                <button type="submit"
+                        class="action-btn {% if user_has_liked %}action-btn--liked{% endif %}"
+                        aria-label="{% if user_has_liked %}Unlike this entry{% else %}Like this entry{% endif %}">
+                    <span class="material-symbols-outlined {% if user_has_liked %}icon--fill{% endif %}"
+                          aria-hidden="true">favorite</span>
+                    <span>{{ likes_count }}</span>
+                </button>
+            </form>
+
+            <a class="action-btn" href="#comments"
+               aria-label="View {{ comments|length }} comment{{ comments|length|pluralize }}">
+                <span class="material-symbols-outlined" aria-hidden="true">chat_bubble</span>
+                <span>{{ comments|length }}</span>
+            </a>
+
+        </div>
+
+        <div class="entry-detail__actions-right">
+
+            <button class="action-btn" aria-label="Copy link to share"
+                    onclick="navigator.clipboard && navigator.clipboard.writeText(window.location.href)">
+                <span class="material-symbols-outlined" aria-hidden="true">share</span>
+            </button>
+
+            <button class="action-btn" aria-label="Bookmark this entry">
+                <span class="material-symbols-outlined" aria-hidden="true">bookmark</span>
+            </button>
+
+        </div>
+
+    </div>
+
+    {% if can_edit %}
+    <div class="entry-detail__owner-actions">
+        <a class="entry-menu__item"
+           href="{% url 'web_entry_edit' author_serial=entry.author.id entry_serial=entry.id %}">
+            Edit entry
+        </a>
+        <form method="post"
+              action="{% url 'web_entry_delete' author_serial=entry.author.id entry_serial=entry.id %}">
+            {% csrf_token %}
+            <button type="submit"
+                    class="entry-menu__item entry-menu__item--danger"
+                    onclick="return confirm('Delete this entry?')">
+                Delete entry
+            </button>
+        </form>
+    </div>
+    {% endif %}
+
+</article>
+
+<section class="comments" id="comments">
+
+    <div class="comments__header">
+        <h2 class="comments__title">Comments ({{ comments|length }})</h2>
+        <div class="comments__sort" role="button" tabindex="0" aria-label="Sort comments">
+            <span class="comments__sort-label">Sort by:</span>
+            <span class="comments__sort-value">Latest</span>
+            <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
+        </div>
+    </div>
+
+    {% if user.is_authenticated %}
+    <div class="comment-compose">
+        {% if request.user.author_profile and request.user.author_profile.profileImage %}
+        <img class="comment-compose__avatar"
+             src="{{ request.user.author_profile.profileImage }}"
+             alt="{{ request.user.username }}">
+        {% else %}
+        <div class="comment-compose__avatar comment-compose__avatar--placeholder" aria-hidden="true">
+            {{ request.user.username|slice:":1"|upper }}
+        </div>
+        {% endif %}
+        <div class="comment-compose__form">
+            <form method="post"
+                  action="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">
+                {% csrf_token %}
+                <textarea class="comment-compose__input"
+                          name="comment"
+                          placeholder="Write a thoughtful comment..."
+                          rows="3"
+                          aria-label="Write a comment"
+                          required></textarea>
+                <div class="comment-compose__actions">
+                    <button type="submit" class="btn-post-comment">Post</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="comment-list">
+        {% for comment in comments %}
+        <div class="comment-item">
+            {% if comment.author.profileImage %}
+            <img class="comment-item__avatar"
+                 src="{{ comment.author.profileImage }}"
+                 alt="{{ comment.author.displayName }}">
+            {% else %}
+            <div class="comment-item__avatar comment-item__avatar--placeholder" aria-hidden="true">
+                {{ comment.author.displayName|slice:":1"|upper }}
+            </div>
+            {% endif %}
+            <div class="comment-item__body">
+                <div class="comment-item__header">
+                    <span class="comment-item__name">{{ comment.author.displayName }}</span>
+                    <span class="comment-item__time">{{ comment.published|timesince }} ago</span>
+                </div>
+                <p class="comment-item__text">{{ comment.comment }}</p>
+                <div class="comment-item__actions">
+                    <button class="comment-action-btn comment-action-btn--reply" type="button">
+                        Reply
+                    </button>
+                    {% if user.is_authenticated %}
+                    <form method="post"
+                          action="{% url 'web_entry_detail' author_serial=entry.author.id entry_serial=entry.id %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="comment_id" value="{{ comment.id }}">
+                        <input type="hidden" name="comment_like_action"
+                               value="{% if comment.user_has_liked %}unlike{% else %}like{% endif %}">
+                        <button type="submit"
+                                class="comment-action-btn comment-action-btn--like {% if comment.user_has_liked %}comment-action-btn--liked{% endif %}"
+                                aria-label="{% if comment.user_has_liked %}Unlike comment{% else %}Like comment{% endif %}">
+                            <span class="material-symbols-outlined {% if comment.user_has_liked %}icon--fill{% endif %}"
+                                  aria-hidden="true">thumb_up</span>
+                            {{ comment.likes_count }}
+                        </button>
+                    </form>
+                    {% else %}
+                    <span class="comment-action-btn comment-action-btn--like">
+                        <span class="material-symbols-outlined" aria-hidden="true">thumb_up</span>
+                        {{ comment.likes_count }}
+                    </span>
                     {% endif %}
                 </div>
-                <a href="{% url 'web_profile' author_serial=c.author.id %}" class="comment__author">{{ c.author.displayName|default:c.author.id }}</a>
-                <time class="comment__time" data-timestamp="{{ c.published|date:'c' }}" data-timestamp-full="{{ c.published|date:'Y-m-d H:i' }}">{{ c.published|date:"Y-m-d H:i" }}</time>
             </div>
-            <div class="comment__body">
-                {{ c.comment|linebreaks }}
-            </div>
-            <div class="comment__likes">
-                <span>{{ c.likes_count|default:0 }} like{{ c.likes_count|default:0|pluralize }}</span>
-                {% if request.user.is_authenticated %}
-                <form method="post" class="inline-form">
-                    {% csrf_token %}
-                    <input type="hidden" name="comment_id" value="{{ c.id }}">
-                    {% if c.user_has_liked %}
-                    <input type="hidden" name="comment_like_action" value="unlike">
-                    <button type="submit" class="btn btn--sm btn--secondary"
-                        {% if profile_author.is_remote %}disabled title="Remote nodes do not support unliking"{% endif %}>
-                        {% if profile_author.is_remote %}Liked{% else %}Unlike{% endif %}
-                    </button>
-                    {% else %}
-                    <input type="hidden" name="comment_like_action" value="like">
-                    <button type="submit" class="btn btn--sm">Like</button>
-                    {% endif %}
-                </form>
-                {% endif %}
-            </div>
-        </article>
+        </div>
+        {% empty %}
+        <p class="comment-list__empty">No comments yet. Be the first to share your thoughts.</p>
         {% endfor %}
-        {% else %}
-        <p class="meta">No comments yet.</p>
-        {% endif %}
+    </div>
+    {# TODO: Comments are returned as a flat list by the view (not paginated).
+       To enable Load More, the view would need to paginate comments and pass
+       page_obj/paginator. For now the button is omitted. #}
 
-        {% if request.user.is_authenticated %}
-        <form method="post" class="comment-form">
-            {% csrf_token %}
-            <label for="id_comment">Add a comment</label>
-            <textarea name="comment" id="id_comment" rows="3" required></textarea>
-            <button type="submit" class="btn">Post comment</button>
-        </form>
-        {% else %}
-        <p class="meta"><a href="{% url 'login' %}?next={{ request.path }}">Log in</a> to comment.</p>
-        {% endif %}
-    </section>
+</section>
 
-    <nav class="entry-detail__nav">
-        <a href="{% url 'web_profile' author_serial=profile_author.id %}">&larr; Back to profile</a>
-        {% if can_edit %}
-        <a href="{% url 'web_entry_edit' author_serial=profile_author.id entry_serial=entry.id %}" class="btn btn--sm btn--secondary">Edit</a>
-        <form method="post" action="{% url 'web_entry_delete' author_serial=profile_author.id entry_serial=entry.id %}" class="inline-form">
-            {% csrf_token %}
-            <button type="submit" class="btn btn--sm btn--danger"
-                onclick="return confirm('Are you sure you want to delete this entry? This cannot be undone.')">Delete</button>
-        </form>
+{% endblock %}
+
+{% block right_sidebar %}
+
+<div class="sidebar-card">
+    <h4 class="sidebar-card__label">About the Author</h4>
+    <div class="author-card">
+        {% if entry.author.profileImage %}
+        <img class="author-card__avatar"
+             src="{{ entry.author.profileImage }}"
+             alt="{{ entry.author.displayName }}">
+        {% else %}
+        <div class="author-card__avatar author-card__avatar--placeholder" aria-hidden="true">
+            {{ entry.author.displayName|slice:":1"|upper }}
+        </div>
         {% endif %}
-    </nav>
-</article>
+        <div class="author-card__info">
+            <span class="author-card__name">{{ entry.author.displayName }}</span>
+            {# TODO: Author.description is the bio field; there is no separate title field on Author.
+               Add one to the model if a job title / tagline is needed. #}
+            <span class="author-card__title"></span>
+        </div>
+    </div>
+    <p class="author-card__bio">{{ entry.author.description }}</p>
+    {% if user.is_authenticated %}
+    <form method="post"
+          action="{% url 'web_follow_toggle' author_serial=entry.author.id %}">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="follow">
+        <input type="hidden" name="next" value="{{ request.path }}">
+        <button type="submit" class="btn-follow-author">
+            Follow @{% if entry.author.user %}{{ entry.author.user.username }}{% else %}{{ entry.author.displayName }}{% endif %}
+        </button>
+    </form>
+    {% endif %}
+</div>
+
+<div class="sidebar-card sidebar-more">
+    <h4 class="sidebar-card__label">More from {{ entry.author.displayName|truncatewords:1 }}</h4>
+    {# TODO: The view does not yet pass more_from_author.
+       Add to entry_detail view:
+         more_from_author = Entry.objects.filter(author=author, visibility=Entry.VISIBILITY_PUBLIC)
+                                         .exclude(id=entry.id).order_by('-published')[:4]
+       then add "more_from_author": more_from_author to the render() context. #}
+    {% if more_from_author %}
+        {% for other_entry in more_from_author %}
+        <a class="more-entry-link"
+           href="{% url 'web_entry_detail' author_serial=other_entry.author.id entry_serial=other_entry.id %}">
+            <span class="more-entry-link__category">{{ other_entry.visibility }}</span>
+            <span class="more-entry-link__title">{{ other_entry.title }}</span>
+        </a>
+        {% empty %}
+        <p class="sidebar-card__empty">No other entries yet.</p>
+        {% endfor %}
+    {% else %}
+    <p class="sidebar-card__empty">No other entries yet.</p>
+    {% endif %}
+</div>
+
+<div class="pro-card">
+    <div class="pro-card__header">
+        <span class="material-symbols-outlined" aria-hidden="true">auto_awesome</span>
+        <span class="pro-card__title">Pro Account</span>
+    </div>
+    <p class="pro-card__body">
+        Support independent writers and get access to exclusive analytical threads.
+    </p>
+    <button class="pro-card__btn">Upgrade to Pro</button>
+</div>
+
 {% endblock %}
