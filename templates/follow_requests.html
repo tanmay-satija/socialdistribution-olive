@@ -1,81 +1,197 @@
-{% extends "base.html" %}
+{% extends 'base.html' %}
+{% load static %}
+
 {% block title %}Follow Requests{% endblock %}
-{% block content %}
-<div class="panel">
-    <h2 class="panel__title">Follow Requests</h2>
-    {% if pending_requests %}
-    <ul class="follow-list">
-        {% for fr in pending_requests %}
-        <li class="follow-item">
-            <div class="follow-item__info">
-                <a href="{% url 'web_profile' author_serial=fr.actor.id %}" class="follow-item__author">
-                    <div class="avatar avatar--md" data-name="{{ fr.actor.displayName|default:fr.actor.id }}">
-                        {% if fr.actor.profileImage %}
-                        <img src="{{ fr.actor.profileImage }}" alt="" class="avatar__img">
-                        {% endif %}
-                    </div>
-                    <span class="follow-item__name">{{ fr.actor.displayName|default:fr.actor.id }}</span>
-                </a>
-                <span class="follow-item__date">{{ fr.created|date:"Y-m-d H:i" }}</span>
-            </div>
-            <div class="follow-item__actions">
-                <form method="post" action="{% url 'web_follow_requests' %}" class="inline-form">
-                    {% csrf_token %}
-                    <input type="hidden" name="actor_id" value="{{ fr.actor.id }}">
-                    <input type="hidden" name="decision" value="approve">
-                    <button type="submit" class="btn btn--sm btn--success">Approve</button>
-                </form>
-                <form method="post" action="{% url 'web_follow_requests' %}" class="inline-form">
-                    {% csrf_token %}
-                    <input type="hidden" name="actor_id" value="{{ fr.actor.id }}">
-                    <input type="hidden" name="decision" value="deny">
-                    <button type="submit" class="btn btn--sm btn--danger">Deny</button>
-                </form>
-            </div>
-        </li>
-        {% endfor %}
-    </ul>
-    {% else %}
-    <div class="empty-state">
-        <div class="empty-state__icon">&#128077;</div>
-        <p class="empty-state__title">No pending follow requests</p>
-        <p class="empty-state__text">You're all caught up!</p>
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/follow_requests.css' %}">
+{% endblock %}
+
+{% block right_sidebar %}
+<!-- Network Health card -->
+<div class="sidebar-card">
+  <h4 class="sidebar-card__label">Network Health</h4>
+  <div class="network-health">
+    <div class="network-health__row">
+      <span class="network-health__key">Active Nodes</span>
+      <span class="network-health__value network-health__value--online">Online</span>
     </div>
-    {% endif %}
+    <div class="network-health__row">
+      <span class="network-health__key">Sync Latency</span>
+      <span class="network-health__value">42ms</span>
+    </div>
+    <div class="network-health__bar">
+      <div class="network-health__bar-fill"></div>
+    </div>
+  </div>
 </div>
 
-{% if suggested_authors %}
-<aside class="suggested-panel">
-    <h3>People you might want to follow</h3>
-    <ul class="follow-list">
-        {% for author in suggested_authors %}
-        <li class="follow-item">
-            <a href="{% url 'web_profile' author_serial=author.id %}" class="follow-item__author">
-                <div class="avatar avatar--md" data-name="{{ author.displayName|default:author.id }}">
-                    {% if author.profileImage %}
-                    <img src="{{ author.profileImage }}" alt="" class="avatar__img">
-                    {% endif %}
-                </div>
-                <span class="follow-item__name">{{ author.displayName|default:author.id }}</span>
-            </a>
-            {% if author.has_pending_request %}
-            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="inline-form">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="cancel_request">
-                <input type="hidden" name="next" value="{% url 'web_follow_requests' %}">
-                <button type="submit" class="btn btn--sm btn--requested">Requested</button>
-            </form>
-            {% else %}
-            <form method="post" action="{% url 'web_follow_toggle' author_serial=author.id %}" class="inline-form">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="follow">
-                <input type="hidden" name="next" value="{% url 'web_follow_requests' %}">
-                <button type="submit" class="btn btn--sm btn--follow">Follow</button>
-            </form>
-            {% endif %}
-        </li>
-        {% endfor %}
-    </ul>
-</aside>
+<!-- Discovery Suggestions card -->
+<!-- TODO: Wire up real discovery data from the view when available -->
+<div class="sidebar-card">
+  <h4 class="sidebar-card__label">Discovery Suggestions</h4>
+  <div class="discovery-list">
+    <div class="discovery-item">
+      <!-- TODO: Replace with real channel/group image when backend provides it -->
+      <img class="discovery-item__img" src="" alt="Design Systems">
+      <div class="discovery-item__info">
+        <span class="discovery-item__name">Design Systems</span>
+        <span class="discovery-item__count">2.4k followers</span>
+      </div>
+      <button class="discovery-item__join" type="button">Join</button>
+    </div>
+    <div class="discovery-item">
+      <!-- TODO: Replace with real channel/group image when backend provides it -->
+      <img class="discovery-item__img" src="" alt="Future Tech">
+      <div class="discovery-item__info">
+        <span class="discovery-item__name">Future Tech</span>
+        <span class="discovery-item__count">1.8k followers</span>
+      </div>
+      <button class="discovery-item__join" type="button">Join</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+{% with pending_count=pending_requests|length %}
+
+<!-- Page header -->
+<div class="fr-header">
+  <div class="fr-header__left">
+    <h1 class="fr-header__title">Follow Requests</h1>
+    {% if pending_count > 0 %}
+    <span class="fr-header__badge"
+          aria-label="{{ pending_count }} pending follow request{{ pending_count|pluralize }}">
+      {{ pending_count }}
+    </span>
+    {% endif %}
+  </div>
+  <div class="fr-header__right">
+    <div class="fr-search">
+      <span class="material-symbols-outlined" aria-hidden="true">search</span>
+      <input type="text" placeholder="Search accounts…"
+             aria-label="Search accounts">
+    </div>
+    <button class="icon-btn" aria-label="More options" type="button">
+      <span class="material-symbols-outlined">more_horiz</span>
+    </button>
+  </div>
+</div>
+
+<!-- Section intro -->
+<div class="fr-intro">
+  <p class="fr-intro__label">Pending Connections</p>
+  <p class="fr-intro__desc">
+    Manage incoming requests from users across the distributed
+    network. Accept to grant them access to your private streams.
+  </p>
+</div>
+
+<!-- Requests list -->
+<div class="fr-list">
+  {% for fr in pending_requests %}
+
+    {% if fr.status == 'ACCEPTED' %}
+    <!-- Accepted state card -->
+    <div class="fr-card fr-card--accepted">
+      <div class="fr-card__author fr-card__author--dim">
+        <div class="fr-card__avatar-wrap">
+          {% if fr.actor.profileImage %}
+          <img class="fr-card__avatar fr-card__avatar--greyed"
+               src="{{ fr.actor.profileImage }}"
+               alt="{{ fr.actor.displayName }}">
+          {% else %}
+          <div class="fr-card__avatar fr-card__avatar--placeholder fr-card__avatar--greyed"
+               aria-hidden="true">
+            {{ fr.actor.displayName|slice:":1"|upper }}
+          </div>
+          {% endif %}
+          <div class="fr-card__avatar-badge" aria-hidden="true">
+            <span class="material-symbols-outlined">link</span>
+          </div>
+        </div>
+        <div class="fr-card__info">
+          <h3 class="fr-card__name">{{ fr.actor.displayName }}</h3>
+          <p class="fr-card__node">{{ fr.actor.host }}</p>
+          <p class="fr-card__status fr-card__status--accepted">
+            <span class="material-symbols-outlined fr-card__status-icon"
+                  aria-hidden="true">check_circle</span>
+            Accepted
+          </p>
+        </div>
+      </div>
+      <span class="fr-card__added-label">Added to followers</span>
+    </div>
+
+    {% else %}
+    <!-- Pending state card -->
+    <div class="fr-card fr-card--pending">
+      <div class="fr-card__author">
+        <div class="fr-card__avatar-wrap">
+          {% if fr.actor.profileImage %}
+          <img class="fr-card__avatar"
+               src="{{ fr.actor.profileImage }}"
+               alt="{{ fr.actor.displayName }}">
+          {% else %}
+          <div class="fr-card__avatar fr-card__avatar--placeholder"
+               aria-hidden="true">
+            {{ fr.actor.displayName|slice:":1"|upper }}
+          </div>
+          {% endif %}
+          <div class="fr-card__avatar-badge" aria-hidden="true">
+            <span class="material-symbols-outlined">link</span>
+          </div>
+        </div>
+        <div class="fr-card__info">
+          <h3 class="fr-card__name">{{ fr.actor.displayName }}</h3>
+          <p class="fr-card__node">{{ fr.actor.host }}</p>
+          <p class="fr-card__status fr-card__status--pending">Wants to follow you</p>
+        </div>
+      </div>
+      <div class="fr-card__actions">
+        <form method="post" action="{% url 'web_follow_requests' %}">
+          {% csrf_token %}
+          <input type="hidden" name="actor_id" value="{{ fr.actor.id }}">
+          <input type="hidden" name="decision" value="approve">
+          <button type="submit" class="btn-accept">Accept</button>
+        </form>
+        <form method="post" action="{% url 'web_follow_requests' %}">
+          {% csrf_token %}
+          <input type="hidden" name="actor_id" value="{{ fr.actor.id }}">
+          <input type="hidden" name="decision" value="deny">
+          <button type="submit" class="btn-decline">Decline</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
+
+  {% endfor %}
+</div>
+
+<!-- Empty state — only rendered when no pending requests -->
+{% if not pending_requests %}
+<div class="fr-empty">
+  <div class="fr-empty__visual">
+    <div class="fr-empty__glow"></div>
+    <span class="material-symbols-outlined fr-empty__icon"
+          aria-hidden="true">all_inbox</span>
+  </div>
+  <h2 class="fr-empty__title">You're all caught up</h2>
+  <p class="fr-empty__desc">
+    No pending follow requests. You've reviewed all
+    incoming connections for now.
+  </p>
+  {% if user.author_profile %}
+  <a href="{% url 'web_followers_list' author_serial=user.author_profile.id %}"
+     class="fr-empty__btn">
+    View Follower History
+  </a>
+  {% else %}
+  <a href="#" class="fr-empty__btn">View Follower History</a>
+  {% endif %}
+</div>
 {% endif %}
+
+{% endwith %}
 {% endblock %}
