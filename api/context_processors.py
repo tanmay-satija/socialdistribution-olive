@@ -9,14 +9,19 @@ from .models import FollowRequest
 
 
 def follow_requests_count(request):
-    """Add pending_follow_requests_count to template context for authenticated users."""
+    """Add sidebar author context and pending follow request count."""
     if not hasattr(request, "user") or not request.user.is_authenticated:
-        return {}
+        return {"current_author": None, "pending_follow_requests_count": 0}
+
     author = getattr(request.user, "author_profile", None)
     if author is None:
-        return {}
+        return {"current_author": None, "pending_follow_requests_count": 0}
+
     count = FollowRequest.objects.filter(
         object=author,
         status=FollowRequest.STATUS_PENDING,
     ).count()
-    return {"pending_follow_requests_count": count}
+    return {
+        "current_author": author,
+        "pending_follow_requests_count": count,
+    }

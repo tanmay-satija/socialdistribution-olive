@@ -7,58 +7,205 @@
     {% load static %}
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
 </head>
-<body>
-    <div id="global-spinner" class="spinner-overlay" style="display: none;" aria-hidden="true">
+<body class="{% if user.is_authenticated %}shell-authenticated{% else %}shell-guest{% endif %}">
+    <div id="global-spinner" class="spinner-overlay" hidden aria-hidden="true">
         <div class="spinner"></div>
     </div>
-    <div class="page-backdrop" aria-hidden="true"></div>
-    <header class="site-header">
-        <div class="site-header-inner">
-            <nav class="nav-links">
-                <a href="{% url 'home' %}">Home</a>
-                <a href="{% url 'public_timeline' %}">Explore</a>
-                {% if user.is_authenticated %}
-                <a href="{% url 'my_stream' %}">My Feed</a>
-                <a href="{% url 'web_remote_authors' %}">Remote Authors</a>
-                <a href="{% url 'web_follow_requests' %}" class="nav-requests{% if pending_follow_requests_count %} nav-requests-active{% endif %}">Requests{% if pending_follow_requests_count %} <span class="nav-badge">{{ pending_follow_requests_count }}</span>{% endif %}</a>
-                <a href="{% url 'my_profile' %}">My profile</a>
-                {% if user.is_staff %}
-                <a href="{% url 'admin_dashboard' %}" class="nav-admin">Admin</a>
+
+    <div class="shell-overlay" data-shell-close></div>
+
+    <div class="app-shell">
+        <aside class="shell-sidebar" id="shell-sidebar" aria-label="Primary navigation">
+            <div class="sidebar-ambient" aria-hidden="true">
+                <span class="ambient-orbit ambient-orbit-a"></span>
+                <span class="ambient-orbit ambient-orbit-b"></span>
+                <span class="ambient-grid"></span>
+            </div>
+
+            <div class="sidebar-top">
+                <a href="{% url 'home' %}" class="brand-lockup" data-shell-nav data-match="exact" data-section="Overview">
+                    <span class="brand-mark">SD</span>
+                    <span class="brand-copy">
+                        <strong>SocialDistribution</strong>
+                        <span>Distributed social workspace</span>
+                    </span>
+                </a>
+
+                <button type="button" class="mobile-nav-close" data-shell-close aria-label="Close navigation">Close</button>
+            </div>
+
+            <div class="sidebar-intro">
+                <p class="sidebar-kicker">Node workspace</p>
+                <p class="sidebar-copy">A calmer control surface for local profiles, shared feeds, remote authors, and moderation.</p>
+            </div>
+
+            {% if user.is_authenticated %}
+            <section class="sidebar-profile">
+                {% if current_author and current_author.profileImage %}
+                <img src="{{ current_author.profileImage }}" alt="" class="sidebar-avatar" width="56" height="56">
+                {% else %}
+                <span class="sidebar-avatar sidebar-avatar-fallback">
+                    {% if current_author %}
+                    {{ current_author.displayName|default:user.username|slice:":1"|upper }}
+                    {% else %}
+                    {{ user.username|slice:":1"|upper }}
+                    {% endif %}
+                </span>
                 {% endif %}
+                <div class="sidebar-profile-copy">
+                    <strong>{% if current_author %}{{ current_author.displayName|default:user.username }}{% else %}{{ user.username }}{% endif %}</strong>
+                    <span>@{{ user.username }}</span>
+                    {% if pending_follow_requests_count %}
+                    <span class="sidebar-profile-meta">{{ pending_follow_requests_count }} pending request{{ pending_follow_requests_count|pluralize }}</span>
+                    {% endif %}
+                </div>
+            </section>
+            {% endif %}
+
+            <nav class="shell-nav">
+                <a href="{% url 'home' %}" class="shell-nav-link{% if request.resolver_match.url_name == 'home' %} is-active{% endif %}" data-shell-nav data-match="exact" data-section="Overview">
+                    <span class="shell-nav-label">Home</span>
+                    <span class="shell-nav-meta">Welcome and shortcuts</span>
+                </a>
+                <a href="{% url 'public_timeline' %}" class="shell-nav-link{% if request.resolver_match.url_name == 'public_timeline' %} is-active{% endif %}" data-shell-nav data-match="exact" data-section="Explore">
+                    <span class="shell-nav-label">Explore</span>
+                    <span class="shell-nav-meta">Public activity across the node</span>
+                </a>
+
+                {% if user.is_authenticated %}
+                <a href="{% url 'my_stream' %}" class="shell-nav-link{% if request.resolver_match.url_name == 'my_stream' %} is-active{% endif %}" data-shell-nav data-match="exact" data-section="My Feed">
+                    <span class="shell-nav-label">My Feed</span>
+                    <span class="shell-nav-meta">Followed, friendly, and remote posts</span>
+                </a>
+                <a href="{% url 'web_remote_authors' %}" class="shell-nav-link{% if request.resolver_match.url_name == 'web_remote_authors' %} is-active{% endif %}" data-shell-nav data-match="exact" data-section="Remote Authors">
+                    <span class="shell-nav-label">Remote Authors</span>
+                    <span class="shell-nav-meta">Discover connected nodes</span>
+                </a>
+                <a href="{% url 'web_follow_requests' %}" class="shell-nav-link nav-requests{% if request.resolver_match.url_name == 'web_follow_requests' %} is-active{% endif %}{% if pending_follow_requests_count %} nav-requests-active{% endif %}" data-shell-nav data-match="exact" data-section="Requests">
+                    <span class="shell-nav-label">Requests</span>
+                    <span class="shell-nav-meta">Approvals and suggestions</span>
+                    {% if pending_follow_requests_count %}
+                    <span class="nav-badge">{{ pending_follow_requests_count }}</span>
+                    {% endif %}
+                </a>
+                {% if current_author %}
+                <a href="{% url 'web_profile' author_serial=current_author.id %}" class="shell-nav-link{% if current_author.id|stringformat:'s' in request.path %} is-active{% endif %}" data-shell-nav data-match="prefix" data-section="Profile">
+                    <span class="shell-nav-label">My Profile</span>
+                    <span class="shell-nav-meta">Entries, follows, and profile controls</span>
+                </a>
+                {% else %}
+                <a href="{% url 'my_profile' %}" class="shell-nav-link" data-shell-nav data-match="prefix" data-section="Profile">
+                    <span class="shell-nav-label">My Profile</span>
+                    <span class="shell-nav-meta">Set up your author profile</span>
+                </a>
+                {% endif %}
+                {% if user.is_staff %}
+                <a href="{% url 'admin_dashboard' %}" class="shell-nav-link{% if '/admin-panel/' in request.path %} is-active{% endif %}" data-shell-nav data-match="prefix" data-section="Admin">
+                    <span class="shell-nav-label">Admin</span>
+                    <span class="shell-nav-meta">Authors, approvals, and nodes</span>
+                </a>
+                {% endif %}
+                {% else %}
+                <a href="{% url 'login' %}" class="shell-nav-link{% if request.resolver_match.url_name == 'login' %} is-active{% endif %}" data-shell-nav data-match="exact" data-section="Login">
+                    <span class="shell-nav-label">Login</span>
+                    <span class="shell-nav-meta">Return to your local node</span>
+                </a>
+                <a href="{% url 'signup' %}" class="shell-nav-link{% if request.resolver_match.url_name == 'signup' %} is-active{% endif %}" data-shell-nav data-match="exact" data-section="Sign Up">
+                    <span class="shell-nav-label">Sign up</span>
+                    <span class="shell-nav-meta">Create a local account</span>
+                </a>
+                {% endif %}
+            </nav>
+
+            <div class="sidebar-footer">
+                {% if current_author %}
+                <a href="{% url 'web_entry_create' author_serial=current_author.id %}" class="btn btn-primary btn-block">Write a new entry</a>
+                {% elif user.is_authenticated %}
+                <a href="{% url 'my_profile' %}" class="btn btn-primary btn-block" data-shell-nav data-match="prefix" data-section="Profile">Open my workspace</a>
+                {% else %}
+                <a href="{% url 'signup' %}" class="btn btn-primary btn-block" data-shell-nav data-match="exact" data-section="Sign Up">Create your account</a>
+                {% endif %}
+
+                <a href="/api/authors/" class="sidebar-utility-link" data-no-shell-nav title="For developers and alternate clients">Open API surface</a>
+
+                {% if user.is_authenticated %}
                 <form method="post" action="{% url 'logout' %}" class="nav-logout-form">
                     {% csrf_token %}
-                    <button type="submit">Logout</button>
+                    <button type="submit" class="btn btn-secondary btn-block">Log out</button>
                 </form>
-                {% else %}
-                <a href="{% url 'login' %}">Login</a>
-                <a href="{% url 'signup' %}">Sign up</a>
-                {% endif %}
-                <a href="/api/authors/" class="nav-api"
-                    title="For developers and alternate clients—manage entries in the browser above">API</a>
-            </nav>
-            <h1>SocialDistribution</h1>
-            <p>CMPUT 404 - Distributed Social Networking</p>
-        </div>
-    </header>
-    <div class="toast-container" id="toast-container"></div>
-    <main class="site-main">
-        {% block content %}
-        <section class="home-panel">
-            <h2>Build your local social space.</h2>
-            <p>Write entries, follow authors, and keep track of your feed from one clean dashboard.</p>
-            <div class="home-actions">
-                <a href="{% url 'public_timeline' %}" class="btn">Explore public entries</a>
-                {% if user.is_authenticated %}
-                <a href="{% url 'my_stream' %}" class="btn">Open My Feed</a>
-                <a href="{% url 'my_profile' %}" class="btn">Go to My profile</a>
-                {% else %}
-                <a href="{% url 'login' %}" class="btn">Login to continue</a>
-                <a href="{% url 'signup' %}" class="btn">Sign up</a>
                 {% endif %}
             </div>
-        </section>
-        {% endblock %}
-    </main>
+        </aside>
+
+        <div class="shell-workspace">
+            <header class="workspace-header">
+                <div class="workspace-heading">
+                    <button type="button" class="mobile-nav-toggle" data-shell-open aria-label="Open navigation">Menu</button>
+                    <p class="workspace-kicker" id="workspace-kicker">Distributed social networking</p>
+                    <h1 class="workspace-title" id="workspace-title">SocialDistribution</h1>
+                    <p class="workspace-subtitle" id="workspace-subtitle">Publish locally, browse globally, and keep node workflows in one place.</p>
+                </div>
+
+                <div class="workspace-status">
+                    <span class="workspace-pill">CMPUT 404</span>
+                    {% if user.is_authenticated %}
+                    <span class="workspace-pill workspace-pill-strong">{% if current_author %}{{ current_author.displayName|default:user.username }}{% else %}{{ user.username }}{% endif %}</span>
+                    {% else %}
+                    <span class="workspace-pill">Guest session</span>
+                    {% endif %}
+                </div>
+            </header>
+
+            <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+            <main class="site-main" id="app-main">
+                <div class="content-stage" id="content-stage">
+                    <div id="app-content">
+                        {% block content %}
+                        <section class="home-panel">
+                            <div class="home-panel-copy">
+                                <p class="section-kicker">Local node control</p>
+                                <h2>Run your social graph from a sharper workspace.</h2>
+                                <p>Keep public publishing, friend-only visibility, remote discovery, and moderation inside one interface that respects the distributed model behind the app.</p>
+                                <div class="home-actions">
+                                    <a href="{% url 'public_timeline' %}" class="btn btn-primary" data-shell-nav data-match="exact" data-section="Explore">Explore public entries</a>
+                                    {% if user.is_authenticated %}
+                                    <a href="{% url 'my_stream' %}" class="btn btn-secondary" data-shell-nav data-match="exact" data-section="My Feed">Open My Feed</a>
+                                    {% if current_author %}
+                                    <a href="{% url 'web_profile' author_serial=current_author.id %}" class="btn btn-secondary" data-shell-nav data-match="prefix" data-section="Profile">Go to My Profile</a>
+                                    {% endif %}
+                                    {% else %}
+                                    <a href="{% url 'login' %}" class="btn btn-secondary" data-shell-nav data-match="exact" data-section="Login">Login</a>
+                                    <a href="{% url 'signup' %}" class="btn btn-secondary" data-shell-nav data-match="exact" data-section="Sign Up">Sign up</a>
+                                    {% endif %}
+                                </div>
+                            </div>
+
+                            <div class="home-grid">
+                                <article class="home-highlight">
+                                    <span class="home-highlight-label">Visibility</span>
+                                    <strong>Public, unlisted, and friends-only posting stay intact.</strong>
+                                    <p>Every existing entry mode still works; the redesign only changes presentation and navigation flow.</p>
+                                </article>
+                                <article class="home-highlight">
+                                    <span class="home-highlight-label">Discovery</span>
+                                    <strong>Track local authors and remote nodes from the same shell.</strong>
+                                    <p>Explore public timelines, remote author directories, and follow requests without jumping between unrelated layouts.</p>
+                                </article>
+                                <article class="home-highlight">
+                                    <span class="home-highlight-label">Control</span>
+                                    <strong>Authoring, moderation, and node admin remain available.</strong>
+                                    <p>The right pane swaps pages without reloading the whole shell, but all server-side routes and forms still behave normally.</p>
+                                </article>
+                            </div>
+                        </section>
+                        {% endblock %}
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
     <script>
         (function () {
             var ICONS = {
@@ -68,60 +215,281 @@
                 warning: '<svg class="toast-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>'
             };
             var DURATION = 5000;
-            var container = document.getElementById('toast-container');
+            var loadedScripts = new Set(
+                Array.prototype.slice.call(document.scripts)
+                    .map(function (script) { return script.src; })
+                    .filter(Boolean)
+            );
+            var spinner = document.getElementById('global-spinner');
+            var sidebar = document.getElementById('shell-sidebar');
+            var content = document.getElementById('app-content');
+            var contentStage = document.getElementById('content-stage');
+            var toastContainer = document.getElementById('toast-container');
+            var workspaceTitle = document.getElementById('workspace-title');
+            var workspaceKicker = document.getElementById('workspace-kicker');
+            var workspaceSubtitle = document.getElementById('workspace-subtitle');
+            var pendingNavigation = null;
+            var spinnerTimer = null;
+
+            function normalizeTitle(value) {
+                return (value || '').replace(/\s*-\s*CMPUT 404\s*$/, '').trim() || 'SocialDistribution';
+            }
+
+            function scheduleSpinner() {
+                clearTimeout(spinnerTimer);
+                spinnerTimer = setTimeout(function () {
+                    if (spinner) {
+                        spinner.hidden = false;
+                        spinner.setAttribute('aria-hidden', 'false');
+                    }
+                }, 220);
+            }
+
+            function hideSpinner() {
+                clearTimeout(spinnerTimer);
+                if (spinner) {
+                    spinner.hidden = true;
+                    spinner.setAttribute('aria-hidden', 'true');
+                }
+            }
+
+            function openSidebar() {
+                document.body.classList.add('shell-nav-open');
+            }
+
+            function closeSidebar() {
+                document.body.classList.remove('shell-nav-open');
+            }
+
+            function setActiveNav(targetUrl) {
+                var currentUrl = new URL(targetUrl, window.location.origin);
+                document.querySelectorAll('[data-shell-nav]').forEach(function (link) {
+                    var linkUrl = new URL(link.href, window.location.origin);
+                    var mode = link.getAttribute('data-match') || (linkUrl.pathname === '/' ? 'exact' : 'prefix');
+                    var isActive = mode === 'exact'
+                        ? currentUrl.pathname === linkUrl.pathname
+                        : currentUrl.pathname.indexOf(linkUrl.pathname) === 0;
+                    link.classList.toggle('is-active', isActive);
+                    if (isActive) {
+                        link.setAttribute('aria-current', 'page');
+                    } else {
+                        link.removeAttribute('aria-current');
+                    }
+                });
+            }
+
+            function syncWorkspaceChrome() {
+                var activeNav = document.querySelector('[data-shell-nav].is-active');
+                var pageTitle = normalizeTitle(document.title);
+                workspaceTitle.textContent = pageTitle;
+                workspaceKicker.textContent = activeNav ? activeNav.getAttribute('data-section') || 'Workspace' : 'Distributed social networking';
+                workspaceSubtitle.textContent = activeNav
+                    ? (activeNav.querySelector('.shell-nav-meta') ? activeNav.querySelector('.shell-nav-meta').textContent : 'Everything stays server-backed and functional.')
+                    : 'Publish locally, browse globally, and keep node workflows in one place.';
+            }
+
+            function focusContentHeading() {
+                var heading = content.querySelector('h1, h2, [data-page-heading]');
+                if (!heading) return;
+                if (!heading.hasAttribute('tabindex')) {
+                    heading.setAttribute('tabindex', '-1');
+                }
+                heading.focus({preventScroll: true});
+            }
+
+            async function activateScripts(root) {
+                var scripts = Array.prototype.slice.call(root.querySelectorAll('script'));
+                for (var i = 0; i < scripts.length; i += 1) {
+                    var oldScript = scripts[i];
+                    var newScript = document.createElement('script');
+
+                    Array.prototype.slice.call(oldScript.attributes).forEach(function (attr) {
+                        newScript.setAttribute(attr.name, attr.value);
+                    });
+
+                    if (oldScript.src) {
+                        var absoluteSrc = new URL(oldScript.getAttribute('src'), window.location.href).href;
+                        if (loadedScripts.has(absoluteSrc)) {
+                            oldScript.parentNode.removeChild(oldScript);
+                            continue;
+                        }
+                        loadedScripts.add(absoluteSrc);
+                        var externalLoaded = new Promise(function (resolve) {
+                            newScript.onload = resolve;
+                            newScript.onerror = resolve;
+                        });
+                        oldScript.parentNode.replaceChild(newScript, oldScript);
+                        await externalLoaded;
+                    } else {
+                        newScript.text = oldScript.textContent;
+                        oldScript.parentNode.replaceChild(newScript, oldScript);
+                    }
+                }
+            }
+
+            function shouldHandleLink(link, event) {
+                if (!link || link.hasAttribute('data-no-shell-nav')) return false;
+                if (link.target && link.target !== '_self') return false;
+                if (link.hasAttribute('download')) return false;
+                if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+
+                var href = link.getAttribute('href');
+                if (!href || href.indexOf('#') === 0 || href.indexOf('javascript:') === 0) return false;
+
+                var url = new URL(link.href, window.location.href);
+                if (url.origin !== window.location.origin) return false;
+                if (url.hash && url.pathname === window.location.pathname && url.search === window.location.search) return false;
+                if (url.pathname.indexOf('/api/') === 0) return false;
+                if (url.pathname.indexOf('/admin/') === 0 && url.pathname.indexOf('/admin-panel/') !== 0) return false;
+                return true;
+            }
+
+            function buildGetFormUrl(form) {
+                var action = form.getAttribute('action') || window.location.href;
+                var url = new URL(action, window.location.href);
+                url.search = '';
+                var formData = new FormData(form);
+                formData.forEach(function (value, key) {
+                    if (value === null || value === undefined || value === '') return;
+                    url.searchParams.append(key, value);
+                });
+                return url.toString();
+            }
+
+            async function swapToUrl(targetUrl, options) {
+                options = options || {};
+                var navigationUrl = new URL(targetUrl, window.location.href);
+
+                if (pendingNavigation) {
+                    pendingNavigation.abort();
+                }
+
+                pendingNavigation = new AbortController();
+                scheduleSpinner();
+                contentStage.classList.add('is-loading');
+                closeSidebar();
+
+                try {
+                    var response = await fetch(navigationUrl.href, {
+                        headers: {
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'X-Shell-Navigation': '1'
+                        },
+                        signal: pendingNavigation.signal
+                    });
+
+                    var contentType = response.headers.get('content-type') || '';
+                    if (!response.ok || contentType.indexOf('text/html') === -1) {
+                        window.location.href = navigationUrl.href;
+                        return;
+                    }
+
+                    var html = await response.text();
+                    var doc = new DOMParser().parseFromString(html, 'text/html');
+                    var nextContent = doc.getElementById('app-content');
+                    if (!nextContent) {
+                        window.location.href = navigationUrl.href;
+                        return;
+                    }
+
+                    content.innerHTML = nextContent.innerHTML;
+                    document.title = doc.title || document.title;
+
+                    var finalUrl = response.url || navigationUrl.href;
+                    if (options.historyMode === 'replace') {
+                        history.replaceState({url: finalUrl}, '', finalUrl);
+                    } else if (options.historyMode !== 'skip') {
+                        history.pushState({url: finalUrl}, '', finalUrl);
+                    }
+
+                    setActiveNav(finalUrl);
+                    syncWorkspaceChrome();
+                    await activateScripts(content);
+                    window.scrollTo(0, 0);
+                    focusContentHeading();
+                } catch (err) {
+                    if (!err || err.name !== 'AbortError') {
+                        window.location.href = navigationUrl.href;
+                    }
+                } finally {
+                    hideSpinner();
+                    contentStage.classList.remove('is-loading');
+                }
+            }
+
             window.showToast = function (message, level) {
                 level = level || 'info';
                 if (level === 'danger') level = 'error';
                 var el = document.createElement('div');
                 el.className = 'toast toast-' + level;
-                el.style.position = 'relative';
                 el.innerHTML =
                     (ICONS[level] || ICONS.info) +
                     '<span class="toast-body">' + message + '</span>' +
                     '<button class="toast-close" aria-label="Dismiss">&times;</button>' +
                     '<span class="toast-progress" style="animation-duration:' + DURATION + 'ms"></span>';
-                container.appendChild(el);
+                toastContainer.appendChild(el);
                 var dismiss = function () {
                     if (el.classList.contains('toast-dismissing')) return;
                     el.classList.add('toast-dismissing');
-                    el.addEventListener('animationend', function () { el.remove(); });
+                    el.addEventListener('animationend', function () { el.remove(); }, {once: true});
                 };
                 el.querySelector('.toast-close').addEventListener('click', dismiss);
                 setTimeout(dismiss, DURATION);
             };
+
             {% if messages %}
             {% for m in messages %}
             showToast("{{ m|escapejs }}", "{{ m.tags|escapejs }}");
             {% endfor %}
             {% endif %}
-            // Global loading spinner for slow requests (e.g. remote node communication)
-            var spinner = document.getElementById('global-spinner');
-            var showSpinner = function () {
-                if (spinner) spinner.style.display = 'flex';
-            };
-            document.querySelectorAll('form').forEach(function (form) {
-                form.addEventListener('submit', function () {
-                    // Short delay to prevent flashing on fast requests
-                    setTimeout(showSpinner, 300);
-                });
+
+            document.addEventListener('click', function (event) {
+                var openButton = event.target.closest('[data-shell-open]');
+                if (openButton) {
+                    openSidebar();
+                    return;
+                }
+
+                var closeButton = event.target.closest('[data-shell-close]');
+                if (closeButton) {
+                    closeSidebar();
+                    return;
+                }
+
+                var link = event.target.closest('a');
+                if (!shouldHandleLink(link, event)) return;
+                event.preventDefault();
+                swapToUrl(link.href);
             });
-            document.querySelectorAll('a').forEach(function (link) {
-                link.addEventListener('click', function (e) {
-                    // Ignore links that open in new tabs, anchor links, or JS handlers
-                    var href = link.getAttribute('href');
-                    if (link.target === '_blank' || !href || href.startsWith('#') || href.startsWith('javascript:')) {
+
+            document.addEventListener('submit', function (event) {
+                var form = event.target;
+                if (!(form instanceof HTMLFormElement)) return;
+
+                var method = (form.getAttribute('method') || 'get').toLowerCase();
+                if (method === 'get' && !form.hasAttribute('data-no-shell-nav')) {
+                    var target = form.getAttribute('target');
+                    if (!target || target === '_self') {
+                        event.preventDefault();
+                        swapToUrl(buildGetFormUrl(form));
                         return;
                     }
-                    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-                    setTimeout(showSpinner, 300);
-                });
+                }
+
+                scheduleSpinner();
             });
+
+            window.addEventListener('popstate', function () {
+                swapToUrl(window.location.href, {historyMode: 'replace'});
+            });
+
+            setActiveNav(window.location.href);
+            syncWorkspaceChrome();
+
+            {% if request.GET.logged_out == '1' %}
+            showToast("You have been logged out.", "info");
+            {% endif %}
         })();
     </script>
-    {% if request.GET.logged_out == '1' %}
-    <script>
-        (function () { if (window.showToast) showToast("You have been logged out.", "info"); })();
-    </script>
-    {% endif %}
 </body>
 </html>
