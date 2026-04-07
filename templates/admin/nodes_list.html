@@ -26,8 +26,8 @@
         <tbody>
             {% for node in nodes %}
             <tr>
-                <td>{{ node.display_name|default:"(unnamed)" }}</td>
-                <td><code>{{ node.host }}</code></td>
+                <td class="admin-name-cell">{{ node.display_name|default:"(unnamed)" }}</td>
+                <td class="admin-host-cell"><code>{{ node.host }}</code></td>
                 <td>
                     {% if node.is_active %}
                     <span class="badge badge-ok">Active</span>
@@ -35,7 +35,7 @@
                     <span class="badge badge-warn">Inactive</span>
                     {% endif %}
                 </td>
-                <td>
+                <td class="connection-cell">
                     <span id="conn-status-{{ node.id }}" class="connection-badge connection-unknown">Unknown</span>
                     <button type="button" class="btn btn-sm btn-secondary node-test-btn"
                             data-node-id="{{ node.id }}"
@@ -44,7 +44,7 @@
                             data-password="{{ node.password }}">Test</button>
                 </td>
                 <td>{{ node.created|date:"Y-m-d" }}</td>
-                <td><a href="{% url 'admin_node_edit' node_id=node.id %}" class="btn btn-small">Edit</a></td>
+                <td class="actions-cell"><a href="{% url 'admin_node_edit' node_id=node.id %}" class="btn btn-small">Edit</a></td>
             </tr>
             {% endfor %}
         </tbody>

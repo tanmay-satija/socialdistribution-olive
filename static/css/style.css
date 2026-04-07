@@ -1428,17 +1428,16 @@ input[type="button"]:disabled {
     width: 100%;
     border-collapse: separate;
     border-spacing: 0;
-    min-width: 42rem;
-    display: block;
-    overflow-x: auto;
+    min-width: 48rem;
+    table-layout: auto;
 }
 
 .admin-table thead,
 .admin-table tbody,
 .admin-table tr {
-    display: table;
-    width: 100%;
-    table-layout: fixed;
+    display: revert;
+    width: auto;
+    table-layout: auto;
 }
 
 .admin-table thead {
@@ -1452,6 +1451,8 @@ input[type="button"]:disabled {
     border-bottom: 1px solid rgba(84, 111, 112, 0.12);
     background: rgba(255, 255, 255, 0.65);
     vertical-align: middle;
+    overflow-wrap: anywhere;
+    word-break: normal;
 }
 
 .admin-table th {
@@ -1468,14 +1469,36 @@ input[type="button"]:disabled {
 
 .author-cell,
 .actions-cell,
-.admin-author-header {
+.admin-author-header,
+.connection-cell {
     display: flex;
     align-items: center;
     gap: 0.8rem;
 }
 
-.actions-cell {
+.actions-cell,
+.connection-cell {
     flex-wrap: wrap;
+}
+
+.admin-name-cell {
+    min-width: 10rem;
+}
+
+.admin-host-cell {
+    min-width: 16rem;
+}
+
+.admin-host-cell code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.admin-table .btn,
+.admin-table button {
+    width: auto;
+    flex: 0 0 auto;
 }
 
 .admin-avatar-lg {
