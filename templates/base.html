@@ -5,60 +5,134 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}SocialDistribution{% endblock %} - CMPUT 404</title>
     {% load static %}
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
 </head>
 <body>
     <div id="global-spinner" class="spinner-overlay" style="display: none;" aria-hidden="true">
         <div class="spinner"></div>
     </div>
-    <div class="page-backdrop" aria-hidden="true"></div>
-    <header class="site-header">
-        <div class="site-header-inner">
-            <nav class="nav-links">
-                <a href="{% url 'home' %}">Home</a>
-                <a href="{% url 'public_timeline' %}">Explore</a>
+
+    <div class="app-shell">
+        <aside class="sidebar">
+            <div class="sidebar-brand">
+                <a href="{% url 'home' %}" class="sidebar-logo">
+                    <div class="sidebar-logo-icon">
+                        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
+                    </div>
+                    <span class="sidebar-logo-text">SocialDist</span>
+                </a>
+            </div>
+
+            <nav class="sidebar-nav">
+                <a href="{% url 'home' %}" class="nav-item">
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+                    <span>Home</span>
+                </a>
+                <a href="{% url 'public_timeline' %}" class="nav-item">
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
+                    <span>Explore</span>
+                </a>
                 {% if user.is_authenticated %}
-                <a href="{% url 'my_stream' %}">My Feed</a>
-                <a href="{% url 'web_remote_authors' %}">Remote Authors</a>
-                <a href="{% url 'web_follow_requests' %}" class="nav-requests{% if pending_follow_requests_count %} nav-requests-active{% endif %}">Requests{% if pending_follow_requests_count %} <span class="nav-badge">{{ pending_follow_requests_count }}</span>{% endif %}</a>
-                <a href="{% url 'my_profile' %}">My profile</a>
-                {% if user.is_staff %}
-                <a href="{% url 'admin_dashboard' %}" class="nav-admin">Admin</a>
+                <a href="{% url 'my_stream' %}" class="nav-item">
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z"/></svg>
+                    <span>My Feed</span>
+                </a>
+                <a href="{% url 'web_follow_requests' %}" class="nav-item{% if pending_follow_requests_count %} nav-item--active{% endif %}">
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+                    <span>Requests</span>
+                    {% if pending_follow_requests_count %}<span class="nav-badge">{{ pending_follow_requests_count }}</span>{% endif %}
+                </a>
                 {% endif %}
-                <form method="post" action="{% url 'logout' %}" class="nav-logout-form">
-                    {% csrf_token %}
-                    <button type="submit">Logout</button>
-                </form>
-                {% else %}
-                <a href="{% url 'login' %}">Login</a>
-                <a href="{% url 'signup' %}">Sign up</a>
-                {% endif %}
-                <a href="/api/authors/" class="nav-api"
-                    title="For developers and alternate clients—manage entries in the browser above">API</a>
             </nav>
-            <h1>SocialDistribution</h1>
-            <p>CMPUT 404 - Distributed Social Networking</p>
-        </div>
-    </header>
-    <div class="toast-container" id="toast-container"></div>
-    <main class="site-main">
-        {% block content %}
-        <section class="home-panel">
-            <h2>Build your local social space.</h2>
-            <p>Write entries, follow authors, and keep track of your feed from one clean dashboard.</p>
-            <div class="home-actions">
-                <a href="{% url 'public_timeline' %}" class="btn">Explore public entries</a>
+
+            <div class="sidebar-divider"></div>
+
+            <div class="sidebar-secondary">
                 {% if user.is_authenticated %}
-                <a href="{% url 'my_stream' %}" class="btn">Open My Feed</a>
-                <a href="{% url 'my_profile' %}" class="btn">Go to My profile</a>
-                {% else %}
-                <a href="{% url 'login' %}" class="btn">Login to continue</a>
-                <a href="{% url 'signup' %}" class="btn">Sign up</a>
+                <a href="{% url 'my_profile' %}" class="nav-item">
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+                    <span>Profile</span>
+                </a>
+                {% if user.is_staff %}
+                <a href="{% url 'admin_dashboard' %}" class="nav-item nav-item--admin">
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+                    <span>Admin</span>
+                </a>
+                {% endif %}
+                <a href="/api/authors/" class="nav-item nav-item--api" title="REST API">
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/></svg>
+                    <span>API</span>
+                </a>
                 {% endif %}
             </div>
-        </section>
-        {% endblock %}
-    </main>
+
+            <div class="sidebar-footer">
+                {% if user.is_authenticated %}
+                <div class="sidebar-user">
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+                    <span>{{ user.username }}</span>
+                </div>
+                <form method="post" action="{% url 'logout' %}">
+                    {% csrf_token %}
+                    <button type="submit" class="nav-item nav-item--logout">
+                        <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg>
+                        <span>Log out</span>
+                    </button>
+                </form>
+                {% else %}
+                <a href="{% url 'login' %}" class="btn btn-outline btn-block">Log in</a>
+                <a href="{% url 'signup' %}" class="btn btn-primary btn-block">Sign up</a>
+                {% endif %}
+            </div>
+        </aside>
+
+        <main class="main-content">
+            <div class="toast-container" id="toast-container"></div>
+            {% block content %}
+            <section class="home-panel">
+                <div class="home-hero">
+                    <h2>Welcome to SocialDistribution</h2>
+                    <p>A distributed social network. Write entries, follow authors across nodes, and keep up with your feed.</p>
+                </div>
+                <div class="home-actions">
+                    <a href="{% url 'public_timeline' %}" class="btn btn-primary btn-lg">Explore entries</a>
+                    {% if user.is_authenticated %}
+                    <a href="{% url 'my_stream' %}" class="btn btn-outline btn-lg">My Feed</a>
+                    <a href="{% url 'my_profile' %}" class="btn btn-outline btn-lg">My Profile</a>
+                    {% else %}
+                    <a href="{% url 'login' %}" class="btn btn-outline btn-lg">Log in</a>
+                    <a href="{% url 'signup' %}" class="btn btn-outline btn-lg">Create account</a>
+                    {% endif %}
+                </div>
+            </section>
+            {% endblock %}
+        </main>
+    </div>
+
+    <nav class="mobile-nav">
+        <a href="{% url 'home' %}" class="mobile-nav-item">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+            <span>Home</span>
+        </a>
+        <a href="{% url 'public_timeline' %}" class="mobile-nav-item">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
+            <span>Explore</span>
+        </a>
+        {% if user.is_authenticated %}
+        <a href="{% url 'my_stream' %}" class="mobile-nav-item">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z"/></svg>
+            <span>Feed</span>
+        </a>
+        <a href="{% url 'my_profile' %}" class="mobile-nav-item">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+            <span>Profile</span>
+        </a>
+        {% endif %}
+    </nav>
+
     <script>
         (function () {
             var ICONS = {
@@ -94,25 +168,12 @@
             showToast("{{ m|escapejs }}", "{{ m.tags|escapejs }}");
             {% endfor %}
             {% endif %}
-            // Global loading spinner for slow requests (e.g. remote node communication)
             var spinner = document.getElementById('global-spinner');
-            var showSpinner = function () {
-                if (spinner) spinner.style.display = 'flex';
-            };
+            var hideSpinner = function () { if (spinner) spinner.style.display = 'none'; };
+            var showSpinner = function () { if (spinner) spinner.style.display = 'flex'; };
+            window.addEventListener('pageshow', hideSpinner);
             document.querySelectorAll('form').forEach(function (form) {
                 form.addEventListener('submit', function () {
-                    // Short delay to prevent flashing on fast requests
-                    setTimeout(showSpinner, 300);
-                });
-            });
-            document.querySelectorAll('a').forEach(function (link) {
-                link.addEventListener('click', function (e) {
-                    // Ignore links that open in new tabs, anchor links, or JS handlers
-                    var href = link.getAttribute('href');
-                    if (link.target === '_blank' || !href || href.startsWith('#') || href.startsWith('javascript:')) {
-                        return;
-                    }
-                    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
                     setTimeout(showSpinner, 300);
                 });
             });

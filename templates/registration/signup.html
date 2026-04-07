@@ -1,38 +1,41 @@
 {% extends "base.html" %}
 {% block title %}Sign up{% endblock %}
 {% block content %}
-<h2>Sign up</h2>
-{% if form.errors %}
-<ul class="messages">
-  {% for field in form %}
-    {% for error in field.errors %}
-    <li class="error">{{ field.label }}: {{ error }}</li>
-    {% endfor %}
-  {% endfor %}
-  {% for error in form.non_field_errors %}
-  <li class="error">{{ error }}</li>
-  {% endfor %}
-</ul>
-{% endif %}
-<form method="post" action="{% url 'signup' %}">
-    {% csrf_token %}
-    <p>
-        <label for="id_username">Username</label>
-        <input type="text" name="username" id="id_username" value="{{ form.username.value|default:'' }}" required autofocus>
-    </p>
-    <p>
-        <label for="id_display_name">Display name</label>
-        <input type="text" name="display_name" id="id_display_name" value="{{ form.display_name.value|default:'' }}">
-    </p>
-    <p>
-        <label for="id_password1">Password</label>
-        <input type="password" name="password1" id="id_password1" required>
-    </p>
-    <p>
-        <label for="id_password2">Confirm password</label>
-        <input type="password" name="password2" id="id_password2" required>
-    </p>
-    <button type="submit">Create account</button>
-</form>
-<p>Already have an account? <a href="{% url 'login' %}">Login</a></p>
+<div style="max-width:400px;margin:2rem auto;padding:0 1rem;">
+    <h2 style="font-size:1.6rem;margin-bottom:0.3rem;">Create your account</h2>
+    <p class="meta" style="margin-bottom:1.2rem;">Join the distributed social network.</p>
+    {% if form.errors %}
+    <ul class="messages" style="margin-bottom:1rem;">
+      {% for field in form %}
+        {% for error in field.errors %}
+        <li class="error">{{ field.label }}: {{ error }}</li>
+        {% endfor %}
+      {% endfor %}
+      {% for error in form.non_field_errors %}
+      <li class="error">{{ error }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <form method="post" action="{% url 'signup' %}">
+        {% csrf_token %}
+        <p>
+            <label for="id_username">Username</label>
+            <input type="text" name="username" id="id_username" value="{{ form.username.value|default:'' }}" required autofocus placeholder="Choose a username">
+        </p>
+        <p>
+            <label for="id_display_name">Display name</label>
+            <input type="text" name="display_name" id="id_display_name" value="{{ form.display_name.value|default:'' }}" placeholder="How others will see you">
+        </p>
+        <p>
+            <label for="id_password1">Password</label>
+            <input type="password" name="password1" id="id_password1" required placeholder="Create a password">
+        </p>
+        <p>
+            <label for="id_password2">Confirm password</label>
+            <input type="password" name="password2" id="id_password2" required placeholder="Confirm your password">
+        </p>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:0.7rem;font-size:0.95rem;">Create account</button>
+    </form>
+    <p style="margin-top:1.2rem;text-align:center;color:var(--text-secondary);">Already have an account? <a href="{% url 'login' %}">Log in</a></p>
+</div>
 {% endblock %}

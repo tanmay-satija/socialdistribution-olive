@@ -1,23 +1,25 @@
 {% extends "base.html" %}
 {% block title %}Login{% endblock %}
 {% block content %}
-<h2>Login</h2>
-{% if form.errors %}
-<p class="error">Invalid username or password. If you recently signed up, your account may still be awaiting admin approval.</p>
-{% endif %}
-<form method="post" action="{% url 'login' %}">
-    {% csrf_token %}
-    <p>
-        <label for="id_username">Username</label>
-        <input type="text" name="username" id="id_username" required autofocus>
-    </p>
-    <p>
-        <label for="id_password">Password</label>
-        <input type="password" name="password" id="id_password" required>
-    </p>
-    <button type="submit">Login</button>
-    <input type="hidden" name="next" value="{{ next }}">
-</form>
-<p>Don't have an account? <a href="{% url 'signup' %}">Sign up</a></p>
-<p><a href="{% url 'home' %}">Back to home</a></p>
+<div style="max-width:400px;margin:2rem auto;padding:0 1rem;">
+    <h2 style="font-size:1.6rem;margin-bottom:0.3rem;">Sign in</h2>
+    <p class="meta" style="margin-bottom:1.2rem;">Welcome back to SocialDistribution.</p>
+    {% if form.errors %}
+    <p class="error" style="margin-bottom:1rem;">Invalid username or password. If you recently signed up, your account may still be awaiting admin approval.</p>
+    {% endif %}
+    <form method="post" action="{% url 'login' %}">
+        {% csrf_token %}
+        <p>
+            <label for="id_username">Username</label>
+            <input type="text" name="username" id="id_username" required autofocus placeholder="Enter your username">
+        </p>
+        <p>
+            <label for="id_password">Password</label>
+            <input type="password" name="password" id="id_password" required placeholder="Enter your password">
+        </p>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:0.7rem;font-size:0.95rem;">Log in</button>
+        <input type="hidden" name="next" value="{{ next }}">
+    </form>
+    <p style="margin-top:1.2rem;text-align:center;color:var(--text-secondary);">Don't have an account? <a href="{% url 'signup' %}">Sign up</a></p>
+</div>
 {% endblock %}
