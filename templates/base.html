@@ -34,11 +34,6 @@
                 <button type="button" class="mobile-nav-close" data-shell-close aria-label="Close navigation">Close</button>
             </div>
 
-            <div class="sidebar-intro">
-                <p class="sidebar-kicker">Node workspace</p>
-                <p class="sidebar-copy">A calmer control surface for local profiles, shared feeds, remote authors, and moderation.</p>
-            </div>
-
             {% if user.is_authenticated %}
             <section class="sidebar-profile">
                 {% if current_author and current_author.profileImage %}

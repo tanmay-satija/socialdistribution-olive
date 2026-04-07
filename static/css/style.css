@@ -1071,6 +1071,15 @@ input[type="button"]:disabled {
     gap: 1rem;
 }
 
+.timeline > h2:first-child,
+.profile > h2:first-child,
+.follow-page > h2:first-child,
+.follow-requests-page > h2:first-child,
+.remote-authors-page > h2:first-child,
+.admin-panel > h2:first-child {
+    display: none;
+}
+
 .timeline-entry,
 .entry,
 .comment,
