@@ -1547,6 +1547,10 @@ input[type="button"]:disabled {
     z-index: 60;
 }
 
+.spinner-overlay[hidden] {
+    display: none !important;
+}
+
 .spinner {
     width: 3.2rem;
     height: 3.2rem;
