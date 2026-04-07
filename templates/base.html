@@ -322,6 +322,60 @@
                 }
             }
 
+            function inferAvatarLabel(img) {
+                var explicit = img.getAttribute('data-avatar-name') || img.getAttribute('alt') || img.getAttribute('aria-label');
+                if (explicit && explicit.trim()) return explicit.trim();
+
+                var container = img.closest('.sidebar-profile, .profile, .comment, .follow-list-item, .follow-request-card, .suggested-item, .author-card, .admin-author-header, .author-cell');
+                if (!container) return '';
+                return (container.textContent || '').replace(/\s+/g, ' ').trim();
+            }
+
+            function buildInitials(label) {
+                var cleaned = (label || '').replace(/\s+/g, ' ').trim();
+                if (!cleaned) return '?';
+                var words = cleaned.split(' ').filter(Boolean);
+                if (words.length === 1) return words[0].slice(0, 1).toUpperCase();
+                return (words[0].slice(0, 1) + words[1].slice(0, 1)).toUpperCase();
+            }
+
+            function installAvatarFallback(img) {
+                if (!img || img.dataset.avatarFallbackBound === '1') return;
+                img.dataset.avatarFallbackBound = '1';
+
+                var showFallback = function () {
+                    if (!img.parentNode) return;
+                    if (img.dataset.avatarFallbackShown === '1') return;
+                    img.dataset.avatarFallbackShown = '1';
+
+                    var fallback = document.createElement('span');
+                    fallback.className = img.className + ' avatar-fallback';
+                    fallback.setAttribute('aria-hidden', 'true');
+                    fallback.textContent = buildInitials(inferAvatarLabel(img));
+                    img.replaceWith(fallback);
+                };
+
+                img.addEventListener('error', showFallback);
+
+                if (img.complete && img.naturalWidth === 0) {
+                    showFallback();
+                }
+            }
+
+            function setupAvatarFallbacks(root) {
+                root.querySelectorAll([
+                    'img.profile-image',
+                    'img.sidebar-avatar',
+                    'img.follow-list-avatar',
+                    'img.follow-request-avatar',
+                    'img.suggested-avatar',
+                    'img.comment-avatar',
+                    'img.admin-avatar',
+                    'img.admin-avatar-lg',
+                    'img.author-card-image'
+                ].join(',')).forEach(installAvatarFallback);
+            }
+
             function shouldHandleLink(link, event) {
                 if (!link || link.hasAttribute('data-no-shell-nav')) return false;
                 if (link.target && link.target !== '_self') return false;
@@ -400,6 +454,7 @@
                     setActiveNav(finalUrl);
                     syncWorkspaceChrome();
                     await activateScripts(content);
+                    setupAvatarFallbacks(content);
                     window.scrollTo(0, 0);
                     focusContentHeading();
                 } catch (err) {
@@ -480,6 +535,7 @@
 
             setActiveNav(window.location.href);
             syncWorkspaceChrome();
+            setupAvatarFallbacks(document);
 
             {% if request.GET.logged_out == '1' %}
             showToast("You have been logged out.", "info");
