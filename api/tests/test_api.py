@@ -4488,7 +4488,7 @@ class UserStory8_15XSSPreventionTests(TestCase):
     with my node's web server, so I can prevent XSS.
 
     Tests verify the Content-Security-Policy header is present and
-    restricts resource loading to 'self' only.
+    restricts resources while still allowing secure external images.
     """
 
     def setUp(self):
@@ -4518,11 +4518,11 @@ class UserStory8_15XSSPreventionTests(TestCase):
         csp = response["Content-Security-Policy"]
         self.assertIn("connect-src 'self'", csp)
 
-    def test_csp_restricts_images_to_self_and_data(self):
-        """CSP img-src allows same-origin images and base64 data URIs."""
+    def test_csp_restricts_images_to_self_data_and_https(self):
+        """CSP img-src allows same-origin, data URIs, and secure external images."""
         response = self.client.get("/")
         csp = response["Content-Security-Policy"]
-        self.assertIn("img-src 'self' data:", csp)
+        self.assertIn("img-src 'self' data: https:", csp)
 
     def test_csp_prevents_framing(self):
         """CSP frame-ancestors 'none' prevents clickjacking."""
